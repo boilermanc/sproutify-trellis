@@ -3,20 +3,63 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { validAudience,sharedSlackRooms,proposalFingerprint,proposalNotification,easternDate,latestClientRooms,morningSummary,replyNotes } from '../supabase/functions/_shared/project-room-slack.mjs';
 const config={identities:{U1:'clint',U2:'sheree'},allowed_bots:['B1']};
+const readWorkflow = name => JSON.parse(readFileSync(new URL(`../n8n-blueprints/${name}.json`, import.meta.url), 'utf8'));
 test('Slack workflow exports preserve routing, receipt processing and execution privacy',()=>{
- const read=name=>JSON.parse(readFileSync(new URL(`../n8n-blueprints/${name}.json`,import.meta.url),'utf8'));
- const main=read('PR2-chief-channel-rooms'), errors=read('PR3-chief-channel-errors');
+ const main=readWorkflow('PR2-chief-channel-rooms'), errors=readWorkflow('PR3-chief-channel-errors');
  for(const flow of [main,errors]) {
   assert.equal(flow.active,false,'imports must not start a duplicate sender');
   assert.equal(flow.settings.saveDataSuccessExecution,'none');
   assert.equal(flow.settings.saveDataErrorExecution,'none');
   assert.equal(flow.settings.saveManualExecutions,false);
+  assert.equal(flow.settings.saveExecutionProgress ?? false, false);
  }
  assert.equal(main.settings.errorWorkflow,'qGfWOu2f3TBfg-vqL7y38');
  assert.equal(main.nodes.find(n=>n.name==='Every five minutes').parameters.rule.interval[0].expression,'*/5 * * * *');
  assert.equal(main.connections['Deliver or read thread'].main[0][0].node,'Save receipt or room notes');
  assert.match(errors.nodes.find(n=>n.name==='Notify sweetwater_tech').parameters.jsonBody,/C0CDFTGV8F7/);
  assert.match(main.nodes.find(n=>n.name==='Save receipt or room notes').parameters.jsonBody,/action:"complete"/);
+});
+test('error alerts show only recognized failed nodes and sanitized error codes', () => {
+ const workflow = readWorkflow('PR3-chief-channel-errors');
+ const body = workflow.nodes.find(node => node.name === 'Notify sweetwater_tech').parameters.jsonBody;
+ const formatAlert = new Function('$json', 'return ' + body.slice(3, -2).trim());
+ const privateText = 'synthetic private request data';
+ const cases = [
+  [
+   { execution: { lastNodeExecuted: 'Save receipt or room notes', error: { httpCode: '401', message: privateText } } },
+   'Save receipt or room notes', 'HTTP_401',
+  ],
+  [
+   { execution: { error: { node: { name: 'Deliver or read thread' }, cause: { code: 'ETIMEDOUT' } } } },
+   'Deliver or read thread', 'ETIMEDOUT',
+  ],
+  [
+   { trigger: { error: { node: { name: 'Every five minutes' }, name: 'WorkflowActivationError' } } },
+   'Every five minutes', 'WORKFLOW_ACTIVATION_ERROR',
+  ],
+  [
+   { execution: {
+    lastNodeExecuted: privateText,
+    error: { httpCode: `401 ${privateText}`, code: privateText, stack: privateText },
+   } },
+   'Unknown', 'UNKNOWN_ERROR',
+  ],
+ ];
+
+ for (const [event, node, code] of cases) {
+  const alert = JSON.parse(formatAlert({ workflow: {}, ...event }));
+  assert.deepEqual(alert, {
+   channel: 'C0CDFTGV8F7',
+   text: [
+    'Trellis chief-channel automation failed. Review its n8n workflow and Trellis integration logs.',
+    `Failed node: ${node}`,
+    `Error code: ${code}`,
+   ].join('\n'),
+   unfurl_links: false,
+   unfurl_media: false,
+  });
+ }
+ assert.match(JSON.parse(formatAlert({})).text, /^TEST — /);
 });
 const room={id:'r1',client_id:'c1',kind:'client',title:'Client',status:'awaiting_user',created_at:'2026-11-09',client:{name:'Client'},state:{proposal:{title:'Proposal',objective:'Useful outcome',items:[{quantity:10,unit_cents:15000,optional:false,frequency:'once'}]},proposal_generation:{review:{status:'passed'}}}};
 test('channel audience fails closed on missing people, unknown members, incomplete pages and Slack errors',()=>{

@@ -24,10 +24,13 @@ Live workflows:
 - Error handler: `qGfWOu2f3TBfg-vqL7y38`
 
 Technical failures stay in `sweetwater_tech`, using the existing room alert route
-and PR3 error workflow. Importing n8n JSON does not reliably restore workflow
-settings: explicitly select PR3 as PR2's error workflow and disable execution
-data retention in both workflows. Bind existing credentials through n8n; never
-put credential values in the blueprint.
+and PR3 error workflow. PR3 alerts include the failed node and a sanitized error
+code, with `Unknown` or `UNKNOWN_ERROR` when the event lacks recognized details.
+The alert omits raw errors, stack traces, and request data.
+
+n8n may omit workflow settings during import. Explicitly select PR3 as PR2's
+error workflow and disable execution data retention in both workflows. Bind
+existing credentials through n8n and keep credential values out of the blueprint.
 
 An unconfirmed send is held rather than resent automatically. Check the target
 Slack channel and reconcile `project_room_slack_messages.delivery_ts` before
