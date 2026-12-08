@@ -77,6 +77,7 @@ function countHandler({
   countEnrollments = async () => 0,
   countRekkrd = async () => 0,
   countRejoice = async () => 0,
+  countOnceUponADrawing = async () => 0,
   ...overrides
 } = {}) {
   return createBusinessOverviewCountsHandler({
@@ -88,6 +89,7 @@ function countHandler({
       'sweetwater-technology': (_, start, end) => countEnrollments(start, end),
       rekkrd: countRekkrd,
       rejoice: countRejoice,
+      'once-upon-a-drawing': countOnceUponADrawing,
     },
     now: () => Date.parse(cutoff),
     ...overrides,
@@ -146,11 +148,12 @@ const rekkrdId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6094';
 const sweetwaterId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6095';
 const unassignedId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6096';
 const rejoiceId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6097';
+const onceUponADrawingId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6098';
 const batchedRequest = (ids, window) => new Request('https://fixture.invalid/counts', {
   method: 'POST', body: JSON.stringify({ branch_ids: ids, window }),
 });
 
-test('ATL, Rekkrd, and Rejoice receive the identical New York start and cutoff for both periods across DST', async () => {
+test('Signup sources share the New York start and cutoff for both periods across DST', async () => {
   const asOf = '2026-03-10T04:00:30.352Z';
   for (const [window, start] of [
     ['7d', '2026-03-04T05:00:00.000Z'],
@@ -159,18 +162,34 @@ test('ATL, Rekkrd, and Rejoice receive the identical New York start and cutoff f
     const calls = [];
     let timeReads = 0;
     const handler = countHandler({
-      findBranch: async (_, id) => ({ slug: { [branchId]: 'atlurbanfarms', [rekkrdId]: 'rekkrd', [rejoiceId]: 'rejoice' }[id] }),
+      findBranch: async (_, id) => ({
+        slug: {
+          [branchId]: 'atlurbanfarms',
+          [rekkrdId]: 'rekkrd',
+          [rejoiceId]: 'rejoice',
+          [onceUponADrawingId]: 'once-upon-a-drawing',
+        }[id],
+      }),
       now: () => Date.parse(asOf) + timeReads++,
       countSignups: async (_, ...bounds) => { calls.push(['ATL', ...bounds]); return 1; },
       countRekkrd: async (_, ...bounds) => { calls.push(['Rekkrd', ...bounds]); return 2; },
       countRejoice: async (_, ...bounds) => { calls.push(['Rejoice', ...bounds]); return 0; },
+      countOnceUponADrawing: async (_, ...bounds) => { calls.push(['Once Upon A Drawing', ...bounds]); return 0; },
     });
 
-    const response = await handler(batchedRequest([branchId, rekkrdId, rekkrdId, rejoiceId], window));
+    const response = await handler(batchedRequest([branchId, rekkrdId, rekkrdId, rejoiceId, onceUponADrawingId], window));
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { counts: { [branchId]: 1, [rekkrdId]: 2, [rejoiceId]: 0 }, refreshed_at: asOf });
+    assert.deepEqual(await response.json(), {
+      counts: { [branchId]: 1, [rekkrdId]: 2, [rejoiceId]: 0, [onceUponADrawingId]: 0 },
+      refreshed_at: asOf,
+    });
     assert.equal(timeReads, 1);
-    assert.deepEqual(calls, [['ATL', start, asOf], ['Rekkrd', start, asOf], ['Rejoice', start, asOf]]);
+    assert.deepEqual(calls, [
+      ['ATL', start, asOf],
+      ['Rekkrd', start, asOf],
+      ['Rejoice', start, asOf],
+      ['Once Upon A Drawing', start, asOf],
+    ]);
   }
 });
 
