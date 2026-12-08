@@ -199,8 +199,8 @@ test('Rekkrd uses only completed signups, exactly one per non-empty ID, in a hal
   assert.match(query, /SELECT uniqExact\(distinct_id\) AS signed_up/);
   assert.deepEqual([...query.matchAll(/event\s*=\s*'([^']+)'/g)].map(match => match[1]), ['signup_completed']);
   assert.match(query, /AND distinct_id != ''/);
-  assert.ok(query.includes(`timestamp >= fromUnixTimestamp64Milli(${Date.parse(start)}, 'UTC')`));
-  assert.ok(query.includes(`timestamp < fromUnixTimestamp64Milli(${Date.parse(cutoff)}, 'UTC')`));
+  assert.ok(query.includes("timestamp >= toDateTime64('2026-12-02 05:00:00.000', 6, 'UTC')"));
+  assert.ok(query.includes("timestamp < toDateTime64('2026-12-08 19:14:30.352', 6, 'UTC')"));
   assert.throws(() => rekkrdSignupQuery(cutoff, start), RangeError);
   assert.throws(() => rekkrdSignupQuery('invalid', cutoff), RangeError);
 });
