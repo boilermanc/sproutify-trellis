@@ -5,13 +5,15 @@ export function rekkrdSignupQuery(startAt, endAt) {
     throw new RangeError('Invalid Rekkrd signup window');
   }
 
+  // Format parsed values as UTC literals accepted by HogQL, preserving milliseconds.
+  const formatUtc = (value) => new Date(value).toISOString().replace('T', ' ').slice(0, -1);
   return `
     SELECT uniqExact(distinct_id) AS signed_up
     FROM events
     WHERE event = 'signup_completed'
       AND distinct_id != ''
-      AND timestamp >= fromUnixTimestamp64Milli(${start}, 'UTC')
-      AND timestamp < fromUnixTimestamp64Milli(${end}, 'UTC')
+      AND timestamp >= toDateTime64('${formatUtc(start)}', 6, 'UTC')
+      AND timestamp < toDateTime64('${formatUtc(end)}', 6, 'UTC')
   `;
 }
 
