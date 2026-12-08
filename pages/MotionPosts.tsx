@@ -5,11 +5,15 @@ import {
 } from 'lucide-react';
 import { Branch, BranchContext, MotionPostAudioOption, MotionPostJob } from '../types';
 import {
-  createMotionPost, listMotionPostAudio, listMotionPosts, pollMotionPost,
+  createMotionPost, listMotionPosts, loadMotionPostOptions, pollMotionPost,
   uploadMotionPostSource,
 } from '../services/motionPostService';
 import MotionPostFinishingEditor from '../components/motion-posts/MotionPostFinishingEditor';
 import MotionPostPublishDialog from '../components/motion-posts/MotionPostPublishDialog';
+import {
+  estimateMotionPostCost, isMotionPostModel, MOTION_POST_LITE_MODEL, MOTION_POST_MODELS,
+  MOTION_POST_STANDARD_MODEL, type MotionPostResolution,
+} from '../supabase/functions/_shared/motion-post-models';
 
 interface MotionPostsProps {
   branches: Branch[];
@@ -23,7 +27,6 @@ const STATUS_LABEL: Record<string, string> = {
   queued: 'Queued', generating: 'Animating', mixing: 'Adding music', ready: 'Ready',
   failed: 'Failed', publishing: 'Publishing', published: 'Published', cancelled: 'Cancelled',
 };
-const PRICE_PER_SECOND: Record<string, number> = { '480p': 0.08, '720p': 0.14, '1080p': 0.25 };
 
 export default function MotionPosts({ branches, selectedBranchSlug, addToast }: MotionPostsProps) {
   const branchSlug = selectedBranchSlug;
@@ -34,7 +37,9 @@ export default function MotionPosts({ branches, selectedBranchSlug, addToast }: 
   const [title, setTitle] = useState('');
   const [prompt, setPrompt] = useState('');
   const [duration, setDuration] = useState<5 | 7 | 10 | 15>(7);
-  const [resolution, setResolution] = useState<'480p' | '720p' | '1080p'>('720p');
+  const [resolution, setResolution] = useState<MotionPostResolution>('720p');
+  const [liteAvailable, setLiteAvailable] = useState(false);
+  const [preferLite, setPreferLite] = useState(true);
   const [caption, setCaption] = useState('');
   const [tracks, setTracks] = useState<MotionPostAudioOption[]>([]);
   const [audioKey, setAudioKey] = useState('');
@@ -53,14 +58,16 @@ export default function MotionPosts({ branches, selectedBranchSlug, addToast }: 
     () => tracks.find(track => `${track.source_type}:${track.id}` === audioKey) || null,
     [tracks, audioKey],
   );
-  const estimatedCost = useMemo(() => duration * PRICE_PER_SECOND[resolution] + 0.01, [duration, resolution]);
+  const model = liteAvailable && preferLite ? MOTION_POST_LITE_MODEL : MOTION_POST_STANDARD_MODEL;
+  const estimatedCost = estimateMotionPostCost(model, resolution, duration);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     try {
-      const [nextJobs, nextTracks] = await Promise.all([listMotionPosts(), listMotionPostAudio()]);
+      const [nextJobs, options] = await Promise.all([listMotionPosts(), loadMotionPostOptions()]);
       setJobs(nextJobs);
-      setTracks(nextTracks);
+      setTracks(options.tracks);
+      setLiteAvailable(options.liteAvailable);
     } catch (error) {
       if (!quiet) addToast(error instanceof Error ? error.message : 'Could not load Motion Posts.', 'error');
     } finally { if (!quiet) setLoading(false); }
@@ -104,7 +111,7 @@ export default function MotionPosts({ branches, selectedBranchSlug, addToast }: 
       const source = await uploadMotionPostSource(file);
       const job = await createMotionPost({
         branch_id: branchId, title: title.trim(), prompt,
-        source_path: source.path, duration_seconds: duration, resolution,
+        source_path: source.path, duration_seconds: duration, resolution, model,
         audio: selectedAudio, audio_start_seconds: audioStart, caption,
       });
       setJobs(current => [job, ...current]);
@@ -177,9 +184,18 @@ export default function MotionPosts({ branches, selectedBranchSlug, addToast }: 
         {draftStep === 4 && <>
         <h2 className="text-lg font-black text-slate-900">Review settings and cost</h2>
         <p className="mt-2 text-sm text-slate-600">{title} for {selectedBranch.name}. Music is optional.</p>
+        {liteAvailable && (
+          <div className="mt-5">
+            <label htmlFor="motion-post-model" className="block text-xs font-bold text-slate-600">Animation model</label>
+            <select id="motion-post-model" value={model} onChange={event => setPreferLite(event.target.value === MOTION_POST_LITE_MODEL)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm">
+              <option value={MOTION_POST_LITE_MODEL}>{MOTION_POST_MODELS[MOTION_POST_LITE_MODEL].label} (lower cost)</option>
+              <option value={MOTION_POST_STANDARD_MODEL}>{MOTION_POST_MODELS[MOTION_POST_STANDARD_MODEL].label}</option>
+            </select>
+          </div>
+        )}
         <div className="mt-5 grid gap-4 sm:grid-cols-2">
           <div><p className="text-xs font-bold text-slate-600">Duration</p><div className="mt-1.5 grid grid-cols-4 gap-2">{([5, 7, 10, 15] as const).map(value => <button key={value} type="button" onClick={() => setDuration(value)} className={`rounded-xl border px-2 py-2.5 text-xs font-black ${duration === value ? 'border-violet-600 bg-violet-600 text-white' : 'border-slate-200 text-slate-600'}`}>{value}s</button>)}</div></div>
-          <label className="text-xs font-bold text-slate-600">Generation quality<select value={resolution} onChange={event => setResolution(event.target.value as typeof resolution)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="480p">480p draft</option><option value="720p">720p recommended</option><option value="1080p">1080p final</option></select></label>
+          <label className="text-xs font-bold text-slate-600">Generation quality<select value={resolution} onChange={event => setResolution(event.target.value as MotionPostResolution)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm"><option value="480p">480p draft</option><option value="720p">720p recommended</option><option value="1080p">1080p final</option></select></label>
         </div>
 
         <div className="mt-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
@@ -190,8 +206,8 @@ export default function MotionPosts({ branches, selectedBranchSlug, addToast }: 
         </div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100 pt-5">
-          <div><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Estimated xAI cost</p><p className="text-lg font-black text-slate-900">${estimatedCost.toFixed(2)} <span className="text-xs font-bold text-slate-400">per attempt</span></p></div>
-          <button type="button" onClick={submit} disabled={submitting || !file || !branchId || !title.trim() || prompt.trim().length < 12 || !caption.trim()} className="inline-flex min-h-11 items-center gap-2 bg-violet-600 px-6 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">
+          <div><p className="text-[10px] font-black uppercase tracking-widest text-slate-400">Estimated xAI cost</p><p aria-live="polite" className="text-lg font-black text-slate-900"><span>${estimatedCost.toFixed(2)}</span> <span className="text-xs font-bold text-slate-400">per attempt</span></p></div>
+          <button type="button" onClick={submit} disabled={submitting || loading || !file || !branchId || !title.trim() || prompt.trim().length < 12 || !caption.trim()} className="inline-flex min-h-11 items-center gap-2 bg-violet-600 px-6 py-3 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40">
             {submitting ? <Loader2 size={17} className="animate-spin" /> : <Wand2 size={17} />} {submitting ? 'Starting…' : 'Animate post'}
           </button>
         </div>
@@ -219,7 +235,7 @@ export default function MotionPosts({ branches, selectedBranchSlug, addToast }: 
             {(job.status === 'published' || publication?.status === 'published') && <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-emerald-500 px-2.5 py-1 text-[9px] font-black uppercase tracking-wider text-white"><CheckCircle2 size={12} /> Published</span>}
           </div>
           <div className="p-4">
-            <div className="flex items-start justify-between gap-3"><div><h3 className="font-black text-slate-900">{job.title}</h3><p className="mt-1 text-[10px] font-black uppercase tracking-wider text-slate-400">{job.duration_seconds}s · {job.resolution} · {job.audio_title || 'No music'}</p></div><span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${ready ? 'bg-emerald-100 text-emerald-700' : job.status === 'failed' ? 'bg-rose-100 text-rose-700' : 'bg-violet-100 text-violet-700'}`}>{STATUS_LABEL[job.status]}</span></div>
+            <div className="flex items-start justify-between gap-3"><div><h3 className="font-black text-slate-900">{job.title}</h3><p className="mt-1 text-[10px] font-black uppercase tracking-wider text-slate-400">{job.duration_seconds}s · {job.resolution} · {isMotionPostModel(job.model) ? MOTION_POST_MODELS[job.model].label : job.model} · {job.audio_title || 'No music'}</p></div><span className={`rounded-full px-2 py-1 text-[9px] font-black uppercase ${ready ? 'bg-emerald-100 text-emerald-700' : job.status === 'failed' ? 'bg-rose-100 text-rose-700' : 'bg-violet-100 text-violet-700'}`}>{STATUS_LABEL[job.status]}</span></div>
             <p className="mt-3 line-clamp-3 text-xs leading-relaxed text-slate-500">{job.prompt}</p>
             {publication && <p className={`mt-3 rounded-xl px-3 py-2 text-[10px] font-bold ${publication.status === 'failed' || publication.status === 'needs_review' ? 'bg-rose-50 text-rose-700' : publication.status === 'published' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>Post Publisher: {publication.status.replace('_', ' ')}{publication.status === 'scheduled' ? ` for ${new Date(publication.scheduled_for).toLocaleString()}` : ''}</p>}
             {finish?.status === 'failed' && <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-[10px] font-bold text-rose-700">Text render failed: {finish.error_message || 'Unknown render error'}</p>}

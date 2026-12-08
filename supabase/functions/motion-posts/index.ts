@@ -1,12 +1,18 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import {
+  estimateMotionPostCost,
+  isMotionPostModel,
+  MOTION_POST_MODELS,
+  MOTION_POST_STANDARD_MODEL,
+  type MotionPostResolution,
+} from "../_shared/motion-post-models.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
 const ORG_ID = "00000000-0000-0000-0000-000000000001";
 const XAI_BASE = "https://api.x.ai/v1";
-const MODEL = "grok-imagine-video-1.5";
 const BUCKET = "motion-posts";
 const RENDER_WEBHOOK = Deno.env.get("MOTION_POST_RENDER_WEBHOOK") || "https://n8n.sproutify.app/webhook/trellis-episode-video";
 const CORS = {
@@ -82,10 +88,6 @@ async function xaiKey(db: any) {
   return clean(data?.xai_api_key, 500);
 }
 
-function estimatedCost(duration: number, resolution: string) {
-  const rate = resolution === "1080p" ? 0.25 : resolution === "480p" ? 0.08 : 0.14;
-  return Number((duration * rate + 0.01).toFixed(2));
-}
 
 async function signedAssetUrl(db: any, asset: any) {
   const { data, error } = await db.storage.from(asset.storage_bucket).createSignedUrl(asset.storage_path, 60 * 60);
@@ -185,7 +187,9 @@ Deno.serve(async (req: Request) => {
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
 
   try {
-    if (body.op === "list_audio") return json({ ok: true, tracks: await listAudio(db, userId) });
+    if (body.op === "list_audio") {
+      return json({ ok: true, tracks: await listAudio(db, userId), models: Object.keys(MOTION_POST_MODELS) });
+    }
 
     if (body.op === "queue_finish") {
       const jobId = clean(body.job_id, 80);
@@ -268,13 +272,15 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, job });
     }
 
-    if (body.op === "generate") {
+    if (body.op === "generate" || body.op === "generate_with_model") {
+      const model = body.op === "generate" ? MOTION_POST_STANDARD_MODEL : body.model;
+      if (!isMotionPostModel(model)) return json({ error: "Choose a supported Motion Posts model." }, 400);
       const prompt = sanitizeMotionPrompt(body.prompt);
       const sourcePath = clean(body.source_path, 500);
       const title = clean(body.title, 120) || "Rekkrd motion post";
       const caption = clean(body.caption, 2200);
       const duration = [5, 7, 10, 15].includes(Number(body.duration_seconds)) ? Number(body.duration_seconds) : 7;
-      const resolution = ["480p", "720p", "1080p"].includes(body.resolution) ? body.resolution : "720p";
+      const resolution: MotionPostResolution = ["480p", "720p", "1080p"].includes(body.resolution) ? body.resolution : "720p";
       if (prompt.length < 12) return json({ error: "Describe the movement you want." }, 400);
       if (!sourcePath.startsWith(`${userId}/`)) return json({ error: "The source image path is not owned by this user." }, 403);
       const { data: sourceObject } = await db.storage.from(BUCKET).list(sourcePath.split("/").slice(0, -1).join("/"), {
@@ -300,13 +306,13 @@ Deno.serve(async (req: Request) => {
       const { error: insertError } = await db.from("motion_post_jobs").insert({
         id, organization_id: ORG_ID, created_by: userId,
         branch_id: branch?.id || null, branch_slug: branch?.slug || "rekkrd",
-        title, prompt, duration_seconds: duration, resolution, status: "queued", progress: 2,
+        title, prompt, model, duration_seconds: duration, resolution, status: "queued", progress: 2,
         source_bucket: BUCKET, source_path: sourcePath, source_url: sourceUrl,
         audio_source_type: audio?.source_type || null, audio_source_id: audio?.id || null,
         audio_title: audio?.title || null, audio_url: audio?.audio_url || null,
         audio_start_seconds: Math.max(0, Number(body.audio_start_seconds) || 0),
         caption: caption || null, output_bucket: BUCKET, output_path: outputPath,
-        cost_estimate: estimatedCost(duration, resolution),
+        cost_estimate: estimateMotionPostCost(model, resolution, duration),
       });
       if (insertError) throw new Error(`Could not create motion job: ${insertError.message}`);
 
@@ -314,7 +320,7 @@ Deno.serve(async (req: Request) => {
         method: "POST",
         headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: MODEL, prompt, duration, aspect_ratio: "9:16", resolution,
+          model, prompt, duration, aspect_ratio: "9:16", resolution,
           image: { url: sourceSigned.signedUrl },
         }),
       });

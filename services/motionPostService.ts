@@ -1,5 +1,11 @@
 import { supabase } from '../lib/supabase';
 import {
+  MOTION_POST_LITE_MODEL,
+  MOTION_POST_STANDARD_MODEL,
+  type MotionPostModel,
+  type MotionPostResolution,
+} from '../supabase/functions/_shared/motion-post-models';
+import {
   MediaTextCue, MediaTextStyle, MotionPostAudioOption, MotionPostFinishingJob,
   MotionPostJob, ScheduledPost,
 } from '../types';
@@ -36,7 +42,8 @@ export interface CreateMotionPostInput {
   prompt: string;
   source_path: string;
   duration_seconds: 5 | 7 | 10 | 15;
-  resolution: '480p' | '720p' | '1080p';
+  resolution: MotionPostResolution;
+  model: MotionPostModel;
   audio?: MotionPostAudioOption | null;
   audio_start_seconds?: number;
   caption?: string;
@@ -45,7 +52,10 @@ export interface CreateMotionPostInput {
 export async function createMotionPost(input: CreateMotionPostInput): Promise<MotionPostJob> {
   const { data, error } = await supabase.functions.invoke('motion-posts', {
     body: {
-      op: 'generate', branch_id: input.branch_id, title: input.title,
+      // The legacy operation always uses Standard. Older Edge versions reject the
+      // separate operation, so a Lite request cannot silently cost more.
+      op: input.model === MOTION_POST_STANDARD_MODEL ? 'generate' : 'generate_with_model',
+      model: input.model, branch_id: input.branch_id, title: input.title,
       prompt: input.prompt, source_path: input.source_path,
       duration_seconds: input.duration_seconds, resolution: input.resolution,
       audio_source_type: input.audio?.source_type || null,
@@ -102,10 +112,13 @@ async function hydrateMotionPosts(jobs: MotionPostJob[]): Promise<MotionPostJob[
   }));
 }
 
-export async function listMotionPostAudio(): Promise<MotionPostAudioOption[]> {
+export async function loadMotionPostOptions(): Promise<{ tracks: MotionPostAudioOption[]; liteAvailable: boolean }> {
   const { data, error } = await supabase.functions.invoke('motion-posts', { body: { op: 'list_audio' } });
-  if (error) throw new Error(await functionError(error, 'Could not load Rekkrd audio.'));
-  return (data?.tracks || []) as MotionPostAudioOption[];
+  if (error) throw new Error(await functionError(error, 'Could not load Motion Posts options.'));
+  return {
+    tracks: (data?.tracks || []) as MotionPostAudioOption[],
+    liteAvailable: Array.isArray(data?.models) && data.models.includes(MOTION_POST_LITE_MODEL),
+  };
 }
 
 export async function queueMotionPostFinish(input: {
