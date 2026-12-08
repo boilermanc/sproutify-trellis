@@ -1,7 +1,6 @@
-import { Branch, BranchContext, EnrichedProfile, PostHogAnalyticsResult, PostHogConnection, SpokeConnection } from '../types';
+import { Branch, BranchContext, EnrichedProfile, SpokeConnection } from '../types';
 import { supabase } from '../lib/supabase';
 import { NormalizedOrder } from '../spokeConnector';
-import { fetchPosthogAnalytics, fetchPosthogConnections } from './posthogService';
 import { computeFirstTimeBuyers, computeProfileRegistrations, formatBusinessRange, verifiedRegistrationTotals } from './businessOverviewContract.mjs';
 import { TimeWindow } from '../components/dashboard/types';
 
@@ -40,26 +39,6 @@ export interface BusinessOverviewResult {
 
 const metric = (input: Omit<BusinessMetric, 'key'> & { key: BusinessMetric['key'] }): BusinessMetric => input;
 
-const productAnalyticsCache = new Map<string, { expiresAt: number; promise: Promise<{ connections: PostHogConnection[]; results: PostHogAnalyticsResult[]; failures: number }> }>();
-
-function loadProductAnalytics(scoped: Branch[], window: TimeWindow) {
-  const key = `${window}:${scoped.map(branch => branch.id).sort().join('|')}`;
-  const cached = productAnalyticsCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.promise;
-  const promise = fetchPosthogConnections().then(async connections => {
-    const active = connections.filter(connection => connection.status === 'active' && scoped.some(branch => branch.id === connection.branch_id));
-    const settled = await Promise.allSettled(active.map(connection => fetchPosthogAnalytics(connection.id, window === '30d' ? 30 : 7)));
-    return {
-      connections: active,
-      results: settled.filter((item): item is PromiseFulfilledResult<PostHogAnalyticsResult> => item.status === 'fulfilled').map(item => item.value),
-      failures: settled.filter(item => item.status === 'rejected').length,
-    };
-  });
-  productAnalyticsCache.set(key, { expiresAt: Date.now() + 5 * 60_000, promise });
-  promise.catch(() => productAnalyticsCache.delete(key));
-  return promise;
-}
-
 function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
   if (!context || context.isAllSelected) return branches;
   const selected = new Set(context.activeBranchSlugs);
@@ -67,6 +46,10 @@ function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
 }
 
 const aggregateSources = {
+  rejoice: {
+    source: 'Rejoice · Supabase Auth',
+    reason: 'Counts confirmed accounts and guest upgrades by the date they became permanent accounts.',
+  },
   rekkrd: {
     source: 'Rekkrd · PostHog signup_completed',
     reason: 'Counts one completed signup per account ID during the selected New York calendar dates.',
@@ -112,28 +95,12 @@ export async function fetchBusinessOverview(input: {
   window: TimeWindow;
 }): Promise<BusinessOverviewResult> {
   const scoped = scopedBranches(input.branches, input.branchContext);
-  const errors: string[] = [];
   const connectionByBranch = new Map(scoped.filter(b => b.spoke_connection_id).map(b => [b.id, b.spoke_connection_id as string]));
-  const aggregateCounts = readAggregateCounts(scoped.filter(branch => Object.hasOwn(aggregateSources, branch.slug)), input.window);
-  const productBranches = scoped.filter(branch => branch.slug === 'rejoice');
-  let posthogResults: PostHogAnalyticsResult[] = [];
-
-  try {
-    const analytics = productBranches.length ? await loadProductAnalytics(productBranches, input.window) : null;
-    posthogResults = analytics?.results ?? [];
-    const failures = analytics?.failures ?? 0;
-    if (failures) errors.push(`${failures} product analytics source${failures === 1 ? '' : 's'} could not be refreshed.`);
-  } catch {
-    errors.push('Product analytics connections could not be loaded.');
-  }
-
-  const { details: counts, asOf } = await aggregateCounts;
+  const { details: counts, asOf } = await readAggregateCounts(scoped.filter(branch => Object.hasOwn(aggregateSources, branch.slug)), input.window);
   const reportTime = asOf ? new Date(asOf) : new Date();
   const enrollments = counts.find(detail => detail.branchSlug === 'sweetwater-technology');
   const signupCounts = new Map(counts.filter(detail => detail !== enrollments).map(detail => [detail.branchId, detail]));
-  const posthogByBranch = new Map(posthogResults.map(result => [result.branch_id, result]));
   const registrationDetails: BusinessMetricBranchDetail[] = scoped.map(branch => {
-    const result = posthogByBranch.get(branch.id);
     const connectionId = connectionByBranch.get(branch.id);
     const signupCount = signupCounts.get(branch.id);
     if (signupCount) return signupCount;
@@ -142,11 +109,6 @@ export async function fetchBusinessOverview(input: {
       value: null, state: 'not_applicable', source: 'Client portal enrollments',
       reason: 'Staff-provisioned client accounts appear on the Client portal enrollments card.',
       refreshedAt: null,
-    };
-    if (branch.slug === 'rejoice' && result) return {
-      branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: null, state: 'partial', source: 'PostHog',
-      reason: 'The current Rejoice signal combines signup and app-install events, so it is not promoted as registrations.', refreshedAt: result.fetched_at,
     };
     if (branch.slug === 'sproutify-home' && connectionId) {
       const sourceProfiles = input.profiles.filter(profile => profile._spoke_id === connectionId);
@@ -206,7 +168,7 @@ export async function fetchBusinessOverview(input: {
   return {
     rangeLabel: formatBusinessRange(input.window, reportTime),
     refreshedAt: latestRefresh,
-    errors,
+    errors: [],
     metrics: [
       metric({
         key: 'registrations', label: scoped.length === 1 && signupCounts.has(scoped[0].id) ? 'Completed signups' : 'New registrations',

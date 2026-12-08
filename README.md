@@ -26,7 +26,9 @@ selected New York calendar dates and confirmed before the report cutoff. The
 spoke owns the eligibility rules and returns only a count. The same request
 counts Rekkrd's `signup_completed` event once per account ID against the same
 start and cutoff, through the active PostHog connection for Rekkrd's US Cloud
-project. The 7-day and 30-day windows start at midnight in New York on their
+project. Rejoice counts confirmed permanent accounts by their Auth confirmation
+time, or by the recorded guest conversion time when applicable. Its Supabase
+spoke returns an aggregate only. The 7-day and 30-day windows start at midnight in New York on their
 first day and end just before the report cutoff. Sproutify Home's provisional
 customer-record count remains visible in the details.
 
@@ -41,12 +43,17 @@ For release, use the owning ATL repository to apply the migration that adds
 `public.trellis_count_completed_signups(p_start_at, p_end_at)` to the ATL production
 project. Deploy `business-overview-counts` to the Trellis Hub ahead of the
 frontend. The function uses the existing server-only `ATL_SPOKE_SERVICE_KEY`
-and checks the active ATL project binding. No Hub schema change is needed.
+and checks the active ATL project binding. For Rejoice, apply its owning
+repository's `trellis_count_completed_signups` migration before deploying the
+Hub function. Rejoice uses its existing encrypted server-side spoke credential
+and an active connection to the Rejoice project. No Hub schema change is needed.
 Before releasing the frontend, compare each response with an aggregate query
 from its source over the same cutoff and verify access with an assigned staff
 account and a user outside the branch. For Rekkrd, compare the distinct account
 IDs on `signup_completed` in PostHog with the Overview details. Verify both
-the 7-day and 30-day filters and confirm an unavailable PostHog count leaves
+the 7-day and 30-day filters. For Rejoice, compare both displayed counts against
+the spoke's confirmed accounts and guest conversions over the same window.
+Confirm an unavailable source leaves
 the other branch counts visible.
 
 Local checks include `npm run test:business-overview`, `npx tsc --noEmit`,
