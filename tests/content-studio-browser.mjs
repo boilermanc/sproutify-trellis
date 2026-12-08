@@ -34,10 +34,31 @@ try {
   });
   await page.goto(base+'/__studio_fixture__');
   await page.getByRole('button',{name:'Content Studio',exact:true}).click();
-  const titles=['Social Hub','Content Intelligence','Reddit Ads','Creative Studio','Media Generation','Motion Posts','Promo Studio','Post Scheduler','Card Studio','Ad Performance','Post Performance','Clip Studio','Trellis Sessions','Trellis Episodes'];
-  for(const title of titles){
+  const examples = {
+    'Social Hub': 'Instagram post draft',
+    'Content Intelligence': 'Content opportunity brief',
+    'Reddit Ads': 'Promoted Reddit post',
+    'Creative Studio': 'Three-slide carousel ad',
+    'Media Generation': 'Generated product shot',
+    'Motion Posts': 'Animated photo post',
+    'Promo Studio': 'Product promo storyboard',
+    'Post Scheduler': 'Publishing queue',
+    'Card Studio': 'Instagram quote card',
+    'Ad Performance': 'Paid creative comparison',
+    'Post Performance': 'Organic post results',
+    'Clip Studio': 'Vertical YouTube Short',
+    'Trellis Sessions': 'Mastered background music',
+    'Trellis Episodes': 'Episode ready for review',
+  };
+  for (const [title, example] of Object.entries(examples)) {
     await page.getByRole('button',{name:title,exact:true}).click();
     await page.getByRole('heading',{name:'Choose a branch to begin'}).waitFor();
+    const figure = page.getByRole('figure', { name: 'Example: ' + example });
+    await figure.waitFor();
+    assert.equal(await figure.locator('figcaption').isVisible(), true, title + ' has an output caption');
+    for (const img of await figure.locator('img').all()) {
+      await img.evaluate(image => image.decode());
+    }
     assert.equal(await page.locator('#studio-branch-picker').innerText(),'Select branch',title);
     assert.equal(await page.locator('main input:visible,main textarea:visible,main select:visible').count(),0,title+' starts without forms');
     assert.equal(await page.locator('main').evaluate(el=>el.scrollHeight<=el.clientHeight+4),true,title+' entry fits viewport');
@@ -47,6 +68,13 @@ try {
   await page.getByRole('button',{name:/Fixture Alpha/}).click();
   await page.getByRole('button',{name:'Next: post details'}).waitFor();
   assert.equal(await page.locator('#studio-branch-picker').innerText(),'Fixture Alpha');
+  const motionExample = page.getByRole('figure', { name: 'Example: Animated photo post' });
+  assert.equal(await motionExample.isVisible(), false, 'example starts collapsed in the workspace');
+  const disclosure = page.locator('main summary').filter({ hasText: 'Example output' });
+  await disclosure.press('Enter');
+  await motionExample.waitFor();
+  await disclosure.press('Enter');
+  await motionExample.waitFor({ state: 'hidden' });
   assert.equal(await page.locator('main textarea:visible, main select:visible').count(),0);
   assert.equal(await page.getByRole('button',{name:'Next: post details'}).isDisabled(),true);
   await page.locator('input[type=file]').setInputFiles({name:'test.png',mimeType:'image/png',buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWZkAAAAASUVORK5CYII=','base64')});
@@ -77,8 +105,12 @@ try {
   page.once('dialog',d=>d.accept());
   await page.getByRole('button',{name:'Card Studio',exact:true}).click();
   await page.getByRole('heading',{name:'Choose a branch to begin'}).waitFor();
-  for (const name of ['Transcriptions','Studio Albums']) {
+  for (const [name, example] of Object.entries({
+    Transcriptions: 'Editable transcript',
+    'Studio Albums': 'Album with cover and track list',
+  })) {
     await page.getByRole('button',{name,exact:true}).click();
+    await page.getByRole('figure', { name: 'Example: ' + example }).waitFor();
     assert.equal(await page.locator('#studio-branch-picker').count(),0,name+' has no misleading scope');
   }
   await page.getByRole('button',{name:'Motion Posts',exact:true}).click();
@@ -87,5 +119,5 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'mobile entry has no horizontal overflow');
   await page.screenshot({path:process.env.STUDIO_SCREENSHOT || (await import('node:path')).join((await import('node:os')).tmpdir(),'content-studio-start.png'),fullPage:true,animations:'disabled'});
   assert.deepEqual(errors,[]);
-  console.log('PASS: all 14 branch gates; real header selection; Motion Posts wizard; cancelled/accepted branch reset; draft navigation protection; branch-independent tools; clean re-entry; mobile layout; no browser exceptions.');
+  console.log('PASS: 16 visible examples; keyboard disclosure; all 14 branch gates; real header selection; Motion Posts wizard; cancelled/accepted branch reset; draft navigation protection; branch-independent tools; clean re-entry; mobile layout; no browser exceptions.');
 } finally {await browser.close();}

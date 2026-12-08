@@ -84,6 +84,10 @@ chat/brief handoff, brand isolation and mobile layout.
 
 ## Content intelligence workflow
 
+### Content Studio examples
+
+Open any section in Content Studio to see a sample of the output. In sections that ask for a branch, the sample is visible before you choose one and stays available under **Example output** in the workspace. The examples use fictional content and figures so you can explore the tools without generating anything or connecting an account.
+
 ### Card Studio groups and suggested briefs
 
 Use **Done with this group** to close the working gallery into a summary. Resume
