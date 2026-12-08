@@ -62,7 +62,7 @@ const BusinessOverview: React.FC<Props> = ({ branches, branchContext, spokeConne
       <div className={`grid grid-cols-2 gap-3 ${result?.metrics.length === 5 ? 'md:grid-cols-3 xl:grid-cols-5' : 'xl:grid-cols-4'}`}>
         {(result?.metrics || []).map(metric => {
           const Icon = metricIcon[metric.key];
-          return <button key={metric.key} type="button" onClick={() => setSelected(metric)} className="min-h-[150px] border border-[#E5E7EB] p-4 text-left transition hover:border-[#94A3B8] hover:bg-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B4B]">
+          return <button key={metric.key} type="button" disabled={loading} onClick={() => setSelected(metric)} className="min-h-[150px] disabled:cursor-wait border border-[#E5E7EB] p-4 text-left transition hover:border-[#94A3B8] hover:bg-[#F8FAFC] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0B6B4B]">
             <div className="flex items-start justify-between gap-2"><Icon size={18} className="text-[#0B6B4B]" /><span className={`rounded-full px-2 py-1 text-[8px] font-black uppercase tracking-wider ${stateStyle[metric.state]}`}>{stateLabel[metric.state]}</span></div>
             <p className="mt-5 text-[11px] font-black uppercase tracking-[0.09em] text-[#64748B]">{metric.label}</p>
             <p className="mt-1 text-3xl font-black tracking-[-0.04em] text-[#0F172A]">{loading ? '…' : metric.value == null ? '—' : metric.value.toLocaleString()}</p>
