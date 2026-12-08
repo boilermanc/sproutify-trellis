@@ -46,6 +46,10 @@ function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
 }
 
 const aggregateSources = {
+  'once-upon-a-drawing': {
+    source: 'Once Upon A Drawing · Supabase Auth',
+    reason: 'Counts permanent accounts confirmed during the selected New York calendar dates.',
+  },
   rejoice: {
     source: 'Rejoice · Supabase Auth',
     reason: 'Counts confirmed accounts and guest upgrades by the date they became permanent accounts.',

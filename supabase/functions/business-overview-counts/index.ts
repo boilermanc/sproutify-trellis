@@ -8,8 +8,34 @@ type CountBranch = { id: string; slug: string; spoke_connection_id: string | nul
 
 const atlUrl = "https://povudgtvzggnxwgtjexa.supabase.co";
 const rejoiceUrl = "https://btjttjjmmebwwouuwvmh.supabase.co";
+const onceUponADrawingUrl = "https://cdhymstkzhlxcucbzipr.supabase.co";
 const rekkrdPosthogHost = "https://us.posthog.com";
 const rekkrdPosthogProject = "605974";
+
+async function countSpokeSignups(branch: CountBranch, spokeUrl: string, startAt: string, endAt: string) {
+  if (!branch.spoke_connection_id) return null;
+  const hub = adminClient();
+  const { data: connection, error: connectionError } = await hub.from("spoke_connections")
+    .select("id").eq("id", branch.spoke_connection_id).eq("organization_id", ORG_ID)
+    .eq("status", "active").in("supabase_url", [spokeUrl, spokeUrl + "/"]).maybeSingle();
+  if (connectionError) throw connectionError;
+  if (!connection) return null;
+
+  const { data: serviceKey, error: keyError } = await hub.rpc("get_spoke_connection_key", {
+    p_connection_id: connection.id,
+  });
+  if (keyError) throw keyError;
+  if (typeof serviceKey !== "string" || !serviceKey) return null;
+
+  const spoke = createClient(spokeUrl, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error } = await spoke.rpc("trellis_count_completed_signups", {
+    p_start_at: startAt, p_end_at: endAt,
+  }).abortSignal(AbortSignal.timeout(10_000));
+  if (error) throw error;
+  return data;
+}
 
 Deno.serve(createBusinessOverviewCountsHandler({
   cors,
@@ -56,29 +82,11 @@ Deno.serve(createBusinessOverviewCountsHandler({
       if (error) throw error;
       return count;
     },
-    async rejoice(branch: CountBranch, startAt: string, endAt: string) {
-      if (!branch.spoke_connection_id) return null;
-      const hub = adminClient();
-      const { data: connection, error: connectionError } = await hub.from("spoke_connections")
-        .select("id").eq("id", branch.spoke_connection_id).eq("organization_id", ORG_ID)
-        .eq("status", "active").in("supabase_url", [rejoiceUrl, rejoiceUrl + "/"]).maybeSingle();
-      if (connectionError) throw connectionError;
-      if (!connection) return null;
-
-      const { data: serviceKey, error: keyError } = await hub.rpc("get_spoke_connection_key", {
-        p_connection_id: connection.id,
-      });
-      if (keyError) throw keyError;
-      if (typeof serviceKey !== "string" || !serviceKey) return null;
-
-      const rejoice = createClient(rejoiceUrl, serviceKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      });
-      const { data, error } = await rejoice.rpc("trellis_count_completed_signups", {
-        p_start_at: startAt, p_end_at: endAt,
-      }).abortSignal(AbortSignal.timeout(10_000));
-      if (error) throw error;
-      return data;
+    rejoice(branch: CountBranch, startAt: string, endAt: string) {
+      return countSpokeSignups(branch, rejoiceUrl, startAt, endAt);
+    },
+    "once-upon-a-drawing"(branch: CountBranch, startAt: string, endAt: string) {
+      return countSpokeSignups(branch, onceUponADrawingUrl, startAt, endAt);
     },
     async rekkrd(branch: CountBranch, startAt: string, endAt: string) {
       const { data: connection, error } = await adminClient().from("posthog_connections")
