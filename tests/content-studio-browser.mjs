@@ -14,6 +14,10 @@ try {
     const url=new URL(route.request().url());
     if(url.origin!==base) {
       if(url.pathname.endsWith('/rest/v1/branches')) return route.fulfill({json:branches});
+      if (url.pathname.endsWith('/functions/v1/motion-posts')) {
+        assert.equal(route.request().postDataJSON()?.op, 'list_audio', 'this fixture never generates a paid video');
+        return route.fulfill({ json: { tracks: [], models: ['grok-imagine-video-1.5', 'grok-imagine-video-1.5-lite'] } });
+      }
       if(url.pathname.includes('/functions/')) return route.fulfill({json:{jobs:[],albums:[],releases:[],tracks:[]}});
       return route.fulfill({json:[]});
     }
@@ -84,6 +88,14 @@ try {
   await page.getByRole('button',{name:'Next: review settings'}).click();
   await page.getByRole('heading',{name:'Review settings and cost'}).waitFor();
   assert.equal(await page.locator('main textarea:visible').count(),0);
+  const modelPicker = page.getByLabel('Animation model', { exact: true });
+  assert.equal(await modelPicker.inputValue(), 'grok-imagine-video-1.5-lite');
+  await page.getByText('$0.22', { exact: true }).waitFor();
+  await modelPicker.selectOption('grok-imagine-video-1.5');
+  await page.getByText('$0.99', { exact: true }).waitFor();
+  await modelPicker.selectOption('grok-imagine-video-1.5-lite');
+  await page.getByRole('button', { name: '5s', exact: true }).click();
+  await page.getByText('$0.16', { exact: true }).waitFor();
   assert.equal(await page.getByRole('button',{name:'Animate post',exact:true}).isEnabled(),true);
   page.once('dialog',d=>d.dismiss());
   await page.getByRole('button',{name:'Card Studio',exact:true}).click();

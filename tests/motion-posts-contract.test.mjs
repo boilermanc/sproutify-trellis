@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import {
+  estimateMotionPostCost, isMotionPostModel, MOTION_POST_LITE_MODEL, MOTION_POST_STANDARD_MODEL,
+} from '../supabase/functions/_shared/motion-post-models.ts';
 
 const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 
@@ -16,7 +19,10 @@ test('Motion Posts schema is owner-scoped and stores no xAI key in job rows', ()
 
 test('Edge Function uses the official xAI image-to-video contract server-side', () => {
   const edge = read('supabase/functions/motion-posts/index.ts');
-  assert.match(edge, /grok-imagine-video-1\.5/);
+  assert.match(edge, /if \(!isMotionPostModel\(model\)\)/);
+  assert.match(edge, /model, prompt, duration/);
+  assert.match(edge, /title, prompt, model, duration_seconds/);
+  assert.match(edge, /cost_estimate: estimateMotionPostCost\(model, resolution, duration\)/);
   assert.match(edge, /\/videos\/generations/);
   assert.match(edge, /image:\s*\{\s*url:/);
   assert.match(edge, /aspect_ratio:\s*"9:16"/);
@@ -26,10 +32,32 @@ test('Edge Function uses the official xAI image-to-video contract server-side', 
   assert.match(edge, /Marketing operator access required/);
 });
 
+test('Lite and Standard Motion Posts use their published price, including one source image', () => {
+  assert.equal(estimateMotionPostCost(MOTION_POST_LITE_MODEL, '720p', 7), 0.22);
+  assert.equal(estimateMotionPostCost(MOTION_POST_STANDARD_MODEL, '720p', 7), 0.99);
+  assert.equal(estimateMotionPostCost(MOTION_POST_LITE_MODEL, '480p', 5), 0.11);
+  assert.equal(estimateMotionPostCost(MOTION_POST_LITE_MODEL, '1080p', 15), 2.11);
+  assert.equal(isMotionPostModel('__proto__'), false);
+  assert.equal(isMotionPostModel('grok-imagine-video'), false);
+  assert.equal(isMotionPostModel(MOTION_POST_LITE_MODEL), true);
+});
+
+test('a mixed-version Motion Posts rollout cannot silently fulfill a Lite request at Standard cost', () => {
+  const edge = read('supabase/functions/motion-posts/index.ts');
+  const client = read('services/motionPostService.ts');
+  const page = read('pages/MotionPosts.tsx');
+  assert.match(edge, /body\.op === "generate" \? MOTION_POST_STANDARD_MODEL : body\.model/);
+  assert.match(client, /input\.model === MOTION_POST_STANDARD_MODEL \? 'generate' : 'generate_with_model'/);
+  assert.match(client, /Array\.isArray\(data\?\.models\) && data\.models\.includes\(MOTION_POST_LITE_MODEL\)/);
+  assert.match(page, /liteAvailable && preferLite \? MOTION_POST_LITE_MODEL : MOTION_POST_STANDARD_MODEL/);
+});
+
 test('organization secrets remain restricted to active owners and admins', () => {
   const secrets = read('supabase/functions/tenant-secrets/index.ts');
   assert.match(secrets, /\.eq\("auth_user_id", userData\.user\.id\)/);
-  assert.match(secrets, /\.in\("role", \["owner", "admin"\]\)/);
+  assert.match(secrets, /const isAdmin = \["owner", "admin"\]\.includes\(secretManager\.role\)/);
+  assert.match(secrets, /secrets: isAdmin \? toConfig\(data\) : \{/);
+  assert.match(secrets, /if \(op === "save"\) \{\s*if \(!isAdmin\)/);
   assert.match(secrets, /Owner or admin access required/);
 });
 
