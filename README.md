@@ -19,6 +19,35 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 3. Run the app:
    `npm run dev`
 
+## Business Overview signup and enrollment counts
+
+**New registrations** includes ATL Urban Farms Auth accounts created during the
+selected New York calendar dates and confirmed before the report cutoff. The
+spoke owns the eligibility rules and returns only a count. Rekkrd's rolling
+PostHog signup-event count and Sproutify Home's provisional customer-record count
+remain visible in the details. The headline total uses the selected calendar
+dates and verified account sources.
+
+**Client portal enrollments** is visible when the Sweetwater Technology branch
+is selected. It counts newly provisioned accounts in `sw_client_accounts` using
+`created_at`. Accounts count before their first sign-in. A successful zero and an
+unavailable source have distinct displays. The browser receives counts and cutoff
+timestamps through the authenticated and branch-scoped `business-overview-counts`
+Edge Function.
+
+For release, use the owning ATL repository to apply the migration that adds
+`public.trellis_count_completed_signups(p_start_at, p_end_at)` to the ATL production
+project. Deploy `business-overview-counts` to the Trellis Hub ahead of the
+frontend. The function uses the existing server-only `ATL_SPOKE_SERVICE_KEY`
+and checks the active ATL project binding. No Hub schema change is needed.
+Before releasing the frontend, compare each response with an aggregate query
+from its source over the same cutoff and verify access with an assigned staff
+account and a user outside the branch. Verify both the 7-day and 30-day filters.
+
+Local checks include `npm run test:business-overview`, `npx tsc --noEmit`,
+`deno check supabase/functions/business-overview-counts/index.ts`, and
+`npm run build`. The ATL repository has the source query's database tests.
+
 ## Server-side AI
 
 Gemini, OpenAI and Anthropic text requests (including Sage, social copy, brand

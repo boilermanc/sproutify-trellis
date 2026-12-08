@@ -1,0 +1,54 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.90.1";
+import { ORG_ID, adminClient, cors, requireTrellisUser } from "../_shared/posthog.ts";
+import { createBusinessOverviewCountsHandler } from "./handler.mjs";
+
+type Actor = Exclude<Awaited<ReturnType<typeof requireTrellisUser>>, Response>;
+type CountBranch = { slug: string; spoke_connection_id: string | null };
+
+const atlUrl = "https://povudgtvzggnxwgtjexa.supabase.co";
+
+Deno.serve(createBusinessOverviewCountsHandler({
+  cors,
+  authorize: requireTrellisUser,
+  async findBranch(actor: Actor, branchId: string) {
+    const hub = adminClient();
+    if (!["owner", "admin"].includes(actor.role)) {
+      const { data: assignment, error } = await hub.from("trellis_user_branches")
+        .select("id").eq("trellis_user_id", actor.operatorId).eq("branch_id", branchId).maybeSingle();
+      if (error) throw error;
+      if (!assignment) return null;
+    }
+
+    const { data: branch, error } = await hub.from("branches")
+      .select("slug,spoke_connection_id").eq("id", branchId).eq("is_active", true).maybeSingle();
+    if (error) throw error;
+    return branch;
+  },
+  async countSignups(branch: CountBranch, startAt: string, endAt: string) {
+    const serviceKey = Deno.env.get("ATL_SPOKE_SERVICE_KEY");
+    if (!serviceKey || !branch.spoke_connection_id) return null;
+
+    // Use the reviewed ATL host for credentials. The saved branch binding must match.
+    const { data: connection, error: connectionError } = await adminClient().from("spoke_connections")
+      .select("id").eq("id", branch.spoke_connection_id).eq("organization_id", ORG_ID)
+      .eq("status", "active").in("supabase_url", [atlUrl, atlUrl + "/"]).maybeSingle();
+    if (connectionError) throw connectionError;
+    if (!connection) return null;
+
+    const atl = createClient(atlUrl, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const { data, error } = await atl.rpc("trellis_count_completed_signups", {
+      p_start_at: startAt, p_end_at: endAt,
+    });
+    if (error) throw error;
+    return data;
+  },
+  async countEnrollments(startAt: string, endAt: string) {
+    const { count, error } = await adminClient().from("sw_client_accounts")
+      .select("user_id", { count: "exact", head: true })
+      .gte("created_at", startAt).lt("created_at", endAt);
+    if (error) throw error;
+    return count;
+  },
+}));
