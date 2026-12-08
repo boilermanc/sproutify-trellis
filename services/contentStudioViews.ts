@@ -1,6 +1,12 @@
 import type { ViewState } from '../types';
 
-export const CONTENT_STUDIO_VIEWS: Partial<Record<ViewState, { title: string; branchRequired: boolean; nextAction: string }>> = {
+interface StudioView {
+  title: string;
+  branchRequired: boolean;
+  nextAction: string;
+}
+
+const studioViews = {
   'social-hub': { title: 'Social Hub', branchRequired: true, nextAction: 'Choose the branch you want to work on, then connect a channel or create a social post.' },
   'content-intelligence': { title: 'Content Intelligence', branchRequired: true, nextAction: 'Choose a branch, then review its brand brief or research a content idea.' },
   'reddit-growth': { title: 'Reddit Ads', branchRequired: true, nextAction: 'Choose a branch, then select an ad account and the advertising task you want to work on.' },
@@ -17,4 +23,7 @@ export const CONTENT_STUDIO_VIEWS: Partial<Record<ViewState, { title: string; br
   'trellis-studio': { title: 'Trellis Sessions', branchRequired: true, nextAction: 'Choose a branch, then create a session or continue one from its library.' },
   'studio-albums': { title: 'Studio Albums', branchRequired: false, nextAction: '' },
   'trellis-episodes': { title: 'Trellis Episodes', branchRequired: true, nextAction: 'Choose a branch, then create an episode or continue existing work.' },
-};
+} satisfies Partial<Record<ViewState, StudioView>>;
+
+export type ContentStudioView = keyof typeof studioViews;
+export const CONTENT_STUDIO_VIEWS: Partial<Record<ViewState, StudioView>> = studioViews;

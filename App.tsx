@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Layout from './components/Layout';
 import ContentStudioStart from './components/ContentStudioStart';
+import { ContentStudioExampleDisclosure } from './components/ContentStudioExample';
 import { CONTENT_STUDIO_VIEWS } from './services/contentStudioViews';
 import Dashboard from './pages/Dashboard';
 import Profiles from './pages/Profiles';
@@ -728,7 +729,10 @@ const AppContent: React.FC = () => {
           if (!studioView) return;
           const target = event.target as HTMLInputElement;
           if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || (target.tagName === 'INPUT' && target.type !== 'search')) studioDirty.current = true;
-        }}>{renderView()}</div>}
+        }}>
+          {studioView && <ContentStudioExampleDisclosure view={activeView} open={!studioView.branchRequired} />}
+          {renderView()}
+        </div>}
 
       {/* Global Toast Notification Engine */}
       <div className="pointer-events-none fixed bottom-6 left-1/2 z-[300] w-full max-w-md -translate-x-1/2 space-y-2 px-4">
