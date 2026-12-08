@@ -43,7 +43,7 @@ export function isPosthogRefreshRequest(req: Request): boolean {
 export async function requireTrellisUser(
   req: Request,
   roles?: string[],
-): Promise<{ userId: string; role: string } | Response> {
+): Promise<{ userId: string; operatorId: string; role: string } | Response> {
   const authHeader = req.headers.get("Authorization") || "";
   if (!authHeader.startsWith("Bearer ")) return json({ error: "Not authenticated" }, 401);
 
@@ -57,7 +57,7 @@ export async function requireTrellisUser(
   const db = adminClient();
   const { data: operator, error: operatorError } = await db
     .from("trellis_users")
-    .select("role,status")
+    .select("id,role,status")
     .eq("auth_user_id", userData.user.id)
     .maybeSingle();
 
@@ -67,7 +67,7 @@ export async function requireTrellisUser(
   if (roles && !roles.includes(operator.role)) {
     return json({ error: "Owner or admin access is required" }, 403);
   }
-  return { userId: userData.user.id, role: operator.role };
+  return { userId: userData.user.id, operatorId: operator.id, role: operator.role };
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

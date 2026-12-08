@@ -1,7 +1,8 @@
 import { Branch, BranchContext, EnrichedProfile, PostHogAnalyticsResult, PostHogConnection, SpokeConnection } from '../types';
+import { supabase } from '../lib/supabase';
 import { NormalizedOrder } from '../spokeConnector';
 import { fetchPosthogAnalytics, fetchPosthogConnections } from './posthogService';
-import { computeFirstTimeBuyers, computeProfileRegistrations, formatBusinessRange } from './businessOverviewContract.mjs';
+import { computeFirstTimeBuyers, computeProfileRegistrations, formatBusinessRange, verifiedRegistrationTotals } from './businessOverviewContract.mjs';
 import { TimeWindow } from '../components/dashboard/types';
 
 export type BusinessMetricState = 'available' | 'partial' | 'unconnected' | 'not_applicable' | 'error';
@@ -18,13 +19,14 @@ export interface BusinessMetricBranchDetail {
 }
 
 export interface BusinessMetric {
-  key: 'registrations' | 'paying' | 'expired' | 'ending';
+  key: 'registrations' | 'enrollments' | 'paying' | 'expired' | 'ending';
   label: string;
   value: number | null;
   state: BusinessMetricState;
   covered: number;
   eligible: number;
   sourceLabel: string;
+  sourceBranchName?: string;
   explanation: string;
   details: BusinessMetricBranchDetail[];
 }
@@ -64,6 +66,34 @@ function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
   return branches.filter(branch => selected.has(branch.slug));
 }
 
+const aggregateSources = {
+  atlurbanfarms: {
+    source: 'ATL Urban Farms · Supabase Auth',
+    reason: 'Counts accounts created in the selected period that confirmed their email by the reporting cutoff.',
+  },
+  'sweetwater-technology': {
+    source: 'Sweetwater Technology · Client portal',
+    reason: 'Counts newly provisioned client accounts. A client can be enrolled before their first sign-in.',
+  },
+};
+
+async function readAggregateCount(branch: Branch, window: TimeWindow): Promise<BusinessMetricBranchDetail> {
+  const source = aggregateSources[branch.slug as keyof typeof aggregateSources];
+  const detail = { branchId: branch.id, branchName: branch.name, branchSlug: branch.slug, source: source.source };
+  try {
+    const { data, error } = await supabase.functions.invoke('business-overview-counts', {
+      body: { branch_id: branch.id, window },
+    });
+    if (error || !Number.isSafeInteger(data?.value) || data.value < 0
+      || typeof data.refreshed_at !== 'string' || !Number.isFinite(Date.parse(data.refreshed_at))) {
+      throw new Error('Business count unavailable');
+    }
+    return { ...detail, value: data.value, state: 'available', reason: source.reason, refreshedAt: data.refreshed_at };
+  } catch {
+    return { ...detail, value: null, state: 'error', reason: 'This source could not be refreshed. Try again from Overview.', refreshedAt: null };
+  }
+}
+
 export async function fetchBusinessOverview(input: {
   branches: Branch[];
   branchContext?: BranchContext;
@@ -75,27 +105,44 @@ export async function fetchBusinessOverview(input: {
   const scoped = scopedBranches(input.branches, input.branchContext);
   const errors: string[] = [];
   const connectionByBranch = new Map(scoped.filter(b => b.spoke_connection_id).map(b => [b.id, b.spoke_connection_id as string]));
-  let posthogConnections: PostHogConnection[] = [];
+  const aggregateCounts = Promise.all(scoped
+    .filter(branch => Object.hasOwn(aggregateSources, branch.slug))
+    .map(branch => readAggregateCount(branch, input.window)));
+  const productBranches = scoped.filter(branch => ['rekkrd', 'rejoice'].includes(branch.slug));
   let posthogResults: PostHogAnalyticsResult[] = [];
 
   try {
-    const analytics = await loadProductAnalytics(scoped, input.window);
-    posthogConnections = analytics.connections;
-    posthogResults = analytics.results;
-    const failures = analytics.failures;
+    const analytics = productBranches.length ? await loadProductAnalytics(productBranches, input.window) : null;
+    posthogResults = analytics?.results ?? [];
+    const failures = analytics?.failures ?? 0;
     if (failures) errors.push(`${failures} product analytics source${failures === 1 ? '' : 's'} could not be refreshed.`);
   } catch {
     errors.push('Product analytics connections could not be loaded.');
   }
 
+  const counts = await aggregateCounts;
+  const atlSignups = counts.find(detail => detail.branchSlug === 'atlurbanfarms');
+  const enrollments = counts.find(detail => detail.branchSlug === 'sweetwater-technology');
   const posthogByBranch = new Map(posthogResults.map(result => [result.branch_id, result]));
   const registrationDetails: BusinessMetricBranchDetail[] = scoped.map(branch => {
     const result = posthogByBranch.get(branch.id);
     const connectionId = connectionByBranch.get(branch.id);
+    if (branch.slug === 'atlurbanfarms' && atlSignups) return atlSignups;
+    if (branch.slug === 'sweetwater-technology') return {
+      branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
+      value: null, state: 'not_applicable', source: 'Client portal enrollments',
+      reason: 'Staff-provisioned client accounts appear on the Client portal enrollments card.',
+      refreshedAt: null,
+    };
     if (branch.slug === 'rekkrd' && result) return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: result.data.lifecycle_funnel.signed_up, state: 'available', source: 'PostHog · signup_completed',
-      reason: 'Distinct Rekkrd signup events in the selected product-analytics window.', refreshedAt: result.fetched_at,
+      value: result.stale ? null : result.data.lifecycle_funnel.signed_up,
+      state: result.stale ? 'error' : 'partial',
+      source: 'PostHog · signup_completed',
+      reason: result.stale
+        ? 'The Rekkrd signup snapshot could not be refreshed.'
+        : `Distinct signup events over PostHog’s rolling ${input.window === '30d' ? 30 : 7} days. The headline total uses New York calendar dates.`,
+      refreshedAt: result.fetched_at,
     };
     if (branch.slug === 'rejoice' && result) return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
@@ -119,7 +166,13 @@ export async function fetchBusinessOverview(input: {
       reason: 'A profile or customer creation timestamp is not automatically an account registration.', refreshedAt: null,
     };
   });
-  const registrationAvailable = registrationDetails.filter(detail => detail.value !== null);
+  const registrations = verifiedRegistrationTotals(registrationDetails);
+  const registrationEligible = registrationDetails.filter(detail => detail.state !== 'not_applicable').length;
+  const registrationState = registrations.covered > 0
+    ? registrations.covered === registrationEligible ? 'available' : 'partial'
+    : registrationDetails.some(detail => detail.state === 'error') ? 'error'
+      : registrationDetails.some(detail => detail.state === 'partial') ? 'partial'
+        : 'unconnected';
 
   const buyerDetails: BusinessMetricBranchDetail[] = scoped.map(branch => {
     const connectionId = connectionByBranch.get(branch.id);
@@ -148,8 +201,8 @@ export async function fetchBusinessOverview(input: {
     refreshedAt: null,
   }));
 
-  const latestRefresh = [...registrationDetails, ...buyerDetails]
-    .map(detail => detail.refreshedAt).filter((value): value is string => !!value).sort().at(-1) || new Date().toISOString();
+  const latestRefresh = [...registrationDetails, ...buyerDetails, enrollments]
+    .map(detail => detail?.refreshedAt).filter((value): value is string => !!value).sort().at(-1) || new Date().toISOString();
 
   return {
     rangeLabel: formatBusinessRange(input.window),
@@ -157,12 +210,21 @@ export async function fetchBusinessOverview(input: {
     errors,
     metrics: [
       metric({
-        key: 'registrations', label: 'New registrations',
-        value: registrationAvailable.length ? registrationAvailable.reduce((sum, detail) => sum + (detail.value || 0), 0) : null,
-        state: registrationAvailable.length ? (registrationAvailable.length === scoped.length && registrationAvailable.every(detail => detail.state === 'available') ? 'available' : 'partial') : errors.length ? 'error' : 'unconnected',
-        covered: registrationAvailable.length, eligible: scoped.length, sourceLabel: 'Verified product signup events',
-        explanation: 'Only branches with a verified account-registration event contribute to this total.', details: registrationDetails,
+        key: 'registrations', label: scoped.length === 1 && atlSignups ? 'Completed signups' : 'New registrations',
+        value: registrations.value, state: registrationState,
+        covered: registrations.covered, eligible: registrationEligible,
+        sourceLabel: 'Verified account registrations', sourceBranchName: registrations.branchName,
+        explanation: 'The total counts verified account registrations within the selected New York calendar dates.',
+        details: registrationDetails,
       }),
+      ...(enrollments ? [metric({
+        key: 'enrollments', label: 'Client portal enrollments',
+        value: enrollments.value, state: enrollments.state,
+        covered: Number(enrollments.state === 'available'), eligible: 1,
+        sourceLabel: enrollments.source, sourceBranchName: enrollments.branchName,
+        explanation: 'New Sweetwater Technology client accounts provisioned during the selected dates.',
+        details: [enrollments],
+      })] : []),
       metric({
         key: 'paying', label: scoped.length === 1 && scoped[0]?.slug === 'atlurbanfarms' ? 'First-time buyers' : 'New paying / first-time buyers',
         value: buyerValues.length ? buyerValues.reduce((sum, detail) => sum + (detail.value || 0), 0) : null,
