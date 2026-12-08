@@ -1,0 +1,22 @@
+export function rekkrdSignupQuery(startAt, endAt) {
+  const start = Date.parse(startAt);
+  const end = Date.parse(endAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) {
+    throw new RangeError('Invalid Rekkrd signup window');
+  }
+
+  return `
+    SELECT uniqExact(distinct_id) AS signed_up
+    FROM events
+    WHERE event = 'signup_completed'
+      AND distinct_id != ''
+      AND timestamp >= fromUnixTimestamp64Milli(${start}, 'UTC')
+      AND timestamp < fromUnixTimestamp64Milli(${end}, 'UTC')
+  `;
+}
+
+export function normalizeRekkrdSignupCount(value) {
+  // PostHog may serialize a ClickHouse UInt64 as a string.
+  const count = typeof value === 'string' && /^[0-9]+$/.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(count) && count >= 0 ? count : null;
+}

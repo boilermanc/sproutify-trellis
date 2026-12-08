@@ -154,6 +154,7 @@ export async function runPosthogQuery(
   apiKey: string,
   query: string,
   name: string,
+  signal?: AbortSignal,
 ): Promise<{ columns: string[]; results: unknown[][] }> {
   const response = await fetch(`${hostUrl}/api/projects/${encodeURIComponent(projectId)}/query/`, {
     method: "POST",
@@ -162,6 +163,7 @@ export async function runPosthogQuery(
       "Content-Type": "application/json",
     },
     body: JSON.stringify({ query: { kind: "HogQLQuery", query }, name }),
+    signal,
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {

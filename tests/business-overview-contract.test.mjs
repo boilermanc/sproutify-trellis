@@ -1,5 +1,6 @@
 import test from 'node:test';
 import { createBusinessOverviewCountsHandler } from '../supabase/functions/business-overview-counts/handler.mjs';
+import { normalizeRekkrdSignupCount, rekkrdSignupQuery } from '../supabase/functions/business-overview-counts/rekkrd-signups.mjs';
 import assert from 'node:assert/strict';
 import { businessWindowBounds, buyerIdentity, computeFirstTimeBuyers, computeProfileRegistrations, isPaidOrder, verifiedRegistrationTotals } from '../services/businessOverviewContract.mjs';
 
@@ -55,7 +56,7 @@ test('counts and deduplicates Sproutify Home profile registrations and newslette
 test('headline totals preserve a real zero and exclude provisional or mismatched windows', () => {
   const atl = { branchName: 'ATL Urban Farms', state: 'available', value: 0 };
   const others = [
-    { branchName: 'Rekkrd', state: 'partial', value: 12 },
+    { branchName: 'Rolling analytics', state: 'partial', value: 12 },
     { branchName: 'Sproutify Home', state: 'partial', value: 19 },
     { branchName: 'Rejoice', state: 'error', value: null },
   ];
@@ -71,13 +72,21 @@ const signupRequest = (window = '7d') => new Request('https://fixture.invalid/co
   method: 'POST', body: JSON.stringify({ branch_id: branchId, window }),
 });
 
-function countHandler(overrides = {}) {
+function countHandler({
+  countSignups = async () => 2,
+  countEnrollments = async () => 0,
+  countRekkrd = async () => 0,
+  ...overrides
+} = {}) {
   return createBusinessOverviewCountsHandler({
     cors: {},
     authorize: async () => ({ userId: 'user' }),
     findBranch: async () => ({ slug: 'atlurbanfarms' }),
-    countSignups: async () => 2,
-    countEnrollments: async () => 0,
+    countBySlug: {
+      atlurbanfarms: countSignups,
+      'sweetwater-technology': (_, start, end) => countEnrollments(start, end),
+      rekkrd: countRekkrd,
+    },
     now: () => Date.parse(cutoff),
     ...overrides,
   });
@@ -128,5 +137,88 @@ test('a missing or failing provider does not become a zero', async () => {
     const response = await handler(signupRequest());
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: 'The business count could not be refreshed.' });
+  }
+});
+
+const rekkrdId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6094';
+const sweetwaterId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6095';
+const unassignedId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6096';
+const batchedRequest = (ids, window) => new Request('https://fixture.invalid/counts', {
+  method: 'POST', body: JSON.stringify({ branch_ids: ids, window }),
+});
+
+test('ATL and Rekkrd receive the identical New York start and cutoff for both periods across DST', async () => {
+  const asOf = '2026-03-10T04:00:30.352Z';
+  for (const [window, start] of [
+    ['7d', '2026-03-04T05:00:00.000Z'],
+    ['30d', '2026-02-09T05:00:00.000Z'],
+  ]) {
+    const calls = [];
+    let timeReads = 0;
+    const handler = countHandler({
+      findBranch: async (_, id) => ({ slug: id === branchId ? 'atlurbanfarms' : 'rekkrd' }),
+      now: () => Date.parse(asOf) + timeReads++,
+      countSignups: async (_, ...bounds) => { calls.push(['ATL', ...bounds]); return 1; },
+      countRekkrd: async (_, ...bounds) => { calls.push(['Rekkrd', ...bounds]); return 2; },
+    });
+
+    const response = await handler(batchedRequest([branchId, rekkrdId, rekkrdId], window));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { counts: { [branchId]: 1, [rekkrdId]: 2 }, refreshed_at: asOf });
+    assert.equal(timeReads, 1);
+    assert.deepEqual(calls, [['ATL', start, asOf], ['Rekkrd', start, asOf]]);
+  }
+});
+
+test('a batch preserves ATL and Sweetwater results if Rekkrd fails or another branch is inaccessible', async () => {
+  const lookups = [];
+  const sources = {
+    [branchId]: 'atlurbanfarms',
+    [rekkrdId]: 'rekkrd',
+    [sweetwaterId]: 'sweetwater-technology',
+  };
+  const handler = countHandler({
+    findBranch: async (_, id) => {
+      lookups.push(id);
+      return sources[id] ? { slug: sources[id] } : null;
+    },
+    countRekkrd: async () => { throw new Error('PostHog unavailable'); },
+  });
+  const ids = [branchId, rekkrdId, sweetwaterId, unassignedId];
+  const response = await handler(batchedRequest(ids, '7d'));
+  assert.deepEqual(lookups, ids);
+  assert.deepEqual(await response.json(), {
+    counts: { [branchId]: 2, [rekkrdId]: null, [sweetwaterId]: 0, [unassignedId]: null },
+    refreshed_at: cutoff,
+  });
+});
+
+test('Rekkrd uses only completed signups, exactly one per non-empty ID, in a half-open UTC range', () => {
+  const start = '2026-12-02T05:00:00.000Z';
+  const query = rekkrdSignupQuery(start, cutoff);
+  assert.match(query, /SELECT uniqExact\(distinct_id\) AS signed_up/);
+  assert.deepEqual([...query.matchAll(/event\s*=\s*'([^']+)'/g)].map(match => match[1]), ['signup_completed']);
+  assert.match(query, /AND distinct_id != ''/);
+  assert.ok(query.includes(`timestamp >= fromUnixTimestamp64Milli(${Date.parse(start)}, 'UTC')`));
+  assert.ok(query.includes(`timestamp < fromUnixTimestamp64Milli(${Date.parse(cutoff)}, 'UTC')`));
+  assert.throws(() => rekkrdSignupQuery(cutoff, start), RangeError);
+  assert.throws(() => rekkrdSignupQuery('invalid', cutoff), RangeError);
+});
+
+test('the headline sums verified ATL and Rekkrd counts while preserving Rekkrd zero as coverage', () => {
+  const atl = { branchName: 'ATL Urban Farms', state: 'available', value: 1 };
+  const rekkrd = { branchName: 'Rekkrd', state: 'available', value: 0 };
+  const provisional = { branchName: 'Sproutify Home', state: 'partial', value: 19 };
+  assert.deepEqual(verifiedRegistrationTotals([atl, rekkrd, provisional]), { value: 1, covered: 2, branchName: undefined });
+  assert.equal(verifiedRegistrationTotals([atl, { ...rekkrd, value: 2 }, provisional]).value, 3);
+});
+
+test('Rekkrd accepts integer results from PostHog without treating missing or unsafe values as zero', () => {
+  assert.equal(normalizeRekkrdSignupCount(3), 3);
+  assert.equal(normalizeRekkrdSignupCount('24'), 24);
+  assert.equal(normalizeRekkrdSignupCount('0'), 0);
+  assert.equal(normalizeRekkrdSignupCount(0), 0);
+  for (const invalid of [null, undefined, '', '  ', '0.5', '1e3', '-1', true, -1, '9007199254740992']) {
+    assert.equal(normalizeRekkrdSignupCount(invalid), null);
   }
 });

@@ -1,11 +1,14 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.90.1";
-import { ORG_ID, adminClient, cors, requireTrellisUser } from "../_shared/posthog.ts";
+import { ORG_ID, adminClient, cors, decryptSecret, requireTrellisUser, rowObject, runPosthogQuery } from "../_shared/posthog.ts";
 import { createBusinessOverviewCountsHandler } from "./handler.mjs";
+import { normalizeRekkrdSignupCount, rekkrdSignupQuery } from "./rekkrd-signups.mjs";
 
 type Actor = Exclude<Awaited<ReturnType<typeof requireTrellisUser>>, Response>;
-type CountBranch = { slug: string; spoke_connection_id: string | null };
+type CountBranch = { id: string; slug: string; spoke_connection_id: string | null };
 
 const atlUrl = "https://povudgtvzggnxwgtjexa.supabase.co";
+const rekkrdPosthogHost = "https://us.posthog.com";
+const rekkrdPosthogProject = "605974";
 
 Deno.serve(createBusinessOverviewCountsHandler({
   cors,
@@ -20,35 +23,53 @@ Deno.serve(createBusinessOverviewCountsHandler({
     }
 
     const { data: branch, error } = await hub.from("branches")
-      .select("slug,spoke_connection_id").eq("id", branchId).eq("is_active", true).maybeSingle();
+      .select("id,slug,spoke_connection_id").eq("id", branchId).eq("is_active", true).maybeSingle();
     if (error) throw error;
     return branch;
   },
-  async countSignups(branch: CountBranch, startAt: string, endAt: string) {
-    const serviceKey = Deno.env.get("ATL_SPOKE_SERVICE_KEY");
-    if (!serviceKey || !branch.spoke_connection_id) return null;
+  countBySlug: {
+    async atlurbanfarms(branch: CountBranch, startAt: string, endAt: string) {
+      const serviceKey = Deno.env.get("ATL_SPOKE_SERVICE_KEY");
+      if (!serviceKey || !branch.spoke_connection_id) return null;
 
-    // Use the reviewed ATL host for credentials. The saved branch binding must match.
-    const { data: connection, error: connectionError } = await adminClient().from("spoke_connections")
-      .select("id").eq("id", branch.spoke_connection_id).eq("organization_id", ORG_ID)
-      .eq("status", "active").in("supabase_url", [atlUrl, atlUrl + "/"]).maybeSingle();
-    if (connectionError) throw connectionError;
-    if (!connection) return null;
+      // Use the reviewed ATL host for credentials. The saved branch binding must match.
+      const { data: connection, error: connectionError } = await adminClient().from("spoke_connections")
+        .select("id").eq("id", branch.spoke_connection_id).eq("organization_id", ORG_ID)
+        .eq("status", "active").in("supabase_url", [atlUrl, atlUrl + "/"]).maybeSingle();
+      if (connectionError) throw connectionError;
+      if (!connection) return null;
 
-    const atl = createClient(atlUrl, serviceKey, {
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data, error } = await atl.rpc("trellis_count_completed_signups", {
-      p_start_at: startAt, p_end_at: endAt,
-    });
-    if (error) throw error;
-    return data;
-  },
-  async countEnrollments(startAt: string, endAt: string) {
-    const { count, error } = await adminClient().from("sw_client_accounts")
-      .select("user_id", { count: "exact", head: true })
-      .gte("created_at", startAt).lt("created_at", endAt);
-    if (error) throw error;
-    return count;
+      const atl = createClient(atlUrl, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { data, error } = await atl.rpc("trellis_count_completed_signups", {
+        p_start_at: startAt, p_end_at: endAt,
+      });
+      if (error) throw error;
+      return data;
+    },
+    async "sweetwater-technology"(_branch: CountBranch, startAt: string, endAt: string) {
+      const { count, error } = await adminClient().from("sw_client_accounts")
+        .select("user_id", { count: "exact", head: true })
+        .gte("created_at", startAt).lt("created_at", endAt);
+      if (error) throw error;
+      return count;
+    },
+    async rekkrd(branch: CountBranch, startAt: string, endAt: string) {
+      const { data: connection, error } = await adminClient().from("posthog_connections")
+        .select("api_key_ciphertext").eq("organization_id", ORG_ID).eq("branch_id", branch.id)
+        .eq("status", "active").eq("host_url", rekkrdPosthogHost).eq("project_id", rekkrdPosthogProject)
+        .maybeSingle();
+      if (error) throw error;
+      if (!connection) return null;
+
+      const apiKey = await decryptSecret(connection.api_key_ciphertext);
+      const result = await runPosthogQuery(
+        rekkrdPosthogHost, rekkrdPosthogProject, apiKey,
+        rekkrdSignupQuery(startAt, endAt), "Trellis Rekkrd completed signups",
+        AbortSignal.timeout(10_000),
+      );
+      return normalizeRekkrdSignupCount(rowObject(result).signed_up);
+    },
   },
 }));

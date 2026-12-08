@@ -67,6 +67,10 @@ function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
 }
 
 const aggregateSources = {
+  rekkrd: {
+    source: 'Rekkrd · PostHog signup_completed',
+    reason: 'Counts one completed signup per account ID during the selected New York calendar dates.',
+  },
   atlurbanfarms: {
     source: 'ATL Urban Farms · Supabase Auth',
     reason: 'Counts accounts created in the selected period that confirmed their email by the reporting cutoff.',
@@ -77,21 +81,26 @@ const aggregateSources = {
   },
 };
 
-async function readAggregateCount(branch: Branch, window: TimeWindow): Promise<BusinessMetricBranchDetail> {
-  const source = aggregateSources[branch.slug as keyof typeof aggregateSources];
-  const detail = { branchId: branch.id, branchName: branch.name, branchSlug: branch.slug, source: source.source };
-  try {
-    const { data, error } = await supabase.functions.invoke('business-overview-counts', {
-      body: { branch_id: branch.id, window },
-    });
-    if (error || !Number.isSafeInteger(data?.value) || data.value < 0
-      || typeof data.refreshed_at !== 'string' || !Number.isFinite(Date.parse(data.refreshed_at))) {
-      throw new Error('Business count unavailable');
+async function readAggregateCounts(
+  branches: Branch[], window: TimeWindow,
+): Promise<{ details: BusinessMetricBranchDetail[]; asOf?: string }> {
+  if (branches.length === 0) return { details: [] };
+
+  const { data, error } = await supabase.functions.invoke('business-overview-counts', {
+    body: { branch_ids: branches.map(branch => branch.id), window },
+  }).catch(() => ({ data: null, error: true }));
+  const asOf = !error && typeof data?.refreshed_at === 'string' && Number.isFinite(Date.parse(data.refreshed_at))
+    ? data.refreshed_at : undefined;
+  const details = branches.map((branch): BusinessMetricBranchDetail => {
+    const source = aggregateSources[branch.slug as keyof typeof aggregateSources];
+    const detail = { branchId: branch.id, branchName: branch.name, branchSlug: branch.slug, source: source.source };
+    const value = data?.counts?.[branch.id];
+    if (!asOf || !Number.isSafeInteger(value) || value < 0) {
+      return { ...detail, value: null, state: 'error', reason: 'This source could not be refreshed. Try again from Overview.', refreshedAt: null };
     }
-    return { ...detail, value: data.value, state: 'available', reason: source.reason, refreshedAt: data.refreshed_at };
-  } catch {
-    return { ...detail, value: null, state: 'error', reason: 'This source could not be refreshed. Try again from Overview.', refreshedAt: null };
-  }
+    return { ...detail, value, state: 'available', reason: source.reason, refreshedAt: asOf };
+  });
+  return { details, asOf };
 }
 
 export async function fetchBusinessOverview(input: {
@@ -105,10 +114,8 @@ export async function fetchBusinessOverview(input: {
   const scoped = scopedBranches(input.branches, input.branchContext);
   const errors: string[] = [];
   const connectionByBranch = new Map(scoped.filter(b => b.spoke_connection_id).map(b => [b.id, b.spoke_connection_id as string]));
-  const aggregateCounts = Promise.all(scoped
-    .filter(branch => Object.hasOwn(aggregateSources, branch.slug))
-    .map(branch => readAggregateCount(branch, input.window)));
-  const productBranches = scoped.filter(branch => ['rekkrd', 'rejoice'].includes(branch.slug));
+  const aggregateCounts = readAggregateCounts(scoped.filter(branch => Object.hasOwn(aggregateSources, branch.slug)), input.window);
+  const productBranches = scoped.filter(branch => branch.slug === 'rejoice');
   let posthogResults: PostHogAnalyticsResult[] = [];
 
   try {
@@ -120,29 +127,21 @@ export async function fetchBusinessOverview(input: {
     errors.push('Product analytics connections could not be loaded.');
   }
 
-  const counts = await aggregateCounts;
-  const atlSignups = counts.find(detail => detail.branchSlug === 'atlurbanfarms');
+  const { details: counts, asOf } = await aggregateCounts;
+  const reportTime = asOf ? new Date(asOf) : new Date();
   const enrollments = counts.find(detail => detail.branchSlug === 'sweetwater-technology');
+  const signupCounts = new Map(counts.filter(detail => detail !== enrollments).map(detail => [detail.branchId, detail]));
   const posthogByBranch = new Map(posthogResults.map(result => [result.branch_id, result]));
   const registrationDetails: BusinessMetricBranchDetail[] = scoped.map(branch => {
     const result = posthogByBranch.get(branch.id);
     const connectionId = connectionByBranch.get(branch.id);
-    if (branch.slug === 'atlurbanfarms' && atlSignups) return atlSignups;
+    const signupCount = signupCounts.get(branch.id);
+    if (signupCount) return signupCount;
     if (branch.slug === 'sweetwater-technology') return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
       value: null, state: 'not_applicable', source: 'Client portal enrollments',
       reason: 'Staff-provisioned client accounts appear on the Client portal enrollments card.',
       refreshedAt: null,
-    };
-    if (branch.slug === 'rekkrd' && result) return {
-      branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: result.stale ? null : result.data.lifecycle_funnel.signed_up,
-      state: result.stale ? 'error' : 'partial',
-      source: 'PostHog · signup_completed',
-      reason: result.stale
-        ? 'The Rekkrd signup snapshot could not be refreshed.'
-        : `Distinct signup events over PostHog’s rolling ${input.window === '30d' ? 30 : 7} days. The headline total uses New York calendar dates.`,
-      refreshedAt: result.fetched_at,
     };
     if (branch.slug === 'rejoice' && result) return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
@@ -151,13 +150,13 @@ export async function fetchBusinessOverview(input: {
     };
     if (branch.slug === 'sproutify-home' && connectionId) {
       const sourceProfiles = input.profiles.filter(profile => profile._spoke_id === connectionId);
-      const windowed = computeProfileRegistrations(sourceProfiles, connectionId, input.window);
+      const windowed = computeProfileRegistrations(sourceProfiles, connectionId, input.window, reportTime.getTime());
       const activeSubscribers = sourceProfiles.filter(profile => profile.subscribed === true).length;
       return {
         branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
         value: windowed.registrations, state: 'partial', source: 'Sproutify Home · trellis_home_customers.created_at',
         reason: `${windowed.newsletterOptIns} of ${windowed.registrations} new signup${windowed.registrations === 1 ? '' : 's'} opted into the newsletter. Current audience: ${sourceProfiles.length} profiles and ${activeSubscribers} active subscribers. Customer creation is used as the registration signal until the auth contract is signed off.`,
-        refreshedAt: new Date().toISOString(),
+        refreshedAt: reportTime.toISOString(),
       };
     }
     return {
@@ -178,9 +177,9 @@ export async function fetchBusinessOverview(input: {
     const connectionId = connectionByBranch.get(branch.id);
     if (branch.slug === 'atlurbanfarms' && connectionId) return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: computeFirstTimeBuyers(input.orders, connectionId, input.window), state: 'partial', source: 'ATL orders + legacy_orders',
+      value: computeFirstTimeBuyers(input.orders, connectionId, input.window, reportTime.getTime()), state: 'partial', source: 'ATL orders + legacy_orders',
       reason: 'Provisional first-time buyers from paid timestamps or paid/completed fulfillment states. Legacy deduplication and refunds still require source-owner sign-off.',
-      refreshedAt: new Date().toISOString(),
+      refreshedAt: reportTime.toISOString(),
     };
     return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
@@ -205,12 +204,12 @@ export async function fetchBusinessOverview(input: {
     .map(detail => detail?.refreshedAt).filter((value): value is string => !!value).sort().at(-1) || new Date().toISOString();
 
   return {
-    rangeLabel: formatBusinessRange(input.window),
+    rangeLabel: formatBusinessRange(input.window, reportTime),
     refreshedAt: latestRefresh,
     errors,
     metrics: [
       metric({
-        key: 'registrations', label: scoped.length === 1 && atlSignups ? 'Completed signups' : 'New registrations',
+        key: 'registrations', label: scoped.length === 1 && signupCounts.has(scoped[0].id) ? 'Completed signups' : 'New registrations',
         value: registrations.value, state: registrationState,
         covered: registrations.covered, eligible: registrationEligible,
         sourceLabel: 'Verified account registrations', sourceBranchName: registrations.branchName,
