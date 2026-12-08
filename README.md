@@ -30,6 +30,8 @@ project. Rejoice counts confirmed permanent accounts by their Auth confirmation
 time, or by the recorded guest conversion time when applicable. Its Supabase
 spoke returns an aggregate only. Once Upon A Drawing counts permanent Auth
 accounts using the confirmation timestamp and excludes anonymous guest sessions.
+Pera Home uses initial app-account email confirmations. Its website early-access
+list is separate. See the [Pera Home brand guide](docs/brand-profiles/pera-home.md).
 The 7-day and 30-day windows start at midnight in New York on their first day
 and end just before the report cutoff. Sproutify Home's provisional customer
 count remains visible in the details.
@@ -45,11 +47,12 @@ For release, use the owning ATL repository to apply the migration that adds
 `public.trellis_count_completed_signups(p_start_at, p_end_at)` to the ATL production
 project. Deploy `business-overview-counts` to the Trellis Hub ahead of the
 frontend. The function uses the existing server-only `ATL_SPOKE_SERVICE_KEY`
-and checks the active ATL project binding. For Rejoice and Once Upon A Drawing,
+and checks the active ATL project binding. For Rejoice, Once Upon A Drawing, and Pera Home,
 apply the `trellis_count_completed_signups` migration from the owning repository
 before deploying the Hub function. Each uses its existing encrypted server-side
-spoke credential and an active connection to its own project. No Hub schema
-change is needed.
+spoke credential and an active connection to its own project. Pera Home also
+requires the Trellis branch and brand setup migration and a signup-only spoke
+connection with no profile table mappings.
 Before releasing the frontend, compare each response with an aggregate query
 from its source over the same cutoff and verify access with an assigned staff
 account and a user outside the branch. For Rekkrd, compare the distinct account

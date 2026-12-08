@@ -9,6 +9,7 @@ type CountBranch = { id: string; slug: string; spoke_connection_id: string | nul
 const atlUrl = "https://povudgtvzggnxwgtjexa.supabase.co";
 const rejoiceUrl = "https://btjttjjmmebwwouuwvmh.supabase.co";
 const onceUponADrawingUrl = "https://cdhymstkzhlxcucbzipr.supabase.co";
+const peraHomeUrl = "https://rzxrsdgqmaxuozuksrlw.supabase.co";
 const rekkrdPosthogHost = "https://us.posthog.com";
 const rekkrdPosthogProject = "605974";
 
@@ -87,6 +88,9 @@ Deno.serve(createBusinessOverviewCountsHandler({
     },
     "once-upon-a-drawing"(branch: CountBranch, startAt: string, endAt: string) {
       return countSpokeSignups(branch, onceUponADrawingUrl, startAt, endAt);
+    },
+    "pera-home"(branch: CountBranch, startAt: string, endAt: string) {
+      return countSpokeSignups(branch, peraHomeUrl, startAt, endAt);
     },
     async rekkrd(branch: CountBranch, startAt: string, endAt: string) {
       const { data: connection, error } = await adminClient().from("posthog_connections")

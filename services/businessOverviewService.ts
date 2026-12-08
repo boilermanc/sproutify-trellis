@@ -46,6 +46,10 @@ function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
 }
 
 const aggregateSources = {
+  'pera-home': {
+    source: 'Pera Home · Supabase Auth',
+    reason: 'Counts app accounts by first email confirmation during the selected New York calendar dates.',
+  },
   'once-upon-a-drawing': {
     source: 'Once Upon A Drawing · Supabase Auth',
     reason: 'Counts permanent accounts confirmed during the selected New York calendar dates.',
@@ -100,7 +104,9 @@ export async function fetchBusinessOverview(input: {
 }): Promise<BusinessOverviewResult> {
   const scoped = scopedBranches(input.branches, input.branchContext);
   const connectionByBranch = new Map(scoped.filter(b => b.spoke_connection_id).map(b => [b.id, b.spoke_connection_id as string]));
-  const { details: counts, asOf } = await readAggregateCounts(scoped.filter(branch => Object.hasOwn(aggregateSources, branch.slug)), input.window);
+  const aggregateBranches = scoped.filter(branch => Object.hasOwn(aggregateSources, branch.slug)
+    && (branch.slug !== 'pera-home' || connectionByBranch.has(branch.id)));
+  const { details: counts, asOf } = await readAggregateCounts(aggregateBranches, input.window);
   const reportTime = asOf ? new Date(asOf) : new Date();
   const enrollments = counts.find(detail => detail.branchSlug === 'sweetwater-technology');
   const signupCounts = new Map(counts.filter(detail => detail !== enrollments).map(detail => [detail.branchId, detail]));
@@ -108,6 +114,12 @@ export async function fetchBusinessOverview(input: {
     const connectionId = connectionByBranch.get(branch.id);
     const signupCount = signupCounts.get(branch.id);
     if (signupCount) return signupCount;
+    if (branch.slug === 'pera-home') return {
+      branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
+      value: null, state: 'unconnected', source: aggregateSources['pera-home'].source,
+      reason: 'The Pera Home signup source is awaiting its Supabase connection.',
+      refreshedAt: null,
+    };
     if (branch.slug === 'sweetwater-technology') return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
       value: null, state: 'not_applicable', source: 'Client portal enrollments',
