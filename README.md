@@ -23,10 +23,12 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 
 **New registrations** includes ATL Urban Farms Auth accounts created during the
 selected New York calendar dates and confirmed before the report cutoff. The
-spoke owns the eligibility rules and returns only a count. Rekkrd's rolling
-PostHog signup-event count and Sproutify Home's provisional customer-record count
-remain visible in the details. The headline total uses the selected calendar
-dates and verified account sources.
+spoke owns the eligibility rules and returns only a count. The same request
+counts Rekkrd's `signup_completed` event once per account ID against the same
+start and cutoff, through the active PostHog connection for Rekkrd's US Cloud
+project. The 7-day and 30-day windows start at midnight in New York on their
+first day and end just before the report cutoff. Sproutify Home's provisional
+customer-record count remains visible in the details.
 
 **Client portal enrollments** is visible when the Sweetwater Technology branch
 is selected. It counts newly provisioned accounts in `sw_client_accounts` using
@@ -42,7 +44,10 @@ frontend. The function uses the existing server-only `ATL_SPOKE_SERVICE_KEY`
 and checks the active ATL project binding. No Hub schema change is needed.
 Before releasing the frontend, compare each response with an aggregate query
 from its source over the same cutoff and verify access with an assigned staff
-account and a user outside the branch. Verify both the 7-day and 30-day filters.
+account and a user outside the branch. For Rekkrd, compare the distinct account
+IDs on `signup_completed` in PostHog with the Overview details. Verify both
+the 7-day and 30-day filters and confirm an unavailable PostHog count leaves
+the other branch counts visible.
 
 Local checks include `npm run test:business-overview`, `npx tsc --noEmit`,
 `deno check supabase/functions/business-overview-counts/index.ts`, and
