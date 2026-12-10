@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, AlertTriangle, BarChart3, Clock3, Loader2, RefreshCw, Repeat2, Route, Users } from 'lucide-react';
 import { fetchPosthogAnalytics, fetchPosthogConnections } from '../services/posthogService';
 import { BranchContext, BranchInfo, PostHogAnalyticsResult, PostHogConnection } from '../types';
+import { getStorefrontSearchProfile } from '../supabase/functions/_shared/posthog-storefront-search.mjs';
+import StorefrontSearchReport from './StorefrontSearchReport';
 
 interface Props {
   branches: BranchInfo[];
@@ -16,10 +18,14 @@ const PostHogAnalyticsPanel: React.FC<Props> = ({ branches, branchContext, onDat
   const [results, setResults] = useState<PostHogAnalyticsResult[]>([]);
   const [windowDays, setWindowDays] = useState<7 | 30 | 90>(30);
   const [loading, setLoading] = useState(true);
+  const [connectionsLoading, setConnectionsLoading] = useState(true);
+  const requestVersion = useRef(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    loadConnections().then(setConnections).catch(err => setError(err instanceof Error ? err.message : 'Could not load PostHog connections'));
+    loadConnections().then(setConnections)
+      .catch(err => setError(err instanceof Error ? err.message : 'Could not load PostHog connections'))
+      .finally(() => setConnectionsLoading(false));
   }, []);
 
   const scopedConnections = useMemo(() => {
@@ -30,6 +36,8 @@ const PostHogAnalyticsPanel: React.FC<Props> = ({ branches, branchContext, onDat
   }, [connections, branches, branchContext]);
 
   const load = async (force = false) => {
+    const version = ++requestVersion.current;
+    if (connectionsLoading) return;
     if (scopedConnections.length === 0) {
       setResults([]);
       setLoading(false);
@@ -39,6 +47,7 @@ const PostHogAnalyticsPanel: React.FC<Props> = ({ branches, branchContext, onDat
     setLoading(true);
     setError(null);
     const settled = await Promise.allSettled(scopedConnections.map(connection => loadAnalytics(connection.id, windowDays, force)));
+    if (version !== requestVersion.current) return;
     const loaded = settled.filter((item): item is PromiseFulfilledResult<PostHogAnalyticsResult> => item.status === 'fulfilled').map(item => item.value);
     const failures = settled.filter((item): item is PromiseRejectedResult => item.status === 'rejected');
     setResults(loaded);
@@ -47,7 +56,15 @@ const PostHogAnalyticsPanel: React.FC<Props> = ({ branches, branchContext, onDat
     setLoading(false);
   };
 
-  useEffect(() => { load(false); }, [windowDays, scopedConnections.map(connection => connection.id).join('|')]);
+  useEffect(() => {
+    void load(false);
+    return () => { requestVersion.current++; };
+  }, [connectionsLoading, windowDays, scopedConnections.map(connection => connection.id).join('|')]);
+
+  const storefrontSearchBranches = branches.filter(branch =>
+    getStorefrontSearchProfile(branch.slug) &&
+    (!branchContext || branchContext.isAllSelected || branchContext.activeBranchSlugs.includes(branch.slug))
+  );
 
   const totals = useMemo(() => results.reduce((sum, result) => {
     sum.dau += result.data.active_users.daily;
@@ -75,6 +92,18 @@ const PostHogAnalyticsPanel: React.FC<Props> = ({ branches, branchContext, onDat
       </div>
 
       {error && <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-bold text-amber-700"><AlertTriangle size={14} className="mt-0.5 shrink-0" />{error}</div>}
+
+      {storefrontSearchBranches.map(branch => {
+        const profile = getStorefrontSearchProfile(branch.slug);
+        const connection = scopedConnections.find(item => item.branch_id === branch.id && item.project_id === profile?.projectId);
+        const result = results.find(item => item.connection_id === connection?.id && item.data.window_days === windowDays);
+        return <React.Fragment key={branch.id}>
+          <StorefrontSearchReport branchName={branch.name} windowDays={windowDays}
+            loading={connectionsLoading || Boolean(connection && loading && !result)}
+            connected={Boolean(connection)} connectionLookupFailed={Boolean(error && !connections.length)}
+            stale={result?.stale ?? false} report={result?.data.storefront_search} />
+        </React.Fragment>;
+      })}
 
       {loading && results.length === 0 ? (
         <div className="flex items-center justify-center py-12 text-violet-600"><Loader2 size={24} className="animate-spin" /></div>

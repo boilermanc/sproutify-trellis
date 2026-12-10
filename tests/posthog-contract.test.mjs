@@ -14,6 +14,75 @@ import {
   qualifyPosthogEventId,
   sanitizePosthogProperties,
 } from '../supabase/functions/_shared/posthog-contract.mjs';
+import {
+  buildStorefrontSearchQueries,
+  fallbackStorefrontSearchReport,
+  getStorefrontSearchProfile,
+  readStorefrontSearchReport,
+} from '../supabase/functions/_shared/posthog-storefront-search.mjs';
+
+test('scopes the ATL search report to its project, production hosts, launch and requested period', () => {
+  const profile = getStorefrontSearchProfile('atlurbanfarms');
+  assert.equal(profile.projectId, '797316');
+  assert.equal(getStorefrontSearchProfile('rekkrd'), undefined);
+  const early = buildStorefrontSearchQueries(profile, 30, Date.parse('2026-12-11T01:00:00Z'));
+  for (const query of Object.values(early)) {
+    assert.match(query, /event = 'product_search'/);
+    assert.match(query, /timestamp >= toDateTime\(1796867400\)/);
+    assert.match(query, /IN \('atlurbanfarms.com', 'www.atlurbanfarms.com'\)/);
+    assert.match(query, /NOT IN \('atl search qa zz'\)/);
+    assert.match(query, /countIf\(toString\(properties\['result_count'\]\) = '0'\)/);
+  }
+  const later = Date.parse('2027-01-10T01:00:00Z');
+  assert.match(early.weeks, /toStartOfWeek\(toTimeZone\(timestamp, 'America\/New_York'\), 1\)/);
+  const native = buildStorefrontSearchQueries({ ...profile, event: 'catalog_search', hosts: [], excludedTerms: [] }, 7, later);
+  assert.ok(native.ranks.includes('timestamp >= toDateTime(' + (later / 1000 - 7 * 86400) + ')'));
+  assert.match(native.ranks, /event = 'catalog_search'/);
+  assert.doesNotMatch(native.ranks, /\$host IN|NOT IN/);
+});
+
+test('counts all searches and ranks zero-result terms separately from the most popular terms', () => {
+  const report = readStorefrontSearchReport([
+    ['basil', 18, 1, 1, 2],
+    ['tomato', '12', 0, 2, 3],
+    ['cilantro', 6, 6, 16, 1],
+  ], [
+    ['2026-12-07', 23, 4],
+    ['2026-12-14', '27', '3'],
+  ], '2026-12-15T15:00:00.000Z');
+  assert.equal(report.searches, 50);
+  assert.equal(report.zero_results, 7);
+  assert.deepEqual(report.top_searches.map(row => row.term), ['basil', 'tomato']);
+  assert.deepEqual(report.top_zero_results.map(row => row.term), ['cilantro', 'basil']);
+  assert.equal(report.top_zero_results[0].zero_results, 6);
+  assert.equal(report.status, 'ready');
+});
+
+test('masks adjacent decimal dots in both reports and preserves domain dots for rejection', () => {
+  const profile = getStorefrontSearchProfile('atlurbanfarms');
+  const queries = buildStorefrontSearchQueries(profile, 30, Date.parse('2026-12-11T01:00:00Z'));
+  for (const query of Object.values(queries)) {
+    const replacements = [...query.matchAll(/, '(\(\^\|[^']+)', '([^']+)'\)/g)];
+    const maskDecimals = term => replacements.reduce((masked, [, pattern, replacement]) => {
+      const regex = new RegExp(pattern.replaceAll('\\\\', '\\'), 'gu');
+      const jsReplacement = replacement.replace(/\\\\(\d)/g, (_, group) => '$' + group);
+      return masked.replace(regex, jsReplacement);
+    }, term);
+    assert.equal(maskDecimals('ph 6.0 6.5 7.0'), 'ph 60 65 70');
+    assert.equal(maskDecimals('ph 6.0 example.com'), 'ph 60 example.com');
+  }
+});
+
+test('distinguishes no activity, incomplete results, an outage, and saved search data', () => {
+  const fetchedAt = '2026-12-10T15:00:00.000Z';
+  const empty = readStorefrontSearchReport([], [], fetchedAt);
+  assert.equal(empty.searches, 0);
+  assert.deepEqual(empty.top_zero_results, []);
+  assert.throws(() => readStorefrontSearchReport([], [['2026-12-07', 1, 0]], fetchedAt), /Inconsistent/);
+  assert.throws(() => readStorefrontSearchReport([], [['2026-12-07', 0, 1]], fetchedAt), /Invalid/);
+  assert.deepEqual(fallbackStorefrontSearchReport(), { status: 'unavailable' });
+  assert.deepEqual(fallbackStorefrontSearchReport(empty), { ...empty, status: 'stale' });
+});
 
 test('maps lifecycle events and normalizes custom milestones', () => {
   assert.equal(canonicalEventType('user_signed_up'), 'product_signup');

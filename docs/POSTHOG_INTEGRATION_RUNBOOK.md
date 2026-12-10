@@ -121,6 +121,30 @@ local source. `posthogLifecycleForBranch()` now preserves that proxy only for
 Rejoice, including its Installed/Identified labels. Other branches use canonical
 lifecycle events, including Rekkrd's aliases. Contract tests cover this separation.
 
+## ATL storefront search in Reports
+
+Under **Reports → PostHog**, select ATL Urban Farms and the 7-, 30-, or 90-day
+window. The search section shows total searches, zero-result counts and rate,
+weekly volume, and separate top-ten lists for all terms and zero-result terms.
+ATL search tracking started on December 9, 2026 (Eastern). Traffic requires
+analytics opt-in. The report filters to production hostnames and excludes the
+deployment test. Weeks use Eastern time.
+
+If ATL has no PostHog connection, connect its US Cloud project **797316** under
+**Settings → Integrations → PostHog Product Analytics** using a project-scoped
+Query Read key. The existing authenticated analytics function and hourly
+snapshots handle the report. A PostHog webhook or event ingest configuration is
+unnecessary for this report. Query failures display the most recent snapshot
+when available or an unavailable message.
+
+To enable another branch, add its PostHog project, search event and property
+names, tracking start, production hosts, and test exclusions to
+`supabase/functions/_shared/posthog-storefront-search.mjs`. Dedicated native app
+projects can omit hostname filtering with an empty hosts list. The source event
+should capture an analytics-consented search term and the numeric count of
+results shown. Trellis stores aggregate counts and ranked terms rather than raw
+events or shopper identities.
+
 ## Ask Sage about connected properties
 
 Sage discovers PostHog connections on each product-analytics question. Existing

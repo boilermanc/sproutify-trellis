@@ -212,7 +212,26 @@ export interface PostHogConnection {
   updated_at: string;
 }
 
+export interface PostHogSearchTerm {
+  term: string;
+  searches: number;
+  zero_results: number;
+}
+
+export type PostHogStorefrontSearch =
+  | { status: 'unavailable' }
+  | {
+    status: 'ready' | 'stale';
+    fetched_at: string;
+    searches: number;
+    zero_results: number;
+    weeks: Array<{ week: string; searches: number; zero_results: number }>;
+    top_searches: PostHogSearchTerm[];
+    top_zero_results: PostHogSearchTerm[];
+  };
+
 export interface PostHogAnalyticsSummary {
+  storefront_search?: PostHogStorefrontSearch;
   coverage?: { signup: boolean; paid: boolean; ordered_funnel: boolean; note: string; started_at?: string; activity_split?: boolean };
   paid_conversions?: number | null;
   window_days: 7 | 30 | 90;
