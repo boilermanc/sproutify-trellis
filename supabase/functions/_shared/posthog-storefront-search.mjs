@@ -20,6 +20,8 @@ const quote = value => "'" + value.replaceAll('\\', '\\\\').replaceAll("'", "\\'
 const list = values => values.map(quote).join(', ');
 const termCharacters = String.raw`^[\p{L}\p{M}\p{N} ,&'’().-]+$`;
 const decimalPoints = String.raw`(^|[ ,(])(\p{Nd}+)\.(\p{Nd}+)([ ,)-]|$)`;
+const maskDecimalPoints = value => 'replaceRegexpAll(' + value + ', ' + quote(decimalPoints) + ', ' +
+  quote(String.raw`\1\2\3\4`) + ')';
 const streetAddress = String.raw`\b[0-9]+[a-z]?\s+.+\b(?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|ct|court|way)\b`;
 
 export function buildStorefrontSearchQueries(profile, days, nowMs) {
@@ -27,6 +29,8 @@ export function buildStorefrontSearchQueries(profile, days, nowMs) {
   const end = Math.floor(nowMs / 1000);
   const term = 'lowerUTF8(trim(toString(properties[' + quote(profile.termProperty) + '])))';
   const result = 'toString(properties[' + quote(profile.resultsProperty) + '])';
+  // Two passes cover decimal values that share a separator consumed by the first pass.
+  const maskedTerm = maskDecimalPoints(maskDecimalPoints(term));
   const scope = 'FROM events\n' +
     'WHERE event = ' + quote(profile.event) + '\n' +
     '  AND timestamp >= toDateTime(' + start + ') AND timestamp < toDateTime(' + end + ')\n' +
@@ -37,7 +41,7 @@ export function buildStorefrontSearchQueries(profile, days, nowMs) {
     '  AND match(' + term + ', ' + quote(String.raw`\p{L}`) + ')\n' +
     '  AND NOT match(' + term + ', ' + quote(String.raw`(?:\p{Nd}[^\p{Nd}]*){7}`) + ')\n' +
     '  AND NOT match(' + term + ', ' + quote(streetAddress) + ')\n' +
-    '  AND NOT match(replaceRegexpAll(' + term + ', ' + quote(decimalPoints) + ', ' + quote(String.raw`\1\2\3\4`) + '), ' + quote(String.raw`\.`) + ')\n' +
+    '  AND NOT match(' + maskedTerm + ', ' + quote(String.raw`\.`) + ')\n' +
     '  AND match(' + result + ", '^(0|[1-9][0-9]*)$')";
 
   // Rank each list separately so zero-result terms can appear even when their

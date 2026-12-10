@@ -58,6 +58,21 @@ test('counts all searches and ranks zero-result terms separately from the most p
   assert.equal(report.status, 'ready');
 });
 
+test('masks adjacent decimal dots in both reports and preserves domain dots for rejection', () => {
+  const profile = getStorefrontSearchProfile('atlurbanfarms');
+  const queries = buildStorefrontSearchQueries(profile, 30, Date.parse('2026-12-11T01:00:00Z'));
+  for (const query of Object.values(queries)) {
+    const replacements = [...query.matchAll(/, '(\(\^\|[^']+)', '([^']+)'\)/g)];
+    const maskDecimals = term => replacements.reduce((masked, [, pattern, replacement]) => {
+      const regex = new RegExp(pattern.replaceAll('\\\\', '\\'), 'gu');
+      const jsReplacement = replacement.replace(/\\\\(\d)/g, (_, group) => '$' + group);
+      return masked.replace(regex, jsReplacement);
+    }, term);
+    assert.equal(maskDecimals('ph 6.0 6.5 7.0'), 'ph 60 65 70');
+    assert.equal(maskDecimals('ph 6.0 example.com'), 'ph 60 example.com');
+  }
+});
+
 test('distinguishes no activity, incomplete results, an outage, and saved search data', () => {
   const fetchedAt = '2026-12-10T15:00:00.000Z';
   const empty = readStorefrontSearchReport([], [], fetchedAt);
