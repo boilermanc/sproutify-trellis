@@ -11,6 +11,12 @@ import {
   runPosthogQuery,
 } from "../_shared/posthog.ts";
 import { posthogLifecycleForBranch } from "../_shared/posthog-contract.mjs";
+import {
+  buildStorefrontSearchQueries,
+  fallbackStorefrontSearchReport,
+  getStorefrontSearchProfile,
+  readStorefrontSearchReport,
+} from "../_shared/posthog-storefront-search.mjs";
 
 const CACHE_MS = 60 * 60 * 1000;
 const WINDOWS = new Set([7, 30, 90]);
@@ -49,6 +55,9 @@ Deno.serve(async (req: Request) => {
     .eq("organization_id", ORG_ID)
     .maybeSingle();
   if (!connection) return json({ error: "Connection not found" }, 404);
+  const searchProfile = getStorefrontSearchProfile(connection.branches?.slug);
+  const reportSearch = searchProfile && searchProfile.projectId === String(connection.project_id) &&
+    connection.status !== "disconnected";
 
   const { data: storedSnapshot } = await db
     .from("posthog_metric_snapshots")
@@ -64,7 +73,8 @@ Deno.serve(async (req: Request) => {
   const latest = connection.branches?.slug === 'sproutify-home' && !storedSnapshot?.result?.coverage
     ? null : storedSnapshot;
 
-  if (!force && latest && Date.now() - new Date(latest.fetched_at).getTime() < CACHE_MS) {
+  const hasCurrentReports = !reportSearch || latest?.result?.storefront_search;
+  if (!force && latest && hasCurrentReports && Date.now() - new Date(latest.fetched_at).getTime() < CACHE_MS) {
     return json({
       connection_id: connectionId,
       branch_id: connection.branch_id,
@@ -137,10 +147,28 @@ Deno.serve(async (req: Request) => {
       )
     `;
 
-    const [activityResult, funnelResult, retentionResult] = await Promise.all([
+    let searchReport;
+    if (reportSearch) {
+      const requestedAt = Date.now();
+      const { ranks, weeks } = buildStorefrontSearchQueries(searchProfile, windowDays, requestedAt);
+      const signal = AbortSignal.timeout(10000);
+      searchReport = Promise.all([
+        runPosthogQuery(connection.host_url, connection.project_id, apiKey, ranks, "Trellis storefront search rankings", signal),
+        runPosthogQuery(connection.host_url, connection.project_id, apiKey, weeks, "Trellis storefront search volume", signal),
+      ]).then(([rankResult, weekResult]) => {
+        if (rankResult.columns.join(",") !== "term,searches,zero_results,search_rank,zero_rank" ||
+            weekResult.columns.join(",") !== "week,searches,zero_results") {
+          throw new Error("Unexpected PostHog storefront search response");
+        }
+        return readStorefrontSearchReport(rankResult.results, weekResult.results, new Date(requestedAt).toISOString());
+      }).catch(() => fallbackStorefrontSearchReport(latest?.result?.storefront_search));
+    }
+
+    const [activityResult, funnelResult, retentionResult, storefrontSearch] = await Promise.all([
       runPosthogQuery(connection.host_url, connection.project_id, apiKey, activityQuery, "Trellis active users and sessions"),
       runPosthogQuery(connection.host_url, connection.project_id, apiKey, funnelQuery, "Trellis lifecycle funnel"),
       runPosthogQuery(connection.host_url, connection.project_id, apiKey, retentionQuery, "Trellis period retention"),
+      searchReport,
     ]);
 
     const activity = rowObject(activityResult);
@@ -189,6 +217,7 @@ Deno.serve(async (req: Request) => {
     const retained30 = n(retention.retained_30);
 
     const summary = {
+      storefront_search: storefrontSearch,
       coverage: lifecycle.coverage ? {
         ...lifecycle.coverage,
         activity_split: Boolean(homeTrackingStart && Date.parse(homeTrackingStart) <= Date.now() - windowDays * 86400000),
