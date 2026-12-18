@@ -110,13 +110,15 @@ export default function InboundLeads() {
               </li>
             ))}
           </ul>
-          <div className="mt-3 flex gap-4">
-            <button type="button" disabled={offset === 0 || saving !== null} className="underline disabled:text-slate-400"
-              onClick={() => setOffset(value => value - 50)}>Newer leads</button>
-            <button type="button" disabled={!page.hasMore || saving !== null} className="underline disabled:text-slate-400"
-              onClick={() => setOffset(value => value + 50)}>Older leads</button>
-          </div>
         </>
+      )}
+      {(offset > 0 || page) && (
+        <nav aria-label="Lead pages" className="mt-3 flex gap-4">
+          <button type="button" disabled={offset === 0 || loading || saving !== null} className="underline disabled:text-slate-400"
+            onClick={() => setOffset(value => value - 50)}>Newer leads</button>
+          <button type="button" disabled={loading || !!error || !page?.hasMore || saving !== null} className="underline disabled:text-slate-400"
+            onClick={() => setOffset(value => value + 50)}>Older leads</button>
+        </nav>
       )}
     </section>
   );
