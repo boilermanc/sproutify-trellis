@@ -28,8 +28,9 @@ import {
 } from '../services/prospectingResearchService';
 import type { ProspectingResearchCandidate, ProspectingTerritoryMarketFactor } from '../services/prospectingResearchService';
 import ProspectDossier from '../components/prospecting/ProspectDossier';
+import InboundLeads from '../components/prospecting/InboundLeads';
 
-type Tab = 'research' | 'pipeline' | 'review' | 'playbook' | 'territories';
+type Tab = 'research' | 'pipeline' | 'review' | 'playbook' | 'territories' | 'inbound';
 type ToastFn = (message: string, type?: 'success' | 'error' | 'info') => void;
 
 type ResearchMode = 'county' | 'zip' | 'state' | 'city';
@@ -100,7 +101,7 @@ function Badge({ children, className = '' }: { children: React.ReactNode; classN
 }
 
 const Prospecting: React.FC<ProspectingProps> = ({ addToast }) => {
-  const [tab, setTab] = useState<Tab>('research');
+  const [tab, setTab] = useState<Tab>(() => new URLSearchParams(window.location.search).get('tab') === 'inbound' ? 'inbound' : 'research');
   const [prospects, setProspects] = useState<ProspectingProspect[]>([]);
   const [territories, setTerritories] = useState<ProspectingTerritory[]>([]);
   const [stats, setStats] = useState<ProspectingStats | null>(null);
@@ -510,8 +511,10 @@ const Prospecting: React.FC<ProspectingProps> = ({ addToast }) => {
     <div className="mt-6 grid grid-cols-2 gap-4 xl:grid-cols-4">{kpis.map(({ label: text, value, icon: Icon, tone }) => <div key={text} className="rounded-sm border border-slate-200 bg-white p-5 "><div className={`mb-4 flex h-10 w-10 items-center justify-center rounded-sm text-white ${tone}`}><Icon size={19}/></div><p className="text-3xl font-black tracking-tight text-slate-900">{value}</p><p className="mt-1 text-[10px] font-black uppercase tracking-widest text-slate-400">{text}</p></div>)}</div>
 
     <div className="mt-6 flex gap-2 overflow-x-auto rounded-sm border border-slate-200 bg-white p-2 ">{([
-      ['research', 'Research', Search], ['pipeline', 'Pipeline', Inbox], ['review', 'Review Queue', FileSearch], ['playbook', 'Playbook', ListChecks], ['territories', 'Territories', Map],
+      ['research', 'Research', Search], ['pipeline', 'Pipeline', Inbox], ['inbound', 'Inbound leads', Mail], ['review', 'Review Queue', FileSearch], ['playbook', 'Playbook', ListChecks], ['territories', 'Territories', Map],
     ] as const).map(([id, text, Icon]) => <button key={id} onClick={() => setTab(id)} className={`flex shrink-0 items-center gap-2 rounded-sm px-4 py-2.5 text-xs font-black uppercase tracking-widest ${tab === id ? 'bg-blue-600 text-white ' : 'text-slate-500 hover:bg-slate-50'}`}><Icon size={15}/>{text}{id === 'review' && reviewQueue.length > 0 && <span className="rounded-full bg-white/20 px-1.5">{reviewQueue.length}</span>}</button>)}</div>
+
+    {tab === 'inbound' && <InboundLeads />}
 
     {tab === 'research' && <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.6fr)]">
       <div className="space-y-5">
