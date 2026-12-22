@@ -14,7 +14,8 @@ import {
   runPosthogQuery,
 } from "../_shared/posthog.ts";
 import { getPosthogBranchDefaults } from "../_shared/posthog-contract.mjs";
-import { canReadPosthogConnection, matchesPosthogProject } from "../_shared/posthog-access.mjs";
+import { canReadPosthogConnection, hasFixedPosthogProject, matchesPosthogProject, posthogWebhookBranch } from "../_shared/posthog-access.mjs";
+import { BRIEF_SLUG } from "../_shared/posthog-morning-brief.mjs";
 import { findReportingBranch } from "../_shared/reporting-branch.ts";
 
 function publicConnection(row: Record<string, any>) {
@@ -93,13 +94,15 @@ Deno.serve(async (req: Request) => {
       apiKey = suppliedKey || await decryptSecret(existing.api_key_ciphertext);
       await runPosthogQuery(hostUrl, projectId, apiKey, "SELECT 1 AS ok", "Trellis connection test");
     } catch (error) {
-      return json({ error: branch.slug !== "frontageiq" && error instanceof Error ? error.message : "PostHog connection test failed" }, 400);
+      return json({ error: !hasFixedPosthogProject(branch.slug) && error instanceof Error ? error.message : "PostHog connection test failed" }, 400);
     }
 
-    const webhookSecret = existing ? null : newWebhookSecret();
+    const aggregateOnly = branch.slug === BRIEF_SLUG;
+    const webhookSecret = existing || aggregateOnly ? null : newWebhookSecret();
     const defaults = getPosthogBranchDefaults(branch.slug);
-    const allowedEvents = branch.slug === "frontageiq" ? defaults.allowed_events : normalizeNameList(body.allowed_events, defaults.allowed_events);
-    const allowedProperties = branch.slug === "frontageiq" ? defaults.allowed_properties : normalizeNameList(body.allowed_properties, defaults.allowed_properties);
+    const fixed = hasFixedPosthogProject(branch.slug);
+    const allowedEvents = fixed ? defaults.allowed_events : normalizeNameList(body.allowed_events, defaults.allowed_events);
+    const allowedProperties = fixed ? defaults.allowed_properties : normalizeNameList(body.allowed_properties, defaults.allowed_properties);
     const now = new Date().toISOString();
     const row = {
       organization_id: ORG_ID,
@@ -108,7 +111,8 @@ Deno.serve(async (req: Request) => {
       project_id: projectId,
       api_key_ciphertext: suppliedKey ? await encryptSecret(apiKey) : existing.api_key_ciphertext,
       api_key_preview: `${apiKey.slice(0, 7)}…${apiKey.slice(-4)}`,
-      webhook_secret_hash: existing?.webhook_secret_hash || await hashWebhookSecret(webhookSecret!),
+      // This column is required. Aggregate-only connections have no usable webhook secret.
+      webhook_secret_hash: aggregateOnly ? "disabled" : existing?.webhook_secret_hash || await hashWebhookSecret(webhookSecret!),
       allowed_events: allowedEvents,
       allowed_properties: allowedProperties,
       status: "active",
@@ -143,7 +147,7 @@ Deno.serve(async (req: Request) => {
       await db.from("posthog_connections").update({ status: "active", last_error: null, last_successful_query_at: now, updated_at: now }).eq("id", connectionId);
       return json({ success: true, tested_at: now });
     } catch (error) {
-      const message = connection.branches?.slug !== "frontageiq" && error instanceof Error ? error.message : "Connection test failed";
+      const message = !hasFixedPosthogProject(connection.branches?.slug) && error instanceof Error ? error.message : "Connection test failed";
       await db.from("posthog_connections").update({ status: "error", last_error: message, updated_at: new Date().toISOString() }).eq("id", connectionId);
       return json({ success: false, error: message }, 400);
     }
@@ -151,6 +155,11 @@ Deno.serve(async (req: Request) => {
 
   if (op === "rotate_webhook_secret") {
     const connectionId = String(body.connection_id || "");
+    const { data: connection } = await db.from("posthog_connections").select("host_url,project_id,branches(slug)")
+      .eq("id", connectionId).eq("organization_id", ORG_ID).maybeSingle();
+    if (!posthogWebhookBranch(connection)) {
+      return json({ error: "Webhook unavailable for this connection" }, 404);
+    }
     const secret = newWebhookSecret();
     const { data, error } = await db
       .from("posthog_connections")

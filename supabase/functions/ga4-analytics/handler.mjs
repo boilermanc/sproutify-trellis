@@ -1,22 +1,34 @@
-// One GA4 property and a fixed set of aggregates. Never accept a browser-supplied
-// property, filter, dimension, URL or arbitrary Google Analytics query.
-const endpoint = 'https://analyticsdata.googleapis.com/v1beta/properties/571236251:batchRunReports';
+import { confirmationLabels, editionLabels, morningBrief } from './morningBrief.mjs';
+
+// Only the branch returned by the authorization check selects a property,
+// credential and event list. The browser supplies no Google query parameters.
+const properties = new Map([
+  ['frontageiq', {
+    property: '571236251',
+    secret: 'FRONTAGEIQ_GA4_SERVICE_ACCOUNT',
+    actions: ['demo_started', 'demo_completed', 'map_opened', 'login', 'scenario_saved'],
+  }],
+  [morningBrief, {
+    property: '571284485',
+    secret: 'MORNING_BRIEF_GA4_SERVICE_ACCOUNT',
+    actions: Object.keys(confirmationLabels),
+  }],
+]);
 const metrics = ['activeUsers', 'sessions', 'screenPageViews'];
-const actions = ['demo_started', 'demo_completed', 'map_opened', 'login', 'scenario_saved'];
 const branchIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-function batchRequest(days) {
-  // Both boundaries are inclusive in the property's reporting time zone.
-  const dateRanges = [{ startDate: `${days - 1}daysAgo`, endDate: 'today' }];
+function include(fieldName, values) {
+  return { filter: { fieldName, inListFilter: { values, caseSensitive: true } } };
+}
+
+function batchRequest(dateRanges, actions) {
   return { requests: [
     { dateRanges, metrics: metrics.map(name => ({ name })) },
     {
       dateRanges,
       dimensions: [{ name: 'eventName' }],
       metrics: [{ name: 'eventCount' }],
-      dimensionFilter: {
-        filter: { fieldName: 'eventName', inListFilter: { values: actions, caseSensitive: true } },
-      },
+      dimensionFilter: include('eventName', actions),
     },
   ] };
 }
@@ -25,19 +37,19 @@ function check(condition) {
   if (!condition) throw new Error('Invalid analytics response');
 }
 
-function readRows(report, names, byEvent) {
+function readRows(report, names, dimensions, maxRows) {
   check(report && !report.error && Array.isArray(report.metricHeaders));
   check(report.metricHeaders.length === names.length && report.metricHeaders.every((header, i) =>
     header?.name === names[i] && (header.type === undefined || header.type === 'TYPE_INTEGER')));
   const { dimensionHeaders = [], rows = [], metadata = {} } = report;
-  check(Array.isArray(dimensionHeaders) && dimensionHeaders.length === (byEvent ? 1 : 0));
-  if (byEvent) check(dimensionHeaders[0]?.name === 'eventName');
+  check(Array.isArray(dimensionHeaders) && dimensionHeaders.length === dimensions.length &&
+    dimensionHeaders.every((header, i) => header?.name === dimensions[i]));
   // Google can omit empty arrays and a zero rowCount in its JSON encoding.
-  check(Array.isArray(rows) && rows.length <= (byEvent ? actions.length : 1));
+  check(Array.isArray(rows) && rows.length <= maxRows);
   check(report.rowCount === undefined || report.rowCount === rows.length);
   check(!metadata.timeZone || metadata.timeZone === 'America/New_York');
   check(!metadata.dataLossFromOtherRow && !metadata.dataTruncationReasons?.length);
-  check(!metadata.subjectToThresholding || rows.length === (byEvent ? actions.length : 1));
+  check(!metadata.subjectToThresholding || rows.length === maxRows);
   return rows.map(({ dimensionValues = [], metricValues }) => {
     check(Array.isArray(dimensionValues) && dimensionValues.length === dimensionHeaders.length);
     check(Array.isArray(metricValues) && metricValues.length === names.length);
@@ -46,22 +58,50 @@ function readRows(report, names, byEvent) {
       check(typeof value === 'string' && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)));
       return Number(value);
     });
-    return { name: dimensionValues[0]?.value, counts };
+    return { name: dimensionValues[0]?.value, edition: dimensionValues[1]?.value, counts };
   });
 }
 
-function readBatch(batch) {
+function readBatch(batch, actions) {
   check(batch && !batch.error && Array.isArray(batch.reports) && batch.reports.length === 2);
-  const [total] = readRows(batch.reports[0], metrics, false);
+  const [total] = readRows(batch.reports[0], metrics, [], 1);
   const [active_users, sessions, page_views] = total?.counts ?? [0, 0, 0];
   const events = Object.fromEntries(actions.map(name => [name, 0]));
   const seen = new Set();
-  for (const { name, counts } of readRows(batch.reports[1], ['eventCount'], true)) {
+  for (const { name, counts } of readRows(batch.reports[1], ['eventCount'], ['eventName'], actions.length)) {
     check(actions.includes(name) && !seen.has(name));
     seen.add(name);
     events[name] = counts[0];
   }
   return { active_users, sessions, page_views, events };
+}
+
+// Request this separately. An unregistered custom dimension would invalidate
+// the entire batch, including the independently useful property totals.
+async function editionCounts(run, dateRanges, actions) {
+  const editions = Object.keys(editionLabels);
+  const events = ['page_view', ...actions];
+  const dimensions = ['eventName', 'customEvent:edition'];
+  const report = await run('runReport', {
+    dateRanges,
+    dimensions: dimensions.map(name => ({ name })),
+    metrics: [{ name: 'eventCount' }],
+    dimensionFilter: { andGroup: { expressions: [
+      include('eventName', events), include('customEvent:edition', editions),
+    ] } },
+  });
+  const rows = readRows(report, ['eventCount'], dimensions, editions.length * events.length);
+  const byEdition = new Map();
+  for (const { name, edition, counts } of rows) {
+    check(editions.includes(edition) && events.includes(name));
+    const row = byEdition.get(edition) ?? {};
+    check(!Object.hasOwn(row, name));
+    row[name] = counts[0];
+    byEdition.set(edition, row);
+  }
+  return editions.filter(edition => byEdition.has(edition)).map(edition => ({
+    edition, page_view: 0, newsletter_signup: 0, community_partner_application: 0, ...byEdition.get(edition),
+  }));
 }
 
 export function createGA4Handler({ cors, authorize, findBranch, getAccessToken, fetchImpl = fetch, now = () => new Date() }) {
@@ -83,18 +123,28 @@ export function createGA4Handler({ cors, authorize, findBranch, getAccessToken, 
       // findBranch checks the operator's assignment and the active branch in Trellis.
       const { branch_id, window_days } = input;
       const branch = await findBranch(actor, branch_id);
-      if (branch?.id !== branch_id || branch.slug !== 'frontageiq' || branch.is_active === false) {
+      const config = properties.get(branch?.slug);
+      if (!config || branch.id !== branch_id || branch.is_active === false) {
         return respond({ error: 'Google Analytics is unavailable for this branch.' }, 404);
       }
-      const token = await getAccessToken();
+      const token = await getAccessToken(config.secret);
       check(typeof token === 'string' && /^\S+$/.test(token));
-      const response = await fetchImpl(endpoint, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(batchRequest(window_days)),
-      });
-      check(response.ok);
-      const summary = readBatch(await response.json());
+      const endpoint = `https://analyticsdata.googleapis.com/v1beta/properties/${config.property}`;
+      const run = async (method, body) => {
+        const response = await fetchImpl(`${endpoint}:${method}`, {
+          method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        check(response.ok);
+        return response.json();
+      };
+      // Both boundaries are inclusive in the property's reporting time zone.
+      const dateRanges = [{ startDate: `${window_days - 1}daysAgo`, endDate: 'today' }];
+      const summary = readBatch(await run('batchRunReports', batchRequest(dateRanges, config.actions)), config.actions);
+      if (branch.slug === morningBrief) {
+        summary.editions = await editionCounts(run, dateRanges, config.actions).catch(() => null);
+      }
       return respond({ branch_id, window_days, fetched_at: now().toISOString(), ...summary });
     } catch {
       // Provider and credential diagnostics can contain sensitive information.

@@ -258,11 +258,16 @@ export interface PostHogAnalyticsSummary {
   feature_adoption: Array<{ event: string; users: number; events: number }>;
 }
 
-export interface PostHogAnalyticsResult {
+export interface PostHogEditionSummary {
+  window_days: 7 | 30 | 90;
+  brief_editions: Array<{ edition: string; visits: number; views: number; signups: number; applications: number }>;
+}
+
+export interface PostHogAnalyticsResult<Summary = PostHogAnalyticsSummary | PostHogEditionSummary> {
   connection_id: string;
   branch_id: string;
   branch_name?: string | null;
-  data: PostHogAnalyticsSummary;
+  data: Summary;
   fetched_at: string;
   cached: boolean;
   stale: boolean;

@@ -7,8 +7,8 @@ const tokenUrl = "https://oauth2.googleapis.com/token";
 
 // Use only the service account's email and signing key. Endpoints and scopes
 // are fixed here, never supplied by the browser or by a credentials file.
-async function getAccessToken(): Promise<string> {
-  const config = JSON.parse(Deno.env.get("FRONTAGEIQ_GA4_SERVICE_ACCOUNT") || "{}");
+async function getAccessToken(secret: string): Promise<string> {
+  const config = JSON.parse(Deno.env.get(secret) || "{}");
   if (typeof config.client_email !== "string" ||
       !/^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$/.test(config.client_email) ||
       typeof config.private_key !== "string") throw new Error("GA4 credentials unavailable");

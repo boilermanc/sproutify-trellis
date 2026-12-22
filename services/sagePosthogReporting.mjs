@@ -1,5 +1,6 @@
 // This reader uses aggregate reports only. It never sends connection credentials,
 // raw events, or user profiles to an LLM, and never treats missing data as zero.
+import { BRIEF_EDITIONS, BRIEF_SLUG } from '../supabase/functions/_shared/posthog-morning-brief.mjs';
 
 /** @typedef {{ branchIds: string[], all: boolean, windowDays: 7|30|90, topic: string }} PosthogConversation */
 /** @typedef {{ allBranches?: import('../types').BranchInfo[], activeBranchSlugs?: string[], isAllSelected?: boolean, previous?: PosthogConversation|null }} ReportingOptions */
@@ -12,6 +13,7 @@ const count = (value) => number(value) === null ? 'unavailable' : value.toLocale
 
 function aliases(branch) {
   return [branch.name, branch.slug, branch.website_url,
+    branch.slug === BRIEF_SLUG ? 'Morning Brief' : null,
     branch.slug === 'rekkrd' ? 'rekkerd' : null].filter(Boolean);
 }
 
@@ -48,14 +50,24 @@ function retentionLine(retention, days) {
   return `${days}-day repeat activity: ${count(retained)} of ${count(cohort)} users (${(retained / cohort * 100).toFixed(1)}%) active in the preceding ${days} days also appeared in the most recent ${days} days.`;
 }
 
-const usesTabs = connection => connection.branch_slug === 'frontageiq';
+const usesTabs = connection => connection.branch_slug === 'frontageiq' || connection.branch_slug === BRIEF_SLUG;
+const briefScope = 'Morning Brief counts visits by tab session and confirmation events from readers who allow analytics. One session may visit multiple editions. These counts cannot establish unique readers or retention.';
 const tabScope = 'FrontageIQ tracks actions by browser tab. One visitor can use multiple tabs. PostHog cannot establish sessions, account milestones or retention here. See Business Overview for verified signups.';
 
 function formatReport(connection, result, windowDays, topic) {
   const data = result.data;
   const lines = [`${connection.branch_name || connection.branch_slug || 'Unnamed branch'} · project ${connection.project_id}`];
   const tabs = usesTabs(connection);
-  if (tabs) {
+  if (connection.branch_slug === BRIEF_SLUG) {
+    if (!Array.isArray(data.brief_editions)) throw new Error('Missing edition totals');
+    lines.push(briefScope);
+    for (const row of data.brief_editions) {
+      if (!Object.hasOwn(BRIEF_EDITIONS, row.edition)) continue;
+      const totals = [`Tab sessions ${count(row.visits)}`, `Page views ${count(row.views)}`];
+      if (row.edition !== 'hub') totals.push(`Newsletter signups ${count(row.signups)}`, `Community Partner applications ${count(row.applications)}`);
+      lines.push(`• ${BRIEF_EDITIONS[row.edition]} · ${totals.join(', ')}`);
+    }
+  } else if (tabs) {
     lines.push(tabScope);
     if (topic === 'summary' || topic === 'usage') lines.push(`Active browser tabs in ${windowDays} days · ${count(data.users?.total_in_window)}`);
   } else if (topic === 'summary' || topic === 'usage') {
@@ -72,7 +84,7 @@ function formatReport(connection, result, windowDays, topic) {
   if (!tabs && (topic === 'summary' || topic === 'retention')) {
     lines.push(retentionLine(data.retention, 7), retentionLine(data.retention, 30));
   }
-  if (topic === 'summary' || topic === 'features') {
+  if (connection.branch_slug !== BRIEF_SLUG && (topic === 'summary' || topic === 'features')) {
     // Only display event names that the connection already approves. These are
     // aggregate milestone names, never arbitrary properties or raw event text.
     const adoption = Array.isArray(data.feature_adoption) ? data.feature_adoption.filter((row) => connection.allowed_events.includes(row.event)) : null;
@@ -104,7 +116,8 @@ export async function answerPosthogQuestion(question, options, readers) {
   const capability = /\b(what|which)\b.*\b(live data|data sources)\b.*\b(access|connected|available|use)\b/.test(text);
   const posthog = /\bposthog\b/.test(text);
   const tabCount = /\bbrowser tabs?\b/.test(text) && (posthog || previous || hasPhrase(text, 'frontageiq'));
-  const topic = topicFor(text) || (tabCount ? 'usage' : null);
+  const briefActivity = hasPhrase(text, 'Morning Brief') && /\b(views?|applications?|editions?|tabs?)\b/.test(text);
+  const topic = topicFor(text) || (tabCount || briefActivity ? 'usage' : null);
   const followup = !!previous && (posthog || !!topic || /^(and|what about|how about|compare|same|those|them)\b/.test(text)
     || /^\d+ (days?|weeks?|months?)$/.test(text)
     || /\b(they|these apps|those apps|coming back|returning)\b/.test(text));
@@ -122,7 +135,8 @@ export async function answerPosthogQuestion(question, options, readers) {
   const available = active.map((connection) => `${connection.branch_name || connection.branch_slug || 'Unnamed branch'} (project ${connection.project_id})`).join(', ');
   if (capability || /^(which|what)\b.*\b(properties|projects|branches|apps)\b.*\bconnected\b/.test(text)
     || /^(list|show)\b.*\bconnections\b/.test(text)) {
-    return { text: `${capability ? 'I can check tracked Trellis email opens and ATL event registrations through their reporting connections.\n\n' : ''}PostHog properties connected: ${available || 'none'}.\n\nDepending on the property, I can read active users, sessions, lifecycle event counts, approved feature milestones, and repeat activity over 7 or 30 days. ${active.some(usesTabs) ? tabScope + ' ' : ''}Reports use rolling 7-, 30-, or 90-day windows and show their freshness. Ask about one branch or all PostHog properties. Arbitrary property breakdowns, raw user lists, sequenced funnels, and revenue attribution are not available through this reader.`, context: null };
+    const scopes = active.filter(usesTabs).map(connection => connection.branch_slug === BRIEF_SLUG ? briefScope : tabScope);
+    return { text: `${capability ? 'I can check tracked Trellis email opens and ATL event registrations through their reporting connections.\n\n' : ''}PostHog properties connected: ${available || 'none'}.\n\nDepending on the property, I can read active users, sessions, lifecycle event counts, approved feature milestones, and repeat activity over 7 or 30 days. ${scopes.length ? scopes.join(' ') + ' ' : ''}Reports use rolling 7-, 30-, or 90-day windows and show their freshness. Ask about one branch or all PostHog properties. Arbitrary property breakdowns, raw user lists, sequenced funnels, and revenue attribution are not available through this reader.`, context: null };
   }
 
   // Discover branches from both the branch selector and connection metadata;
@@ -159,7 +173,10 @@ export async function answerPosthogQuestion(question, options, readers) {
 
   // FrontageIQ measures browser tabs. Keep any separate request for a browser breakdown blocked.
   const tabsOnly = selected.length === 1 && usesTabs(selected[0]) && !missing.length;
-  const dimensions = tabsOnly ? text.replace(/\bbrowser tabs?\b/g, 'tabs') : text;
+  let dimensions = tabsOnly ? text.replace(/\bbrowser tabs?\b/g, 'tabs') : text;
+  if (tabsOnly && selected[0].branch_slug === BRIEF_SLUG && /\b(city|cities|editions?)\b/.test(text)) {
+    dimensions = dimensions.replace(/\b(breakdown|break down)\b/g, '');
+  }
   const unsupported = /\b(revenue|attribution|attribut\w*|replay|recordings?|raw events?|user lists?|emails?|addresses|individual|who|breakdown|break down|platform|device|country|browsers?|utm|growth|increas\w*|decreas\w*|changed|change|trend)\b/.test(dimensions)
     || /\bby browser\b/.test(text)
     || /\b(event|person|user) properties\b/.test(text);

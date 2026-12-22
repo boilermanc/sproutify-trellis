@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createGA4Handler } from '../supabase/functions/ga4-analytics/handler.mjs';
 import { hasGa4Activity, readGa4Report } from '../services/frontageAnalytics.mjs';
+import { ga4Branches, readMorningBriefReport } from '../services/ga4Reports.mjs';
 
 const branch = { id: '10000000-0000-4000-8000-000000000001', slug: 'frontageiq' };
 const actor = { operatorId: 'fixture', role: 'staff' };
@@ -37,7 +38,7 @@ function fixture(overrides = {}) {
       calls.push(['branch', operator, branchId]);
       return branch;
     },
-    getAccessToken: async () => { calls.push(['access']); return 'synthetic'; },
+    getAccessToken: async secret => { calls.push(['access', secret]); return 'synthetic'; },
     fetchImpl: async (url, options) => {
       calls.push(['request', url, options]);
       return Response.json(example());
@@ -54,7 +55,7 @@ test('GA4 pins the property, filters only approved actions and reads inclusive c
     const response = await handler(request({ ...input, window_days: days }));
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
-    assert.deepEqual(calls.slice(0, 2), [['branch', actor, branch.id], ['access']]);
+    assert.deepEqual(calls.slice(0, 2), [['branch', actor, branch.id], ['access', 'FRONTAGEIQ_GA4_SERVICE_ACCOUNT']]);
     assert.equal(calls.length, 3);
     const [, url, options] = calls[2];
     assert.equal(url, 'https://analyticsdata.googleapis.com/v1beta/properties/571236251:batchRunReports');
@@ -147,4 +148,109 @@ test('malformed, truncated or mismatched aggregates are unavailable', async () =
     mutate(body.reports);
     await unavailable({ fetchImpl: async () => Response.json(body) });
   }
+});
+
+const brief = { id: '10000000-0000-4000-8000-000000000002', slug: '247-morning-brief', is_active: true };
+const confirmations = ['newsletter_signup', 'community_partner_application'];
+const editionRow = (name, edition, value) => ({
+  dimensionValues: [metric(name), metric(edition)], metricValues: [metric(value)],
+});
+const breakdown = () => ({
+  dimensionHeaders: [{ name: 'eventName' }, { name: 'customEvent:edition' }],
+  metricHeaders: [header('eventCount')],
+  rows: [
+    editionRow('page_view', 'roswell', '10'),
+    editionRow('newsletter_signup', 'roswell', '2'),
+    editionRow('community_partner_application', 'cumming', '1'),
+  ],
+});
+function briefBatch() {
+  const batch = example();
+  batch.reports[1].rows = [eventRow('newsletter_signup', '2'), eventRow('community_partner_application', '1')];
+  return batch;
+}
+
+async function briefReport({ days = 30, batch = briefBatch(), detail = breakdown() } = {}) {
+  const requests = [];
+  const { handler, calls } = fixture({
+    findBranch: async (operator, branchId) => {
+      assert.equal(operator, actor);
+      assert.equal(branchId, brief.id);
+      return brief;
+    },
+    fetchImpl: async (url, options) => {
+      requests.push({ url, ...JSON.parse(options.body) });
+      if (requests.length === 1) return Response.json(batch);
+      return detail instanceof Response ? detail : Response.json(detail);
+    },
+  });
+  const response = await handler(request({ branch_id: brief.id, window_days: days }));
+  return { response, requests, calls, result: await response.json() };
+}
+
+test('Morning Brief uses a separate credential and property, with fixed conversions and editions', async () => {
+  const property = 'https://analyticsdata.googleapis.com/v1beta/properties/571284485';
+  for (const days of [7, 30, 90]) {
+    const { calls, requests, response, result } = await briefReport({ days });
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls, [['access', 'MORNING_BRIEF_GA4_SERVICE_ACCOUNT']]);
+    assert.deepEqual(requests.map(row => row.url), [property + ':batchRunReports', property + ':runReport']);
+    const [batch, detail] = requests;
+    assert.deepEqual(batch.requests[1].dimensionFilter.filter.inListFilter.values, confirmations);
+    assert.deepEqual(detail.dimensions.map(d => d.name), ['eventName', 'customEvent:edition']);
+    assert.deepEqual(detail.metrics, [{ name: 'eventCount' }]);
+    assert.deepEqual(detail.dimensionFilter.andGroup.expressions.map(expr => expr.filter.inListFilter.values), [
+      ['page_view', ...confirmations], ['hub', 'alpharetta', 'chattanooga', 'cumming', 'roswell', 'soddy-daisy'],
+    ]);
+    for (const item of [...batch.requests, detail]) {
+      assert.deepEqual(item.dateRanges, [{ startDate: `${days - 1}daysAgo`, endDate: 'today' }]);
+    }
+    assert.deepEqual(result, {
+      branch_id: brief.id, window_days: days, fetched_at: stamp, active_users: 9, sessions: 11, page_views: 20,
+      events: { newsletter_signup: 2, community_partner_application: 1 },
+      editions: [
+        { edition: 'cumming', page_view: 0, newsletter_signup: 0, community_partner_application: 1 },
+        { edition: 'roswell', page_view: 10, newsletter_signup: 2, community_partner_application: 0 },
+      ],
+    });
+    assert.deepEqual(readMorningBriefReport(result, brief.id, days), result);
+    assert.throws(() => readGa4Report(result, brief.id, days));
+    assert.throws(() => readMorningBriefReport(result, branch.id, days));
+    assert.throws(() => readMorningBriefReport({ ...result, events: {} }, brief.id, days));
+    assert.throws(() => readMorningBriefReport({ ...result, editions: [result.editions[0], result.editions[0]] }, brief.id, days));
+  }
+});
+
+test('missing or unsafe edition reports preserve valid totals without inventing zeros', async () => {
+  for (const detail of [
+    Response.json({ error: 'private diagnostic' }, { status: 400 }),
+    { ...breakdown(), rows: [editionRow('page_view', 'private', '9')] },
+    { ...breakdown(), rows: [editionRow('login', 'roswell', '1')] },
+    { ...breakdown(), rows: [...breakdown().rows, breakdown().rows[0]] },
+    { ...breakdown(), metadata: { subjectToThresholding: true } },
+    { ...breakdown(), rowCount: 20 },
+  ]) {
+    const { result, response } = await briefReport({ detail });
+    assert.equal(response.status, 200);
+    assert.equal(result.page_views, 20);
+    assert.equal(result.editions, null);
+    assert.doesNotMatch(JSON.stringify(result), /private/);
+    assert.deepEqual(readMorningBriefReport(result, brief.id, 30), result);
+  }
+  const { result } = await briefReport({ batch: emptyBatch(), detail: { ...breakdown(), rows: [] } });
+  assert.deepEqual(result.editions, []);
+  assert.equal(hasGa4Activity(readMorningBriefReport(result, brief.id, 30)), false);
+  const wrong = await briefReport({ batch: example() });
+  assert.equal(wrong.response.status, 503);
+  assert.equal(wrong.requests.length, 1);
+});
+
+test('GA4 branch scope keeps the two active properties separate and hides other branches', () => {
+  const frontage = { ...branch, is_active: true };
+  const allBranches = [frontage, brief, { slug: 'unconnected', is_active: true }];
+  assert.deepEqual(ga4Branches(undefined), []);
+  assert.deepEqual(ga4Branches({ allBranches, isAllSelected: true }), [frontage, brief]);
+  assert.deepEqual(ga4Branches({ allBranches, activeBranchSlugs: [brief.slug] }), [brief]);
+  assert.deepEqual(ga4Branches({ allBranches, activeBranchSlugs: [frontage.slug] }), [frontage]);
+  assert.deepEqual(ga4Branches({ allBranches: [{ ...brief, is_active: false }], isAllSelected: true }), []);
 });

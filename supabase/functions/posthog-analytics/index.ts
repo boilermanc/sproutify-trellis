@@ -11,7 +11,8 @@ import {
   runPosthogQuery,
 } from "../_shared/posthog.ts";
 import { getPosthogBranchDefaults, posthogLifecycleForBranch } from "../_shared/posthog-contract.mjs";
-import { canReadPosthogConnection } from "../_shared/posthog-access.mjs";
+import { canReadPosthogConnection, hasFixedPosthogProject } from "../_shared/posthog-access.mjs";
+import { BRIEF_SLUG, briefActivityQuery, readBriefEditions } from "../_shared/posthog-morning-brief.mjs";
 import { findReportingBranch } from "../_shared/reporting-branch.ts";
 import {
   buildStorefrontSearchQueries,
@@ -58,7 +59,10 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Connection not found" }, 404);
   }
   const frontage = connection.branches?.slug === "frontageiq";
-  if (frontage && connection.status === "disconnected") return json({ error: "Connection not found" }, 404);
+  const brief = connection.branches?.slug === BRIEF_SLUG;
+  if (hasFixedPosthogProject(connection.branches?.slug) && connection.status === "disconnected") {
+    return json({ error: "Connection not found" }, 404);
+  }
   const searchProfile = getStorefrontSearchProfile(connection.branches?.slug);
   const reportSearch = searchProfile && searchProfile.projectId === String(connection.project_id) &&
     connection.status !== "disconnected";
@@ -75,8 +79,9 @@ Deno.serve(async (req: Request) => {
     .maybeSingle();
   // Old Home snapshots contain misleading zero lifecycle counts. Do not serve
   // them as a fresh cache hit or a stale fallback after introducing coverage.
-  const latest = connection.branches?.slug === 'sproutify-home' && !storedSnapshot?.result?.coverage
-    ? null : storedSnapshot;
+  const incompatible = (connection.branches?.slug === 'sproutify-home' && !storedSnapshot?.result?.coverage) ||
+    brief !== Array.isArray(storedSnapshot?.result?.brief_editions);
+  const latest = incompatible ? null : storedSnapshot;
 
   const hasCurrentReports = !reportSearch || latest?.result?.storefront_search;
   if (!force && latest && hasCurrentReports && Date.now() - new Date(latest.fetched_at).getTime() < CACHE_MS) {
@@ -91,8 +96,47 @@ Deno.serve(async (req: Request) => {
     });
   }
 
+  const saveSummary = async (summary: Record<string, unknown>) => {
+    const fetchedAt = new Date().toISOString();
+
+    const { error: snapshotError } = await db.from("posthog_metric_snapshots").insert({
+      connection_id: connectionId,
+      branch_id: connection.branch_id,
+      metric_key: "product_analytics_summary",
+      window_days: windowDays,
+      result: summary,
+      source: "posthog",
+      fetched_at: fetchedAt,
+    });
+    if (snapshotError) throw new Error(`Could not cache PostHog metrics: ${snapshotError.message}`);
+
+    await db.from("posthog_connections").update({
+      status: "active",
+      last_successful_query_at: fetchedAt,
+      last_error: null,
+      updated_at: fetchedAt,
+    }).eq("id", connectionId);
+    await db.rpc("prune_posthog_metric_snapshots");
+
+    return json({
+      connection_id: connectionId,
+      branch_id: connection.branch_id,
+      branch_name: connection.branches?.name || connection.branches?.slug,
+      data: summary,
+      fetched_at: fetchedAt,
+      cached: false,
+      stale: false,
+    });
+  };
+
   try {
     const apiKey = await decryptSecret(connection.api_key_ciphertext);
+    // Anonymous per-tab visits cannot establish unique people, account signup or retention.
+    if (brief) {
+      const report = await runPosthogQuery(connection.host_url, connection.project_id, apiKey,
+        briefActivityQuery(windowDays), "Trellis Morning Brief by edition", AbortSignal.timeout(15000));
+      return await saveSummary({ window_days: windowDays, brief_editions: readBriefEditions(report) });
+    }
     let homeTrackingStart: string | undefined;
     let homePaymentReady = false;
     if (connection.branches?.slug === 'sproutify-home') {
@@ -255,38 +299,9 @@ Deno.serve(async (req: Request) => {
       },
       feature_adoption: adoption,
     };
-    const fetchedAt = new Date().toISOString();
-
-    const { error: snapshotError } = await db.from("posthog_metric_snapshots").insert({
-      connection_id: connectionId,
-      branch_id: connection.branch_id,
-      metric_key: "product_analytics_summary",
-      window_days: windowDays,
-      result: summary,
-      source: "posthog",
-      fetched_at: fetchedAt,
-    });
-    if (snapshotError) throw new Error(`Could not cache PostHog metrics: ${snapshotError.message}`);
-
-    await db.from("posthog_connections").update({
-      status: "active",
-      last_successful_query_at: fetchedAt,
-      last_error: null,
-      updated_at: fetchedAt,
-    }).eq("id", connectionId);
-    await db.rpc("prune_posthog_metric_snapshots");
-
-    return json({
-      connection_id: connectionId,
-      branch_id: connection.branch_id,
-      branch_name: connection.branches?.name || connection.branches?.slug,
-      data: summary,
-      fetched_at: fetchedAt,
-      cached: false,
-      stale: false,
-    });
+    return await saveSummary(summary);
   } catch (error) {
-    const message = !frontage && error instanceof Error ? error.message : "PostHog analytics query failed";
+    const message = !frontage && !brief && error instanceof Error ? error.message : "PostHog analytics query failed";
     await db.from("posthog_connections").update({ status: "error", last_error: message, updated_at: new Date().toISOString() }).eq("id", connectionId);
     if (latest) {
       return json({

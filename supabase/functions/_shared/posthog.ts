@@ -170,6 +170,7 @@ export async function runPosthogQuery(
     const message = payload?.detail || payload?.error || `PostHog returned HTTP ${response.status}`;
     throw new Error(`${name}: ${String(message)}`.slice(0, 300));
   }
+  if (!Array.isArray(payload?.results)) throw new Error("PostHog did not return a completed result");
   return {
     columns: Array.isArray(payload?.columns) ? payload.columns.map(String) : [],
     results: Array.isArray(payload?.results) ? payload.results : [],

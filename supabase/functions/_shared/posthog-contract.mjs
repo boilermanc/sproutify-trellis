@@ -1,3 +1,5 @@
+import { BRIEF_EVENTS, BRIEF_SLUG } from './posthog-morning-brief.mjs';
+
 export const EVENT_MAP = Object.freeze({
   user_signed_up: 'product_signup',
   account_created: 'product_signup',
@@ -33,6 +35,9 @@ export const DEFAULT_POSTHOG_PROPERTIES = [
 ];
 
 export function getPosthogBranchDefaults(branchSlug) {
+  if (branchSlug === BRIEF_SLUG) {
+    return { allowed_events: [...BRIEF_EVENTS], allowed_properties: ['edition'] };
+  }
   if (branchSlug === 'frontageiq') {
     return {
       allowed_events: [
@@ -168,7 +173,7 @@ export function normalizePosthogEmail(value) {
 }
 
 export function posthogEmailForBranch(branchSlug, value) {
-  return branchSlug === 'rejoice' ? null : normalizePosthogEmail(value);
+  return branchSlug === 'rejoice' || branchSlug === BRIEF_SLUG ? null : normalizePosthogEmail(value);
 }
 
 export function qualifyPosthogEventId(projectId, eventUuid) {

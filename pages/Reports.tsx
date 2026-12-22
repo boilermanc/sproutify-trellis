@@ -5,18 +5,20 @@ import { Article } from '../src/data/helpContent';
 import EmailPerformancePanel from '../components/EmailPerformancePanel';
 import PostHogAnalyticsPanel from '../components/PostHogAnalyticsPanel';
 import GoogleAnalyticsPanel from '../components/GoogleAnalyticsPanel';
-import { frontageBranch } from '../services/frontageAnalytics.mjs';
+import MorningBriefCountsPanel from '../components/MorningBriefCountsPanel';
+import { morningBrief } from '../supabase/functions/ga4-analytics/morningBrief.mjs';
+import { ga4Branches } from '../services/ga4Reports.mjs';
 import AppStoreAnalyticsPanel from '../components/AppStoreAnalyticsPanel';
 import YouTubePerformancePanel from '../components/YouTubePerformancePanel';
 import SocialPerformancePanel from '../components/SocialPerformancePanel';
 import EventRegistrationPanel from '../components/EventRegistrationPanel';
 import {
   BarChart3, Users, DollarSign, Tag, Mail, Youtube, Activity, Share2,
-  ShieldCheck, AlertTriangle, Crown,
+  ShieldCheck, AlertTriangle, Crown, MailCheck,
   Heart, UserX, PauseCircle, Loader2, Radio, FileText, Globe, CalendarDays, Smartphone
 } from 'lucide-react';
 
-type ReportsTab = 'audience' | 'social' | 'email' | 'events' | 'youtube' | 'product' | 'ga4' | 'app-store' | 'blueprints';
+type ReportsTab = 'audience' | 'social' | 'email' | 'events' | 'youtube' | 'product' | 'ga4' | 'confirmations' | 'app-store' | 'blueprints';
 const REPORTS_TABS: { id: ReportsTab; label: string; icon: typeof Users }[] = [
   { id: 'audience', label: 'Audience', icon: Users },
   { id: 'social', label: 'Social', icon: Share2 },
@@ -25,6 +27,7 @@ const REPORTS_TABS: { id: ReportsTab; label: string; icon: typeof Users }[] = [
   { id: 'youtube', label: 'YouTube', icon: Youtube },
   { id: 'product', label: 'PostHog', icon: Activity },
   { id: 'ga4', label: 'Google Analytics', icon: Globe },
+  { id: 'confirmations', label: 'Confirmations', icon: MailCheck },
   { id: 'app-store', label: 'App Store', icon: Smartphone },
   { id: 'blueprints', label: 'Blueprints', icon: FileText },
 ];
@@ -64,8 +67,11 @@ interface ReportsProps {
 
 const Reports: React.FC<ReportsProps> = ({ spokeConnections, branchStats, branchContext }) => {
   const [selectedTab, setActiveTab] = useState<ReportsTab>('audience');
-  const frontage = frontageBranch(branchContext);
-  const activeTab = selectedTab === 'ga4' && !frontage ? 'audience' : selectedTab;
+  const googleBranches = ga4Branches(branchContext);
+  const briefBranch = googleBranches.find(branch => branch.slug === morningBrief);
+  const tabs = REPORTS_TABS.filter(tab =>
+    (tab.id !== 'ga4' || googleBranches.length > 0) && (tab.id !== 'confirmations' || briefBranch));
+  const activeTab = tabs.some(tab => tab.id === selectedTab) ? selectedTab : 'audience';
 
   // Use shared branchStats data, filtered by active branch context
   const isFederating = branchStats.isLoading;
@@ -246,7 +252,7 @@ const Reports: React.FC<ReportsProps> = ({ spokeConnections, branchStats, branch
 
       {/* Tab bar */}
       <div className="flex bg-white p-1.5 rounded-sm border border-slate-200  w-fit overflow-x-auto max-w-full">
-        {REPORTS_TABS.filter(tab => tab.id !== 'ga4' || frontage).map(tab => (
+        {tabs.map(tab => (
           <button
             key={tab.id}
             aria-pressed={activeTab === tab.id}
@@ -271,8 +277,14 @@ const Reports: React.FC<ReportsProps> = ({ spokeConnections, branchStats, branch
         />
       )}
 
-      {activeTab === 'ga4' && frontage && (
-        <GoogleAnalyticsPanel branchId={frontage.id} />
+      {activeTab === 'ga4' && googleBranches.map(branch => (
+        <div key={branch.id}>
+          <GoogleAnalyticsPanel branchId={branch.id} branchSlug={branch.slug} />
+        </div>
+      ))}
+
+      {activeTab === 'confirmations' && briefBranch && (
+        <MorningBriefCountsPanel branchId={briefBranch.id} />
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
