@@ -79,6 +79,7 @@ function countHandler({
   countRejoice = async () => 0,
   countOnceUponADrawing = async () => 0,
   countPeraHome = async () => 0,
+  countFrontageIQ = async () => 0,
   ...overrides
 } = {}) {
   return createBusinessOverviewCountsHandler({
@@ -92,6 +93,7 @@ function countHandler({
       rejoice: countRejoice,
       'once-upon-a-drawing': countOnceUponADrawing,
       'pera-home': countPeraHome,
+      frontageiq: countFrontageIQ,
     },
     now: () => Date.parse(cutoff),
     ...overrides,
@@ -152,6 +154,7 @@ const unassignedId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6096';
 const rejoiceId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6097';
 const onceUponADrawingId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6098';
 const peraHomeId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6099';
+const frontageIQId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6100';
 const batchedRequest = (ids, window) => new Request('https://fixture.invalid/counts', {
   method: 'POST', body: JSON.stringify({ branch_ids: ids, window }),
 });
@@ -172,6 +175,7 @@ test('Signup sources share the New York start and cutoff for both periods across
           [rejoiceId]: 'rejoice',
           [onceUponADrawingId]: 'once-upon-a-drawing',
           [peraHomeId]: 'pera-home',
+          [frontageIQId]: 'frontageiq',
         }[id],
       }),
       now: () => Date.parse(asOf) + timeReads++,
@@ -180,12 +184,13 @@ test('Signup sources share the New York start and cutoff for both periods across
       countRejoice: async (_, ...bounds) => { calls.push(['Rejoice', ...bounds]); return 0; },
       countOnceUponADrawing: async (_, ...bounds) => { calls.push(['Once Upon A Drawing', ...bounds]); return 0; },
       countPeraHome: async (_, ...bounds) => { calls.push(['Pera Home', ...bounds]); return 0; },
+      countFrontageIQ: async (_, ...bounds) => { calls.push(['FrontageIQ', ...bounds]); return 3; },
     });
 
-    const response = await handler(batchedRequest([branchId, rekkrdId, rekkrdId, rejoiceId, onceUponADrawingId, peraHomeId], window));
+    const response = await handler(batchedRequest([branchId, rekkrdId, rekkrdId, rejoiceId, onceUponADrawingId, peraHomeId, frontageIQId], window));
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {
-      counts: { [branchId]: 1, [rekkrdId]: 2, [rejoiceId]: 0, [onceUponADrawingId]: 0, [peraHomeId]: 0 },
+      counts: { [branchId]: 1, [rekkrdId]: 2, [rejoiceId]: 0, [onceUponADrawingId]: 0, [peraHomeId]: 0, [frontageIQId]: 3 },
       refreshed_at: asOf,
     });
     assert.equal(timeReads, 1);
@@ -195,7 +200,27 @@ test('Signup sources share the New York start and cutoff for both periods across
       ['Rejoice', start, asOf],
       ['Once Upon A Drawing', start, asOf],
       ['Pera Home', start, asOf],
+      ['FrontageIQ', start, asOf],
     ]);
+  }
+});
+
+test('a FrontageIQ outage preserves other signup counts and never reports a false zero', async () => {
+  for (const result of [0, null]) {
+    const handler = countHandler({
+      findBranch: async (_, id) => ({ slug: id === frontageIQId ? 'frontageiq' : 'pera-home' }),
+      countPeraHome: async () => 4,
+      countFrontageIQ: async () => {
+        if (result === null) throw new Error('Spoke unavailable');
+        return result;
+      },
+    });
+    const response = await handler(batchedRequest([frontageIQId, peraHomeId], '7d'));
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      counts: { [frontageIQId]: result, [peraHomeId]: 4 },
+      refreshed_at: cutoff,
+    });
   }
 });
 

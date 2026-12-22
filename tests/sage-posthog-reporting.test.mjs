@@ -90,6 +90,49 @@ test('the view filter applies by default; explicit branch names and IDs override
   }
 });
 
+const frontage = { ...connection({ id: 'fiq', name: 'FrontageIQ', slug: 'frontageiq' }, '835113'), allowed_events: ['login'] };
+
+test('FrontageIQ reports approved actions by tab in both single and mixed summaries', async () => {
+  const h = harness({ list: [frontage, connections[0]], fetch: (branch, days) => {
+    const result = report(branch, days);
+    if (branch.id === frontage.id) result.data.feature_adoption.push({ event: 'login', users: 1, events: 3 });
+    return result;
+  } });
+  for (const question of ['Show FrontageIQ PostHog summary', 'Show all PostHog properties']) {
+    const answer = await h.ask(question);
+    const section = answer.text.split('FrontageIQ · project 835113\n')[1].split('\n\n')[0];
+    assert.match(section, /Active browser tabs in 30 days · 68/);
+    assert.match(section, /login · Tabs 1 · Events 3/);
+    assert.match(section, /Business Overview for verified signups/);
+    assert.match(section, /cached snapshot/);
+    assert.doesNotMatch(section, /discogs_connected|Active users|tracked sessions|Signed up|Activated|repeat activity/);
+    if (question.includes('all')) assert.match(answer.text, /Rekkrd · project 605974\nActive users:/);
+  }
+  for (const topic of ['sessions', 'retention', 'signups']) {
+    const answer = await h.ask(`FrontageIQ ${topic}`);
+    assert.match(answer.text, /cannot establish sessions, account milestones or retention/);
+    assert.doesNotMatch(answer.text, /tracked sessions|Signed up|Activated|repeat activity|signup\/install/);
+  }
+});
+
+test('browser tabs are a FrontageIQ metric only, and browser breakdowns stay unsupported', async () => {
+  const h = harness({ list: [frontage, connections[0]] });
+  const first = await h.ask('Show FrontageIQ PostHog active browser tabs');
+  assert.match(first.text, /Active browser tabs in 30 days · 68/);
+  assert.match((await h.ask('How many FrontageIQ browser tabs in 7 days?')).text, /Active browser tabs in 7 days · 68/);
+  assert.match((await h.ask('And browser tab count in 90 days?', first.context)).text, /Active browser tabs in 90 days · 68/);
+  assert.deepEqual(h.calls, [30, 7, 90].map(days => ({ id: frontage.id, days })));
+  for (const question of [
+    'Show FrontageIQ PostHog active browser tabs by browser',
+    'Show FrontageIQ browser tabs by device',
+    'Break down FrontageIQ active browser tabs',
+    'Show FrontageIQ PostHog traffic by browser',
+    'Show Rekkrd PostHog active browser tabs',
+    'Show active browser tabs for all PostHog properties',
+  ]) assert.match((await h.ask(question)).text, /does not contain the requested/, question);
+  assert.equal(h.calls.length, 3);
+});
+
 test('explicit multi-branch comparison reads both without combining people', async () => {
   const h = harness();
   const answer = await h.ask('Compare Rekkrd and Rejoice retention');

@@ -2,8 +2,9 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.90.1";
 import { ORG_ID, adminClient, cors, decryptSecret, requireTrellisUser, rowObject, runPosthogQuery } from "../_shared/posthog.ts";
 import { createBusinessOverviewCountsHandler } from "./handler.mjs";
 import { normalizeRekkrdSignupCount, rekkrdSignupQuery } from "./rekkrd-signups.mjs";
+import { countFrontageSignups } from "./frontage-signups.mjs";
+import { findReportingBranch } from "../_shared/reporting-branch.ts";
 
-type Actor = Exclude<Awaited<ReturnType<typeof requireTrellisUser>>, Response>;
 type CountBranch = { id: string; slug: string; spoke_connection_id: string | null };
 
 const atlUrl = "https://povudgtvzggnxwgtjexa.supabase.co";
@@ -41,20 +42,7 @@ async function countSpokeSignups(branch: CountBranch, spokeUrl: string, startAt:
 Deno.serve(createBusinessOverviewCountsHandler({
   cors,
   authorize: requireTrellisUser,
-  async findBranch(actor: Actor, branchId: string) {
-    const hub = adminClient();
-    if (!["owner", "admin"].includes(actor.role)) {
-      const { data: assignment, error } = await hub.from("trellis_user_branches")
-        .select("id").eq("trellis_user_id", actor.operatorId).eq("branch_id", branchId).maybeSingle();
-      if (error) throw error;
-      if (!assignment) return null;
-    }
-
-    const { data: branch, error } = await hub.from("branches")
-      .select("id,slug,spoke_connection_id").eq("id", branchId).eq("is_active", true).maybeSingle();
-    if (error) throw error;
-    return branch;
-  },
+  findBranch: findReportingBranch,
   countBySlug: {
     async atlurbanfarms(branch: CountBranch, startAt: string, endAt: string) {
       const serviceKey = Deno.env.get("ATL_SPOKE_SERVICE_KEY");
@@ -91,6 +79,9 @@ Deno.serve(createBusinessOverviewCountsHandler({
     },
     "pera-home"(branch: CountBranch, startAt: string, endAt: string) {
       return countSpokeSignups(branch, peraHomeUrl, startAt, endAt);
+    },
+    frontageiq(_branch: CountBranch, startAt: string, endAt: string) {
+      return countFrontageSignups(startAt, endAt, Deno.env.get("FRONTAGEIQ_TRELLIS_COUNT_SECRET"));
     },
     async rekkrd(branch: CountBranch, startAt: string, endAt: string) {
       const { data: connection, error } = await adminClient().from("posthog_connections")

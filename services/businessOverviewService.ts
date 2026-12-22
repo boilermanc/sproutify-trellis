@@ -46,6 +46,10 @@ function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
 }
 
 const aggregateSources = {
+  frontageiq: {
+    source: 'FrontageIQ · Supabase Auth',
+    reason: 'Counts permanent accounts by their first email confirmation during the selected New York calendar dates. Admins are excluded.',
+  },
   'pera-home': {
     source: 'Pera Home · Supabase Auth',
     reason: 'Counts app accounts by first email confirmation during the selected New York calendar dates.',
@@ -116,8 +120,8 @@ export async function fetchBusinessOverview(input: {
     if (signupCount) return signupCount;
     if (branch.slug === 'pera-home') return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: null, state: 'unconnected', source: aggregateSources['pera-home'].source,
-      reason: 'The Pera Home signup source is awaiting its Supabase connection.',
+      value: null, state: 'unconnected', source: aggregateSources[branch.slug].source,
+      reason: `The ${branch.name} signup source is awaiting its Supabase connection.`,
       refreshedAt: null,
     };
     if (branch.slug === 'sweetwater-technology') return {
@@ -161,7 +165,7 @@ export async function fetchBusinessOverview(input: {
     };
     return {
       branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: null, state: ['once-upon-a-drawing', 'still-janes-daughter', 'sweetwater-urban-farms'].includes(branch.slug) ? 'not_applicable' : 'unconnected',
+      value: null, state: ['frontageiq', 'once-upon-a-drawing', 'still-janes-daughter', 'sweetwater-urban-farms'].includes(branch.slug) ? 'not_applicable' : 'unconnected',
       source: 'Payment source not verified', reason: 'No confirmed first-payment contract is available for this branch.', refreshedAt: null,
     };
   });
@@ -172,7 +176,7 @@ export async function fetchBusinessOverview(input: {
     branchName: branch.name,
     branchSlug: branch.slug,
     value: null,
-    state: ['atlurbanfarms', 'once-upon-a-drawing', 'still-janes-daughter', 'sweetwater-urban-farms'].includes(branch.slug) ? 'not_applicable' : 'unconnected',
+    state: ['atlurbanfarms', 'frontageiq', 'once-upon-a-drawing', 'still-janes-daughter', 'sweetwater-urban-farms'].includes(branch.slug) ? 'not_applicable' : 'unconnected',
     source: 'Trial lifecycle not connected',
     reason: 'Trellis does not yet receive authoritative trial state, grace, extension, cancellation, and conversion fields.',
     refreshedAt: null,

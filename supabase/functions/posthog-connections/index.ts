@@ -14,6 +14,8 @@ import {
   runPosthogQuery,
 } from "../_shared/posthog.ts";
 import { getPosthogBranchDefaults } from "../_shared/posthog-contract.mjs";
+import { canReadPosthogConnection, matchesPosthogProject } from "../_shared/posthog-access.mjs";
+import { findReportingBranch } from "../_shared/reporting-branch.ts";
 
 function publicConnection(row: Record<string, any>) {
   return {
@@ -53,11 +55,15 @@ Deno.serve(async (req: Request) => {
   if (op === "list") {
     const { data, error } = await db
       .from("posthog_connections")
-      .select("id,organization_id,branch_id,host_url,project_id,api_key_preview,allowed_events,allowed_properties,status,last_successful_query_at,last_event_at,last_error,created_at,updated_at,branches(name,slug)")
+      .select("id,organization_id,branch_id,host_url,project_id,api_key_preview,allowed_events,allowed_properties,status,last_successful_query_at,last_event_at,last_error,created_at,updated_at,branches(name,slug,is_active)")
       .eq("organization_id", ORG_ID)
       .order("created_at", { ascending: true });
     if (error) return json({ error: "Could not load PostHog connections" }, 500);
-    return json({ connections: (data || []).map(publicConnection) });
+    const connections = [];
+    for (const row of data || []) {
+      if (await canReadPosthogConnection(row, operator, findReportingBranch)) connections.push(publicConnection(row));
+    }
+    return json({ connections });
   }
 
   if (op === "save") {
@@ -69,6 +75,9 @@ Deno.serve(async (req: Request) => {
 
     const { data: branch } = await db.from("branches").select("id,slug").eq("id", branchId).eq("is_active", true).maybeSingle();
     if (!branch) return json({ error: "Active branch not found" }, 404);
+    if (!matchesPosthogProject(branch.slug, hostUrl, projectId)) {
+      return json({ error: "PostHog project does not match this branch" }, 400);
+    }
 
     const { data: existing } = await db
       .from("posthog_connections")
@@ -84,13 +93,13 @@ Deno.serve(async (req: Request) => {
       apiKey = suppliedKey || await decryptSecret(existing.api_key_ciphertext);
       await runPosthogQuery(hostUrl, projectId, apiKey, "SELECT 1 AS ok", "Trellis connection test");
     } catch (error) {
-      return json({ error: error instanceof Error ? error.message : "PostHog connection test failed" }, 400);
+      return json({ error: branch.slug !== "frontageiq" && error instanceof Error ? error.message : "PostHog connection test failed" }, 400);
     }
 
     const webhookSecret = existing ? null : newWebhookSecret();
     const defaults = getPosthogBranchDefaults(branch.slug);
-    const allowedEvents = normalizeNameList(body.allowed_events, defaults.allowed_events);
-    const allowedProperties = normalizeNameList(body.allowed_properties, defaults.allowed_properties);
+    const allowedEvents = branch.slug === "frontageiq" ? defaults.allowed_events : normalizeNameList(body.allowed_events, defaults.allowed_events);
+    const allowedProperties = branch.slug === "frontageiq" ? defaults.allowed_properties : normalizeNameList(body.allowed_properties, defaults.allowed_properties);
     const now = new Date().toISOString();
     const row = {
       organization_id: ORG_ID,
@@ -123,8 +132,10 @@ Deno.serve(async (req: Request) => {
 
   if (op === "test") {
     const connectionId = String(body.connection_id || "");
-    const { data: connection } = await db.from("posthog_connections").select("*").eq("id", connectionId).eq("organization_id", ORG_ID).maybeSingle();
-    if (!connection) return json({ error: "Connection not found" }, 404);
+    const { data: connection } = await db.from("posthog_connections").select("*,branches(slug,is_active)").eq("id", connectionId).eq("organization_id", ORG_ID).maybeSingle();
+    if (!connection || !await canReadPosthogConnection(connection, operator, findReportingBranch)) {
+      return json({ error: "Connection not found" }, 404);
+    }
     try {
       const apiKey = await decryptSecret(connection.api_key_ciphertext);
       await runPosthogQuery(connection.host_url, connection.project_id, apiKey, "SELECT 1 AS ok", "Trellis connection test");
@@ -132,7 +143,7 @@ Deno.serve(async (req: Request) => {
       await db.from("posthog_connections").update({ status: "active", last_error: null, last_successful_query_at: now, updated_at: now }).eq("id", connectionId);
       return json({ success: true, tested_at: now });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Connection test failed";
+      const message = connection.branches?.slug !== "frontageiq" && error instanceof Error ? error.message : "Connection test failed";
       await db.from("posthog_connections").update({ status: "error", last_error: message, updated_at: new Date().toISOString() }).eq("id", connectionId);
       return json({ success: false, error: message }, 400);
     }
