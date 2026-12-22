@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { adminClient, cors, hashWebhookSecret, json, secureEqual } from "../_shared/posthog.ts";
+import { posthogWebhookBranch } from "../_shared/posthog-access.mjs";
 import {
   canonicalEventType,
   posthogEmailForBranch,
@@ -22,10 +23,13 @@ Deno.serve(async (req: Request) => {
   const db = adminClient();
   const { data: connection } = await db
     .from("posthog_connections")
-    .select("id,project_id,branch_id,webhook_secret_hash,allowed_events,allowed_properties,status,branches(slug)")
+    .select("id,host_url,project_id,branch_id,webhook_secret_hash,allowed_events,allowed_properties,status,branches(slug)")
     .eq("id", connectionId)
     .maybeSingle();
-  if (!connection || connection.status === "disconnected") return json({ error: "Connection not found" }, 404);
+  const sourceSite = posthogWebhookBranch(connection);
+  if (!connection || connection.status === "disconnected" || !sourceSite) {
+    return json({ error: "Connection not found" }, 404);
+  }
 
   const suppliedHash = await hashWebhookSecret(suppliedSecret);
   if (!secureEqual(suppliedHash, connection.webhook_secret_hash)) return json({ error: "Invalid webhook secret" }, 401);
@@ -36,9 +40,8 @@ Deno.serve(async (req: Request) => {
 
   const qualifiedEventId = qualifyPosthogEventId(connection.project_id, body.event_id || body.uuid);
   if (!qualifiedEventId) return json({ error: "A valid PostHog event UUID is required" }, 400);
-  const canonicalType = canonicalEventType(eventName, connection.branches?.slug);
+  const canonicalType = canonicalEventType(eventName, sourceSite);
   const branchUserId = String(body.branch_user_id || body.distinct_id || "").trim().slice(0, 200) || null;
-  const sourceSite = connection.branches?.slug || String(connection.branch_id);
   // Rejoice deliberately has no email-based PostHog/Trellis identity path.
   // Drop the field at the ingestion boundary even if a PostHog webhook is
   // accidentally configured to include it. Other established Trellis spokes
@@ -46,7 +49,7 @@ Deno.serve(async (req: Request) => {
   const email = posthogEmailForBranch(sourceSite, body.email);
   const occurredAt = new Date(body.occurred_at || body.timestamp || Date.now());
   if (Number.isNaN(occurredAt.getTime())) return json({ error: "Invalid event timestamp" }, 400);
-  const properties = sanitizePosthogProperties(
+  const properties: Record<string, unknown> = sanitizePosthogProperties(
     body.properties,
     Array.isArray(connection.allowed_properties) ? connection.allowed_properties.map(String) : [],
   );

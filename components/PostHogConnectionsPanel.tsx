@@ -26,6 +26,7 @@ import {
   testPosthogConnection,
 } from '../services/posthogService';
 import { Branch, PostHogConnection } from '../types';
+import { BRIEF_HOST, BRIEF_PROJECT, BRIEF_SLUG } from '../supabase/functions/_shared/posthog-morning-brief.mjs';
 
 interface Props {
   branches: Branch[];
@@ -81,11 +82,15 @@ const PostHogConnectionsPanel: React.FC<Props> = ({ branches }) => {
     setShowForm(false);
   };
 
+  const brief = branches.find(branch => branch.id === form.branch_id)?.slug === BRIEF_SLUG;
   const selectBranch = (branchId: string) => {
-    const defaults = getPosthogBranchDefaults(branches.find(branch => branch.id === branchId)?.slug);
+    const slug = branches.find(branch => branch.id === branchId)?.slug;
+    const defaults = getPosthogBranchDefaults(slug);
     setForm(current => ({
       ...current,
       branch_id: branchId,
+      ...(slug === BRIEF_SLUG ? { host_url: BRIEF_HOST, project_id: BRIEF_PROJECT, api_key: '' } :
+        brief ? { project_id: '', api_key: '' } : {}),
       allowed_events: csv(defaults.allowed_events),
       allowed_properties: csv(defaults.allowed_properties),
     }));
@@ -207,7 +212,10 @@ const PostHogConnectionsPanel: React.FC<Props> = ({ branches }) => {
                     <span className={`rounded-full px-2 py-0.5 text-[8px] font-black uppercase ${connection.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{connection.status}</span>
                   </div>
                   <p className="mt-1 truncate text-[10px] font-mono text-slate-400">{connection.host_url} · project {connection.project_id} · {connection.api_key_preview}</p>
-                  <p className="mt-2 text-[10px] text-slate-500">Last analytics query: <b>{displayDate(connection.last_successful_query_at)}</b> · Last milestone: <b>{displayDate(connection.last_event_at)}</b></p>
+                  <p className="mt-2 text-[10px] text-slate-500">
+                    Last analytics query: <b>{displayDate(connection.last_successful_query_at)}</b>
+                    {connection.branch_slug === BRIEF_SLUG ? ' · Aggregate reports only' : <> · Last milestone: <b>{displayDate(connection.last_event_at)}</b></>}
+                  </p>
                   {connection.last_error && <p className="mt-1 max-w-2xl text-[10px] font-bold text-rose-600">{connection.last_error}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -215,7 +223,7 @@ const PostHogConnectionsPanel: React.FC<Props> = ({ branches }) => {
                   <button onClick={() => test(connection)} disabled={busy === `test:${connection.id}`} className="flex items-center gap-1.5 rounded-lg bg-violet-50 px-3 py-2 text-[10px] font-black text-violet-700 hover:bg-violet-100 disabled:opacity-50">
                     {busy === `test:${connection.id}` ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} Test
                   </button>
-                  <button onClick={() => rotate(connection)} disabled={busy === `rotate:${connection.id}`} className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-[10px] font-black text-amber-700 hover:bg-amber-100 disabled:opacity-50"><RotateCw size={12} /> Webhook key</button>
+                  {connection.branch_slug !== BRIEF_SLUG && <button onClick={() => rotate(connection)} disabled={busy === `rotate:${connection.id}`} className="flex items-center gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-[10px] font-black text-amber-700 hover:bg-amber-100 disabled:opacity-50"><RotateCw size={12} /> Webhook key</button>}
                   <button onClick={() => remove(connection)} disabled={busy === `delete:${connection.id}`} className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"><Trash2 size={14} /></button>
                 </div>
               </div>
@@ -241,14 +249,14 @@ const PostHogConnectionsPanel: React.FC<Props> = ({ branches }) => {
               </label>
               <label className="space-y-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
                 PostHog region
-                <select value={form.host_url} onChange={event => setForm(current => ({ ...current, host_url: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500">
+                <select disabled={brief} value={form.host_url} onChange={event => setForm(current => ({ ...current, host_url: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-bold normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500">
                   <option value="https://us.posthog.com">US Cloud</option>
                   <option value="https://eu.posthog.com">EU Cloud</option>
                 </select>
               </label>
               <label className="space-y-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
                 Project ID
-                <input value={form.project_id} onChange={event => setForm(current => ({ ...current, project_id: event.target.value.replace(/\D/g, '') }))} placeholder="12345" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-mono normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500" />
+                <input readOnly={brief} value={form.project_id} onChange={event => setForm(current => ({ ...current, project_id: event.target.value.replace(/\D/g, '') }))} placeholder="12345" className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm font-mono normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500" />
               </label>
               <label className="space-y-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
                 Personal API key {editingId && '(leave blank to keep current)'}
@@ -257,11 +265,11 @@ const PostHogConnectionsPanel: React.FC<Props> = ({ branches }) => {
             </div>
             <label className="mt-4 block space-y-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
               Approved event names — comma separated
-              <textarea value={form.allowed_events} onChange={event => setForm(current => ({ ...current, allowed_events: event.target.value }))} rows={3} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs font-mono normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500" />
+              <textarea readOnly={brief} value={form.allowed_events} onChange={event => setForm(current => ({ ...current, allowed_events: event.target.value }))} rows={3} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs font-mono normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500" />
             </label>
             <label className="mt-4 block space-y-1.5 text-[10px] font-black uppercase tracking-widest text-slate-400">
               Approved categorical properties — comma separated
-              <textarea value={form.allowed_properties} onChange={event => setForm(current => ({ ...current, allowed_properties: event.target.value }))} rows={2} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs font-mono normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500" />
+              <textarea readOnly={brief} value={form.allowed_properties} onChange={event => setForm(current => ({ ...current, allowed_properties: event.target.value }))} rows={2} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-xs font-mono normal-case tracking-normal text-slate-800 outline-none focus:border-violet-500" />
             </label>
             <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-[10px] font-bold leading-relaxed text-amber-800">Journal, prayer, mood, emotion, faith, free-text, URL, contact, and secret-like properties are always dropped even if entered above.</div>
             <div className="mt-6 flex justify-end gap-3">
