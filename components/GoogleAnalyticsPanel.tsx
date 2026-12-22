@@ -76,8 +76,8 @@ export default function GoogleAnalyticsPanel({ branchId, branchSlug = 'frontagei
                   {data.editions.map(row => <tr key={row.edition}>
                     <th scope="row" className="py-2 text-left font-medium">{editionLabels[row.edition]}</th>
                     <td>{row.page_view.toLocaleString()}</td>
-                    <td>{row.newsletter_signup.toLocaleString()}</td>
-                    <td>{row.community_partner_application.toLocaleString()}</td>
+                    <td>{row.edition === 'hub' ? '—' : row.newsletter_signup.toLocaleString()}</td>
+                    <td>{row.edition === 'hub' ? '—' : row.community_partner_application.toLocaleString()}</td>
                   </tr>)}
                 </tbody>
               </table>

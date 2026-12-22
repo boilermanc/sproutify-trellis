@@ -94,6 +94,8 @@ async function editionCounts(run, dateRanges, actions) {
   const byEdition = new Map();
   for (const { name, edition, counts } of rows) {
     check(editions.includes(edition) && events.includes(name));
+    // The hub accepts town requests. Only edition routes confirm signups.
+    if (edition === 'hub' && name !== 'page_view') continue;
     const row = byEdition.get(edition) ?? {};
     check(!Object.hasOwn(row, name));
     row[name] = counts[0];

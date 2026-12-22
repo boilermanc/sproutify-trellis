@@ -95,7 +95,7 @@ begin
   if (select count(*) from public.marketing_brands where branch_id = branch_uuid) <> 1
     or not exists (select 1 from public.marketing_brands where branch_id = branch_uuid
       and brand_identity_id = identity_uuid and lower(rtrim(website_url,'/')) = site
-      and name = display_name and metadata->>'production_prospect_outreach_enabled' = 'false')
+      and name = display_name and metadata->'production_prospect_outreach_enabled' = 'false'::jsonb)
     or not exists (select 1 from public.brand_profiles where branch = '247morningbrief.com'
       and brand_name = display_name and lower(rtrim(website_url,'/')) = site) then
     raise exception 'Inconsistent Morning Brief brand links';

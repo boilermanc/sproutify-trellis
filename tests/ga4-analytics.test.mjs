@@ -221,6 +221,14 @@ test('Morning Brief uses a separate credential and property, with fixed conversi
   }
 });
 
+test('the hub only reports page views even if events were misattributed', async () => {
+  const detail = breakdown();
+  detail.rows.push(editionRow('page_view', 'hub', '4'), editionRow('newsletter_signup', 'hub', '7'));
+  const { result } = await briefReport({ detail });
+  assert.deepEqual(result.editions.find(row => row.edition === 'hub'),
+    { edition: 'hub', page_view: 4, newsletter_signup: 0, community_partner_application: 0 });
+});
+
 test('missing or unsafe edition reports preserve valid totals without inventing zeros', async () => {
   for (const detail of [
     Response.json({ error: 'private diagnostic' }, { status: 400 }),

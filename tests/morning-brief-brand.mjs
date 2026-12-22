@@ -55,6 +55,8 @@ try {
   assert.equal(linked[0].metadata.production_prospect_outreach_enabled, false);
   assert.equal(linked[0].metadata.editions.length, 5);
   assert.deepEqual(linked[0].typography, {heading:'Fraunces',body:'Inter'});
+  await db.exec(`update marketing_brands set metadata='{"production_prospect_outreach_enabled":"false"}'::jsonb`);
+  await assert.rejects(db.exec(sql), /Inconsistent Morning Brief/);
   await db.exec("update branches set is_active=false where slug='247-morning-brief'");
   await assert.rejects(db.exec(sql), /no rows/);
   console.log('Morning Brief brand checks passed');
