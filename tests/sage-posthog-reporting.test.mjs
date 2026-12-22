@@ -90,8 +90,9 @@ test('the view filter applies by default; explicit branch names and IDs override
   }
 });
 
+const frontage = { ...connection({ id: 'fiq', name: 'FrontageIQ', slug: 'frontageiq' }, '835113'), allowed_events: ['login'] };
+
 test('FrontageIQ reports approved actions by tab in both single and mixed summaries', async () => {
-  const frontage = { ...connection({ id: 'fiq', name: 'FrontageIQ', slug: 'frontageiq' }, '835113'), allowed_events: ['login'] };
   const h = harness({ list: [frontage, connections[0]], fetch: (branch, days) => {
     const result = report(branch, days);
     if (branch.id === frontage.id) result.data.feature_adoption.push({ event: 'login', users: 1, events: 3 });
@@ -112,6 +113,24 @@ test('FrontageIQ reports approved actions by tab in both single and mixed summar
     assert.match(answer.text, /cannot establish sessions, account milestones or retention/);
     assert.doesNotMatch(answer.text, /tracked sessions|Signed up|Activated|repeat activity|signup\/install/);
   }
+});
+
+test('browser tabs are a FrontageIQ metric only, and browser breakdowns stay unsupported', async () => {
+  const h = harness({ list: [frontage, connections[0]] });
+  const first = await h.ask('Show FrontageIQ PostHog active browser tabs');
+  assert.match(first.text, /Active browser tabs in 30 days · 68/);
+  assert.match((await h.ask('How many FrontageIQ browser tabs in 7 days?')).text, /Active browser tabs in 7 days · 68/);
+  assert.match((await h.ask('And browser tab count in 90 days?', first.context)).text, /Active browser tabs in 90 days · 68/);
+  assert.deepEqual(h.calls, [30, 7, 90].map(days => ({ id: frontage.id, days })));
+  for (const question of [
+    'Show FrontageIQ PostHog active browser tabs by browser',
+    'Show FrontageIQ browser tabs by device',
+    'Break down FrontageIQ active browser tabs',
+    'Show FrontageIQ PostHog traffic by browser',
+    'Show Rekkrd PostHog active browser tabs',
+    'Show active browser tabs for all PostHog properties',
+  ]) assert.match((await h.ask(question)).text, /does not contain the requested/, question);
+  assert.equal(h.calls.length, 3);
 });
 
 test('explicit multi-branch comparison reads both without combining people', async () => {

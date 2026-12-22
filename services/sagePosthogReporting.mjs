@@ -102,8 +102,9 @@ export async function answerPosthogQuestion(question, options, readers) {
   const previous = options.previous;
   const branchMentions = (options.allBranches || []).filter((branch) => aliases(branch).some((alias) => hasPhrase(text, alias)));
   const capability = /\b(what|which)\b.*\b(live data|data sources)\b.*\b(access|connected|available|use)\b/.test(text);
-  const topic = topicFor(text);
   const posthog = /\bposthog\b/.test(text);
+  const tabCount = /\bbrowser tabs?\b/.test(text) && (posthog || previous || hasPhrase(text, 'frontageiq'));
+  const topic = topicFor(text) || (tabCount ? 'usage' : null);
   const followup = !!previous && (posthog || !!topic || /^(and|what about|how about|compare|same|those|them)\b/.test(text)
     || /^\d+ (days?|weeks?|months?)$/.test(text)
     || /\b(they|these apps|those apps|coming back|returning)\b/.test(text));
@@ -156,7 +157,11 @@ export async function answerPosthogQuestion(question, options, readers) {
   const missingLines = missing.map((id) => `${known.get(id)?.name || 'Requested branch'}: no connected PostHog property. Connect it in Settings → Integrations → PostHog.`);
   if (!selected.length) return { text: missingLines.join('\n') || (allScope ? 'No PostHog properties are connected. Add a connection in Settings → Integrations → PostHog.' : 'No PostHog property is selected. Select a branch, name a connected branch, or ask for all PostHog properties.'), context };
 
-  const unsupported = /\b(revenue|attribution|attribut\w*|replay|recordings?|raw events?|user lists?|emails?|addresses|individual|who|breakdown|break down|platform|device|country|browser|utm|growth|increas\w*|decreas\w*|changed|change|trend)\b/.test(text)
+  // FrontageIQ measures browser tabs. Keep any separate request for a browser breakdown blocked.
+  const tabsOnly = selected.length === 1 && usesTabs(selected[0]) && !missing.length;
+  const dimensions = tabsOnly ? text.replace(/\bbrowser tabs?\b/g, 'tabs') : text;
+  const unsupported = /\b(revenue|attribution|attribut\w*|replay|recordings?|raw events?|user lists?|emails?|addresses|individual|who|breakdown|break down|platform|device|country|browsers?|utm|growth|increas\w*|decreas\w*|changed|change|trend)\b/.test(dimensions)
+    || /\bby browser\b/.test(text)
     || /\b(event|person|user) properties\b/.test(text);
   if (unsupported) return { text: `For ${selected.map((connection) => connection.branch_name || connection.branch_slug).join(', ')}, Sage can currently read aggregate usage and approved feature milestones. That report does not contain the requested breakdown, user-level details, revenue attribution, or historical trend. Open PostHog for that analysis; I won’t infer it from summary totals.`, context };
 
