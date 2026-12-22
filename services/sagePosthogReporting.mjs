@@ -51,6 +51,26 @@ function retentionLine(retention, days) {
 }
 
 const usesTabs = connection => connection.branch_slug === 'frontageiq' || connection.branch_slug === BRIEF_SLUG;
+
+// Only one grouping is available. Match the entire dimension clause so
+// "by edition and gender" cannot silently fall back to edition totals.
+function editionBreakdownOnly(text) {
+  const request = text
+    .replace(/\b(?:(?:for|in|over|during) )?(?:the )?(?:(?:last|past) )?(?:\d+|seven|thirty|ninety) (?:days?|weeks?|months?)\b/g, '')
+    .replace(/\b(?:(?:for|in|over|during) )?(?:this|past) (?:week|month|quarter)\b/g, '')
+    .replace(/\b(?:for )?(?:24 7 |247 )?morning brief\b|\b(?:posthog|please)\b/g, '')
+    .replace(/\s+/g, ' ').trim();
+  const [prefix, dimension, extra] = request.split(/\bby\b/);
+  if (extra !== undefined || (dimension !== undefined && !/^(?:city|cities|editions?)$/.test(dimension.trim()))) return false;
+  if (!/\b(?:breakdown|break down|broken down)\b/.test(prefix)) return dimension !== undefined;
+  const grouping = prefix
+    .replace(/\b(?:can|could|you|show|give|me|a|the|of|for|and|page|views?|newsletter|signups?|community|partner|applications?|tabs?|sessions?|visits?|traffic|usage)\b/g, '')
+    .replace(/\s+/g, ' ').trim();
+  return dimension === undefined
+    ? /^(?:city|cities|editions?) breakdown$/.test(grouping)
+    : /^(?:breakdown|break down|broken down)$/.test(grouping);
+}
+
 const briefScope = 'Morning Brief counts visits by tab session and confirmation events from readers who allow analytics. One session may visit multiple editions. These counts cannot establish unique readers or retention.';
 const tabScope = 'FrontageIQ tracks actions by browser tab. One visitor can use multiple tabs. PostHog cannot establish sessions, account milestones or retention here. See Business Overview for verified signups.';
 
@@ -173,11 +193,13 @@ export async function answerPosthogQuestion(question, options, readers) {
 
   // FrontageIQ measures browser tabs. Keep any separate request for a browser breakdown blocked.
   const tabsOnly = selected.length === 1 && usesTabs(selected[0]) && !missing.length;
-  let dimensions = tabsOnly ? text.replace(/\bbrowser tabs?\b/g, 'tabs') : text;
-  if (tabsOnly && selected[0].branch_slug === BRIEF_SLUG && /\b(city|cities|editions?)\b/.test(text)) {
-    dimensions = dimensions.replace(/\b(breakdown|break down)\b/g, '');
-  }
-  const unsupported = /\b(revenue|attribution|attribut\w*|replay|recordings?|raw events?|user lists?|emails?|addresses|individual|who|breakdown|break down|platform|device|country|browsers?|utm|growth|increas\w*|decreas\w*|changed|change|trend)\b/.test(dimensions)
+  const dimensions = tabsOnly ? text.replace(/\bbrowser tabs?\b/g, 'tabs') : text;
+  const briefOnly = tabsOnly && selected[0].branch_slug === BRIEF_SLUG;
+  const unsupportedBreakdown = briefOnly
+    ? /\b(breakdown|break down|broken down|by)\b/.test(dimensions) && !editionBreakdownOnly(dimensions)
+    : /\b(breakdown|break down)\b/.test(dimensions);
+  const unsupported = unsupportedBreakdown
+    || /\b(revenue|attribution|attribut\w*|replay|recordings?|raw events?|user lists?|emails?|addresses|individual|who|platform|device|country|browsers?|utm|growth|increas\w*|decreas\w*|changed|change|trend)\b/.test(dimensions)
     || /\bby browser\b/.test(text)
     || /\b(event|person|user) properties\b/.test(text);
   if (unsupported) return { text: `For ${selected.map((connection) => connection.branch_name || connection.branch_slug).join(', ')}, Sage can currently read aggregate usage and approved feature milestones. That report does not contain the requested breakdown, user-level details, revenue attribution, or historical trend. Open PostHog for that analysis; I won’t infer it from summary totals.`, context };

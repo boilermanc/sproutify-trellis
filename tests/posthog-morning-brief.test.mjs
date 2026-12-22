@@ -103,3 +103,28 @@ test('Sage shows aggregate confirmation events by edition without inventing acco
   assert.doesNotMatch(answer.text, /Active users|distinct users|repeat activity|FrontageIQ/);
   assert.match((await answerPosthogQuestion('Show Morning Brief PostHog by device', {}, readers)).text, /does not contain/);
 });
+
+test('Sage only fetches Morning Brief breakdowns for a single edition dimension', async () => {
+  let requests = 0;
+  const readers = {
+    listConnections: async () => [connection],
+    fetchAnalytics: async () => { requests++; return report; },
+  };
+  for (const phrase of [
+    'breakdown by edition and gender', 'break down by age and city',
+    'broken down by city, gender', 'by edition and by referral channel',
+    'by gender', 'gender and city breakdown', 'by edition, day', 'gender breakdown by edition',
+  ]) {
+    const answer = await answerPosthogQuestion('Show Morning Brief PostHog views ' + phrase, {}, readers);
+    assert.match(answer.text, /does not contain the requested breakdown/, phrase);
+  }
+  assert.equal(requests, 0);
+  for (const question of [
+    'Show Morning Brief PostHog views breakdown by edition',
+    'Break down Morning Brief PostHog views by city over the last 30 days',
+    'Show a city breakdown of Morning Brief PostHog signups',
+  ]) {
+    const answer = await answerPosthogQuestion(question, {}, readers);
+    assert.match(answer.text, /Roswell · Tab sessions 2, Page views 8/, question);
+  }
+});

@@ -196,11 +196,23 @@ test('Morning Brief uses a separate credential and property, with fixed conversi
     assert.deepEqual(calls, [['access', 'MORNING_BRIEF_GA4_SERVICE_ACCOUNT']]);
     assert.deepEqual(requests.map(row => row.url), [property + ':batchRunReports', property + ':runReport']);
     const [batch, detail] = requests;
-    assert.deepEqual(batch.requests[1].dimensionFilter.filter.inListFilter.values, confirmations);
+    assert.equal(batch.requests[0].dimensionFilter, undefined);
+    const conversions = batch.requests[1].dimensionFilter;
+    const cities = ['alpharetta', 'chattanooga', 'cumming', 'roswell', 'soddy-daisy'];
+    assert.deepEqual(conversions.andGroup.expressions.map(expr => expr.filter), [
+      { fieldName: 'eventName', inListFilter: { values: confirmations, caseSensitive: true } },
+      { fieldName: 'pagePath', inListFilter: { values: cities.map(city => `/${city}/signup/complete`), caseSensitive: true } },
+    ]);
+    assert.doesNotMatch(JSON.stringify(batch), /customEvent:edition/);
     assert.deepEqual(detail.dimensions.map(d => d.name), ['eventName', 'customEvent:edition']);
     assert.deepEqual(detail.metrics, [{ name: 'eventCount' }]);
-    assert.deepEqual(detail.dimensionFilter.andGroup.expressions.map(expr => expr.filter.inListFilter.values), [
-      ['page_view', ...confirmations], ['hub', 'alpharetta', 'chattanooga', 'cumming', 'roswell', 'soddy-daisy'],
+    const [edition, activity] = detail.dimensionFilter.andGroup.expressions;
+    assert.deepEqual(edition.filter, {
+      fieldName: 'customEvent:edition', inListFilter: { values: ['hub', ...cities], caseSensitive: true },
+    });
+    assert.deepEqual(activity.orGroup.expressions, [
+      { filter: { fieldName: 'eventName', inListFilter: { values: ['page_view'], caseSensitive: true } } },
+      conversions,
     ]);
     for (const item of [...batch.requests, detail]) {
       assert.deepEqual(item.dateRanges, [{ startDate: `${days - 1}daysAgo`, endDate: 'today' }]);
@@ -219,6 +231,39 @@ test('Morning Brief uses a separate credential and property, with fixed conversi
     assert.throws(() => readMorningBriefReport({ ...result, events: {} }, brief.id, days));
     assert.throws(() => readMorningBriefReport({ ...result, editions: [result.editions[0], result.editions[0]] }, brief.id, days));
   }
+});
+
+test('city receipts alone contribute to action totals even without the edition dimension', async () => {
+  const events = [
+    ['newsletter_signup', '/cumming/signup/complete'],
+    ['community_partner_application', '/soddy-daisy/signup/complete'],
+    ['newsletter_signup', '/'],
+    ['newsletter_signup', '/hub/signup/complete'],
+    ['community_partner_application', '/signup/complete'],
+    ['newsletter_signup', '/roswell/signup'],
+    ['newsletter_signup', '/other/signup/complete'],
+    ['page_view', '/cumming/signup/complete'],
+  ].map(([eventName, pagePath]) => ({ eventName, pagePath }));
+  const { handler } = fixture({
+    findBranch: async () => brief,
+    fetchImpl: async (url, options) => {
+      if (url.endsWith(':runReport')) return new Response(null, { status: 400 });
+      const { requests } = JSON.parse(options.body);
+      const filters = requests[1].dimensionFilter.andGroup.expressions;
+      const matched = events.filter(event => filters.every(({ filter }) =>
+        filter.inListFilter.values.includes(event[filter.fieldName])));
+      const batch = briefBatch();
+      batch.reports[1].rows = confirmations.map(name =>
+        eventRow(name, String(matched.filter(event => event.eventName === name).length)));
+      return Response.json(batch);
+    },
+  });
+  const response = await handler(request({ branch_id: brief.id, window_days: 30 }));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result.events, { newsletter_signup: 1, community_partner_application: 1 });
+  assert.equal(result.editions, null);
+  assert.equal(result.page_views, 20);
 });
 
 test('the hub only reports page views even if events were misattributed', async () => {

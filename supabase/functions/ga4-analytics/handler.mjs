@@ -12,6 +12,10 @@ const properties = new Map([
     property: '571284485',
     secret: 'MORNING_BRIEF_GA4_SERVICE_ACCOUNT',
     actions: Object.keys(confirmationLabels),
+    // The site sends page_location on confirmation events. Match only city
+    // receipts, even if the optional edition dimension isn't registered yet.
+    actionPaths: Object.keys(editionLabels).filter(slug => slug !== 'hub')
+      .map(slug => `/${slug}/signup/complete`),
   }],
 ]);
 const metrics = ['activeUsers', 'sessions', 'screenPageViews'];
@@ -21,14 +25,21 @@ function include(fieldName, values) {
   return { filter: { fieldName, inListFilter: { values, caseSensitive: true } } };
 }
 
-function batchRequest(dateRanges, actions) {
+function actionFilter({ actions, actionPaths }) {
+  const names = include('eventName', actions);
+  return actionPaths
+    ? { andGroup: { expressions: [names, include('pagePath', actionPaths)] } }
+    : names;
+}
+
+function batchRequest(dateRanges, config) {
   return { requests: [
     { dateRanges, metrics: metrics.map(name => ({ name })) },
     {
       dateRanges,
       dimensions: [{ name: 'eventName' }],
       metrics: [{ name: 'eventCount' }],
-      dimensionFilter: include('eventName', actions),
+      dimensionFilter: actionFilter(config),
     },
   ] };
 }
@@ -78,16 +89,17 @@ function readBatch(batch, actions) {
 
 // Request this separately. An unregistered custom dimension would invalidate
 // the entire batch, including the independently useful property totals.
-async function editionCounts(run, dateRanges, actions) {
+async function editionCounts(run, dateRanges, config) {
   const editions = Object.keys(editionLabels);
-  const events = ['page_view', ...actions];
+  const events = ['page_view', ...config.actions];
   const dimensions = ['eventName', 'customEvent:edition'];
   const report = await run('runReport', {
     dateRanges,
     dimensions: dimensions.map(name => ({ name })),
     metrics: [{ name: 'eventCount' }],
     dimensionFilter: { andGroup: { expressions: [
-      include('eventName', events), include('customEvent:edition', editions),
+      include('customEvent:edition', editions),
+      { orGroup: { expressions: [include('eventName', ['page_view']), actionFilter(config)] } },
     ] } },
   });
   const rows = readRows(report, ['eventCount'], dimensions, editions.length * events.length);
@@ -143,9 +155,9 @@ export function createGA4Handler({ cors, authorize, findBranch, getAccessToken, 
       };
       // Both boundaries are inclusive in the property's reporting time zone.
       const dateRanges = [{ startDate: `${window_days - 1}daysAgo`, endDate: 'today' }];
-      const summary = readBatch(await run('batchRunReports', batchRequest(dateRanges, config.actions)), config.actions);
+      const summary = readBatch(await run('batchRunReports', batchRequest(dateRanges, config)), config.actions);
       if (branch.slug === morningBrief) {
-        summary.editions = await editionCounts(run, dateRanges, config.actions).catch(() => null);
+        summary.editions = await editionCounts(run, dateRanges, config).catch(() => null);
       }
       return respond({ branch_id, window_days, fetched_at: now().toISOString(), ...summary });
     } catch {
