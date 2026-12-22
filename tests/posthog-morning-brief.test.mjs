@@ -128,3 +128,27 @@ test('Sage only fetches Morning Brief breakdowns for a single edition dimension'
     assert.match(answer.text, /Roswell · Tab sessions 2, Page views 8/, question);
   }
 });
+
+test('Sage recognizes the selected project without stripping other breakdown dimensions', async () => {
+  const requests = [];
+  const readers = {
+    listConnections: async () => [connection, {
+      id: 'ph-other', branch_id: 'other', branch_slug: 'other', project_id: '12345', status: 'active',
+    }],
+    fetchAnalytics: async (id) => { requests.push(id); return report; },
+  };
+  for (const question of [
+    'Show PostHog views breakdown by edition for project 835271',
+    'Show PostHog project 835271 views breakdown by city',
+    'Show PostHog views breakdown by edition for 24/7 Morning Brief',
+  ]) {
+    const answer = await answerPosthogQuestion(question, {}, readers);
+    assert.match(answer.text, /Roswell · Tab sessions 2, Page views 8/, question);
+    assert.deepEqual(answer.context.branchIds, [branch.id]);
+  }
+  const mixed = await answerPosthogQuestion('Show PostHog views breakdown by edition and gender for project 835271', {}, readers);
+  assert.match(mixed.text, /does not contain the requested breakdown/);
+  const unknown = await answerPosthogQuestion('Show PostHog views breakdown by edition for project 8352710', {}, readers);
+  assert.match(unknown.text, /couldn’t match/);
+  assert.deepEqual(requests, [connection.id, connection.id, connection.id]);
+});

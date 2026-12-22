@@ -54,8 +54,9 @@ const usesTabs = connection => connection.branch_slug === 'frontageiq' || connec
 
 // Only one grouping is available. Match the entire dimension clause so
 // "by edition and gender" cannot silently fall back to edition totals.
-function editionBreakdownOnly(text) {
+function editionBreakdownOnly(text, projectId) {
   const request = text
+    .replace(/\b(?:for )?project (\d+)\b/g, (scope, id) => id === projectId ? '' : scope)
     .replace(/\b(?:(?:for|in|over|during) )?(?:the )?(?:(?:last|past) )?(?:\d+|seven|thirty|ninety) (?:days?|weeks?|months?)\b/g, '')
     .replace(/\b(?:(?:for|in|over|during) )?(?:this|past) (?:week|month|quarter)\b/g, '')
     .replace(/\b(?:for )?(?:24 7 |247 )?morning brief\b|\b(?:posthog|please)\b/g, '')
@@ -196,7 +197,7 @@ export async function answerPosthogQuestion(question, options, readers) {
   const dimensions = tabsOnly ? text.replace(/\bbrowser tabs?\b/g, 'tabs') : text;
   const briefOnly = tabsOnly && selected[0].branch_slug === BRIEF_SLUG;
   const unsupportedBreakdown = briefOnly
-    ? /\b(breakdown|break down|broken down|by)\b/.test(dimensions) && !editionBreakdownOnly(dimensions)
+    ? /\b(breakdown|break down|broken down|by)\b/.test(dimensions) && !editionBreakdownOnly(dimensions, selected[0].project_id)
     : /\b(breakdown|break down)\b/.test(dimensions);
   const unsupported = unsupportedBreakdown
     || /\b(revenue|attribution|attribut\w*|replay|recordings?|raw events?|user lists?|emails?|addresses|individual|who|platform|device|country|browsers?|utm|growth|increas\w*|decreas\w*|changed|change|trend)\b/.test(dimensions)
