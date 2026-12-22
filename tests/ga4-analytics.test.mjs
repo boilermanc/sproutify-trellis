@@ -44,6 +44,7 @@ function fixture(overrides = {}) {
       return Response.json(example());
     },
     now: () => new Date(stamp),
+    warn: () => {},
     ...overrides,
   });
   return { handler, calls };
@@ -172,7 +173,9 @@ function briefBatch() {
 
 async function briefReport({ days = 30, batch = briefBatch(), detail = breakdown() } = {}) {
   const requests = [];
+  const warnings = [];
   const { handler, calls } = fixture({
+    warn: (...args) => warnings.push(args),
     findBranch: async (operator, branchId) => {
       assert.equal(operator, actor);
       assert.equal(branchId, brief.id);
@@ -185,7 +188,7 @@ async function briefReport({ days = 30, batch = briefBatch(), detail = breakdown
     },
   });
   const response = await handler(request({ branch_id: brief.id, window_days: days }));
-  return { response, requests, calls, result: await response.json() };
+  return { response, requests, calls, warnings, result: await response.json() };
 }
 
 test('Morning Brief uses a separate credential and property, with fixed conversions and editions', async () => {
@@ -274,13 +277,100 @@ test('the hub only reports page views even if events were misattributed', async 
     { edition: 'hub', page_view: 4, newsletter_signup: 0, community_partner_application: 0 });
 });
 
+test('thresholded Morning Brief reports retain observed counts and mark only absent cells unknown', async () => {
+  const batch = briefBatch();
+  const threshold = { subjectToThresholding: true };
+  batch.reports[0].metadata = threshold;
+  batch.reports[1].metadata = threshold;
+  batch.reports[1].rows = [eventRow('community_partner_application', '1')];
+  batch.reports[1].rowCount = 1;
+  const detail = {
+    ...breakdown(), metadata: threshold,
+    rows: [editionRow('page_view', 'roswell', '10'), editionRow('newsletter_signup', 'roswell', '0'),
+      editionRow('community_partner_application', 'cumming', '1')],
+  };
+  const { response, result, warnings } = await briefReport({ batch, detail });
+  assert.equal(response.status, 200);
+  assert.deepEqual(warnings, []);
+  assert.deepEqual(result.events, { newsletter_signup: null, community_partner_application: 1 });
+  assert.deepEqual(result.editions, [
+    { edition: 'hub', page_view: null, newsletter_signup: null, community_partner_application: null },
+    { edition: 'alpharetta', page_view: null, newsletter_signup: null, community_partner_application: null },
+    { edition: 'chattanooga', page_view: null, newsletter_signup: null, community_partner_application: null },
+    { edition: 'cumming', page_view: null, newsletter_signup: null, community_partner_application: 1 },
+    { edition: 'roswell', page_view: 10, newsletter_signup: 0, community_partner_application: null },
+    { edition: 'soddy-daisy', page_view: null, newsletter_signup: null, community_partner_application: null },
+  ]);
+  assert.equal(result.page_views, 20);
+  assert.deepEqual(readMorningBriefReport(result, brief.id, 30), result);
+});
+
+test('empty thresholded actions and editions remain unknown independently of each other', async () => {
+  const batch = briefBatch();
+  const actions = emptyBatch().reports[1];
+  batch.reports[1] = actions;
+  const detail = { ...breakdown(), rows: [] };
+  for (const thresholdActions of [true, false]) {
+    for (const thresholdEditions of [true, false]) {
+      actions.metadata = { subjectToThresholding: thresholdActions };
+      detail.metadata = { subjectToThresholding: thresholdEditions };
+      const { response, result, warnings } = await briefReport({ batch, detail });
+      assert.equal(response.status, 200);
+      assert.deepEqual(warnings, []);
+      assert.deepEqual(result.events, {
+        newsletter_signup: thresholdActions ? null : 0,
+        community_partner_application: thresholdActions ? null : 0,
+      });
+      assert.deepEqual(result.editions, thresholdEditions ? null : []);
+      assert.deepEqual(readMorningBriefReport(result, brief.id, 30), result);
+    }
+  }
+});
+
+test('sparse handling never replaces missing traffic or invalid GA4 results with zeroes', async () => {
+  for (const [change, category] of [
+    [reports => { reports[0] = { ...emptyBatch().reports[0], metadata: { subjectToThresholding: true } }; }, 'thresholded'],
+    [reports => { reports[1].metadata.timeZone = 'private'; }, 'time-zone'],
+    [reports => { reports[1].metadata.dataLossFromOtherRow = true; }, 'data-loss'],
+    [reports => { reports[1].metadata.dataTruncationReasons = ['private']; }, 'truncated'],
+    [reports => { reports[1].metadata.subjectToThresholding = 'false'; }, 'threshold-flag'],
+    [reports => { reports[1].dimensionHeaders[0].name = 'private'; }, 'dimension-headers'],
+    [reports => { reports[1].rows[0] = eventRow('private', '1'); }, 'action'],
+    [reports => { reports[1].rows[0] = reports[1].rows[1]; }, 'action'],
+    [reports => { reports[1].rows[0] = eventRow('newsletter_signup', '-1'); }, 'metric-value'],
+  ]) {
+    const batch = briefBatch();
+    batch.reports[1].metadata = { subjectToThresholding: true };
+    change(batch.reports);
+    const { response, warnings, result } = await briefReport({ batch });
+    assert.equal(response.status, 503);
+    assert.deepEqual(warnings, [['Morning Brief GA4', 'summary', category]]);
+    assert.deepEqual(result, { error: 'Google Analytics could not be refreshed.' });
+  }
+});
+
+test('diagnostics only report fixed failure categories on Morning Brief', async () => {
+  const warnings = [];
+  const overrides = {
+    getAccessToken: async () => { throw new Error('private authentication details'); },
+    warn: (...args) => warnings.push(args),
+  };
+  await unavailable(overrides);
+  assert.deepEqual(warnings, []);
+  const { handler } = fixture({ ...overrides, findBranch: async () => brief });
+  assert.equal((await handler(request({ ...input, branch_id: brief.id }))).status, 503);
+  assert.deepEqual(warnings, [['Morning Brief GA4', 'authentication', 'request-failed']]);
+  const detail = await briefReport({ detail: new Response('private detail', { status: 400 }) });
+  assert.deepEqual(detail.warnings, [['Morning Brief GA4', 'editions', 'http-error']]);
+});
+
 test('missing or unsafe edition reports preserve valid totals without inventing zeros', async () => {
   for (const detail of [
     Response.json({ error: 'private diagnostic' }, { status: 400 }),
     { ...breakdown(), rows: [editionRow('page_view', 'private', '9')] },
     { ...breakdown(), rows: [editionRow('login', 'roswell', '1')] },
     { ...breakdown(), rows: [...breakdown().rows, breakdown().rows[0]] },
-    { ...breakdown(), metadata: { subjectToThresholding: true } },
+    { ...breakdown(), metadata: { subjectToThresholding: true, dataTruncationReasons: ['private'] } },
     { ...breakdown(), rowCount: 20 },
   ]) {
     const { result, response } = await briefReport({ detail });

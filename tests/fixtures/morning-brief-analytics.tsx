@@ -6,7 +6,9 @@ import { readConfirmationReport } from '../../services/morningBriefCounts.mjs';
 import { readMorningBriefReport } from '../../services/ga4Reports.mjs';
 import '../../index.css';
 
-// Synthetic responses only. The short window is empty, the longest unavailable.
+// Synthetic responses only. Add ?sparse for withheld counts, including a
+// seven-day window where all the available totals are zero.
+const sparse = new URLSearchParams(window.location.search).has('sparse');
 const fetched_at = '2026-12-22T16:00:00Z';
 const editions = [
   { edition: 'hub', page_view: 48, newsletter_signup: 0, community_partner_application: 0 },
@@ -36,8 +38,13 @@ createRoot(document.getElementById('root')!).render(
       const n = window_days === 30 ? 1 : 0;
       return readMorningBriefReport({
         branch_id, window_days, fetched_at, active_users: 72 * n, sessions: 84 * n, page_views: 168 * n,
-        events: { newsletter_signup: 22 * n, community_partner_application: 4 * n },
-        editions: n ? editions : [],
+        events: { newsletter_signup: 22 * n, community_partner_application: sparse ? null : 4 * n },
+        editions: !n ? [] : !sparse ? editions : editions.map(row => ({
+          ...row,
+          page_view: row.edition === 'soddy-daisy' ? null : row.page_view,
+          newsletter_signup: row.edition === 'roswell' ? null : row.newsletter_signup,
+          community_partner_application: row.edition === 'hub' ? 0 : null,
+        })),
       }, branch_id, window_days);
     }} />
   </main>

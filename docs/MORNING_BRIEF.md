@@ -8,7 +8,7 @@ Select **24/7 Morning Brief** in the branch picker. The following reports serve 
 
 - **Confirmations** counts subscriptions still consented and verified whose latest confirmation falls in the selected period. Unsubscribing removes a subscription, and a subsequent confirmation moves it to the newer period. Suppressed mail can still have a confirmed subscription. The application column includes all verified Community Partner applications regardless of review outcome. Counts cover each of the five editions and exclude town requests. Windows use Eastern calendar days, including today.
 - **PostHog** shows aggregate activity for the hub and editions. Browser tabs represent anonymous visits. Keep them separate from people and retention totals.
-- **Google Analytics** reports GA4 activity and confirmation events for the selected property. The edition breakdown uses the registered event dimension `customEvent:edition`. If the dimension is unavailable, the report can still show totals. Geographic city describes where the visitor is located.
+- **Google Analytics** reports GA4 activity and confirmation events for the selected property. The edition breakdown uses the registered event dimension `customEvent:edition`. If the dimension is unavailable, the report can still show totals. When Google applies a privacy threshold, Trellis keeps the counts Google returns and marks missing conversion totals and edition counts as unavailable. A missing value in that report cannot establish that there were zero events. Geographic city describes where the visitor is located.
 
 The last two reports depend on analytics consent in the browser that completes confirmation. Page views use `$pageview` in PostHog and `page_view` in GA4. The conversion names are `newsletter_signup` and `community_partner_application`. A repeat visit to a completion URL cannot confirm a registration. The services can differ due to consent, repeat confirmations, storage restrictions, time windows and processing delays. A missing source is unavailable and must never be counted as a measured zero.
 
@@ -22,7 +22,7 @@ The last two reports depend on analytics consent in the browser that completes c
 
 ## Verification and recovery
 
-Run the Morning Brief tests, existing GA4, FrontageIQ and PostHog reporting suites, TypeScript, Deno checks and the production build. The fixture at `/tests/fixtures/morning-brief-analytics.html` uses synthetic results for populated, empty and unavailable windows. The in-memory database test runs with `node tests/morning-brief-brand.mjs <absolute-path-to-PGlite-entrypoint>`.
+Run the Morning Brief tests, existing GA4, FrontageIQ and PostHog reporting suites, TypeScript, Deno checks and the production build. The fixture at `/tests/fixtures/morning-brief-analytics.html` uses synthetic results for populated, empty and unavailable windows. Append `?sparse` to check counts affected by privacy thresholds. The in-memory database test runs with `node tests/morning-brief-brand.mjs <absolute-path-to-PGlite-entrypoint>`.
 
 Verify authorization for the active branch and report unavailability for signed-out or unassigned operators. Compare like-for-like provider windows. Check the aggregate-only report against the five reporting rows. Never generate live applications, import contact data or send email as a test.
 
