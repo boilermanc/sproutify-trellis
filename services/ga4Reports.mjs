@@ -9,9 +9,10 @@ export function ga4Branches(context) {
 }
 
 const count = z.number().int().nonnegative();
+const reportedCount = count.nullable();
 const confirmations = {
-  newsletter_signup: count,
-  community_partner_application: count,
+  newsletter_signup: reportedCount,
+  community_partner_application: reportedCount,
 };
 const report = z.object({
   branch_id: z.string().min(1),
@@ -23,7 +24,7 @@ const report = z.object({
   events: z.strictObject(confirmations),
   editions: z.array(z.strictObject({
     edition: z.enum(Object.keys(editionLabels)),
-    page_view: count,
+    page_view: reportedCount,
     ...confirmations,
   })).refine(rows => new Set(rows.map(row => row.edition)).size === rows.length).nullable(),
 });
