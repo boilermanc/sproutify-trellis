@@ -21,6 +21,9 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 
 ## Business Overview signup and enrollment counts
 
+For FrontageIQ, see [signup counts, GA4, PostHog and brand setup](docs/FRONTAGEIQ.md).
+It uses a dedicated count endpoint without a customer table mapping.
+
 **New registrations** includes ATL Urban Farms Auth accounts created during the
 selected New York calendar dates and confirmed before the report cutoff. The
 spoke owns the eligibility rules and returns only a count. The same request

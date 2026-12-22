@@ -10,6 +10,8 @@ export const BRANCH_DISPLAY_NAMES: Record<string, string> = {
   'spectiq.app': 'SpectIQ',
   'pera-home': 'Pera Home',
   'perahome.app': 'Pera Home',
+  'frontageiq': 'FrontageIQ',
+  'frontageiq.com': 'FrontageIQ',
 };
 
 export const formatBranchName = (branch: string): string => {

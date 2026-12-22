@@ -4,6 +4,8 @@ import { SpokeConnection, EnrichedProfile, BranchStatsResult, BranchContext, Tre
 import { Article } from '../src/data/helpContent';
 import EmailPerformancePanel from '../components/EmailPerformancePanel';
 import PostHogAnalyticsPanel from '../components/PostHogAnalyticsPanel';
+import GoogleAnalyticsPanel from '../components/GoogleAnalyticsPanel';
+import { frontageBranch } from '../services/frontageAnalytics.mjs';
 import AppStoreAnalyticsPanel from '../components/AppStoreAnalyticsPanel';
 import YouTubePerformancePanel from '../components/YouTubePerformancePanel';
 import SocialPerformancePanel from '../components/SocialPerformancePanel';
@@ -14,7 +16,7 @@ import {
   Heart, UserX, PauseCircle, Loader2, Radio, FileText, Globe, CalendarDays, Smartphone
 } from 'lucide-react';
 
-type ReportsTab = 'audience' | 'social' | 'email' | 'events' | 'youtube' | 'product' | 'app-store' | 'blueprints';
+type ReportsTab = 'audience' | 'social' | 'email' | 'events' | 'youtube' | 'product' | 'ga4' | 'app-store' | 'blueprints';
 const REPORTS_TABS: { id: ReportsTab; label: string; icon: typeof Users }[] = [
   { id: 'audience', label: 'Audience', icon: Users },
   { id: 'social', label: 'Social', icon: Share2 },
@@ -22,6 +24,7 @@ const REPORTS_TABS: { id: ReportsTab; label: string; icon: typeof Users }[] = [
   { id: 'events', label: 'Events', icon: CalendarDays },
   { id: 'youtube', label: 'YouTube', icon: Youtube },
   { id: 'product', label: 'PostHog', icon: Activity },
+  { id: 'ga4', label: 'Google Analytics', icon: Globe },
   { id: 'app-store', label: 'App Store', icon: Smartphone },
   { id: 'blueprints', label: 'Blueprints', icon: FileText },
 ];
@@ -60,7 +63,9 @@ interface ReportsProps {
 }
 
 const Reports: React.FC<ReportsProps> = ({ spokeConnections, branchStats, branchContext }) => {
-  const [activeTab, setActiveTab] = useState<ReportsTab>('audience');
+  const [selectedTab, setActiveTab] = useState<ReportsTab>('audience');
+  const frontage = frontageBranch(branchContext);
+  const activeTab = selectedTab === 'ga4' && !frontage ? 'audience' : selectedTab;
 
   // Use shared branchStats data, filtered by active branch context
   const isFederating = branchStats.isLoading;
@@ -241,9 +246,10 @@ const Reports: React.FC<ReportsProps> = ({ spokeConnections, branchStats, branch
 
       {/* Tab bar */}
       <div className="flex bg-white p-1.5 rounded-sm border border-slate-200  w-fit overflow-x-auto max-w-full">
-        {REPORTS_TABS.map(tab => (
+        {REPORTS_TABS.filter(tab => tab.id !== 'ga4' || frontage).map(tab => (
           <button
             key={tab.id}
+            aria-pressed={activeTab === tab.id}
             onClick={() => setActiveTab(tab.id)}
             className={`flex items-center space-x-2 px-6 py-2 rounded-sm text-[10px] font-black uppercase tracking-widest transition-colors whitespace-nowrap ${
               activeTab === tab.id ? 'bg-slate-900 text-white ' : 'text-slate-400 hover:text-slate-800'
@@ -263,6 +269,10 @@ const Reports: React.FC<ReportsProps> = ({ spokeConnections, branchStats, branch
           branches={branchContext?.allBranches || []}
           branchContext={branchContext}
         />
+      )}
+
+      {activeTab === 'ga4' && frontage && (
+        <GoogleAnalyticsPanel branchId={frontage.id} />
       )}
 
       {/* ═══════════════════════════════════════════════════════════════ */}
