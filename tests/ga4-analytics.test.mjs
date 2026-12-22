@@ -294,8 +294,12 @@ test('thresholded Morning Brief reports retain observed counts and mark only abs
   assert.deepEqual(warnings, []);
   assert.deepEqual(result.events, { newsletter_signup: null, community_partner_application: 1 });
   assert.deepEqual(result.editions, [
+    { edition: 'hub', page_view: null, newsletter_signup: null, community_partner_application: null },
+    { edition: 'alpharetta', page_view: null, newsletter_signup: null, community_partner_application: null },
+    { edition: 'chattanooga', page_view: null, newsletter_signup: null, community_partner_application: null },
     { edition: 'cumming', page_view: null, newsletter_signup: null, community_partner_application: 1 },
     { edition: 'roswell', page_view: 10, newsletter_signup: 0, community_partner_application: null },
+    { edition: 'soddy-daisy', page_view: null, newsletter_signup: null, community_partner_application: null },
   ]);
   assert.equal(result.page_views, 20);
   assert.deepEqual(readMorningBriefReport(result, brief.id, 30), result);

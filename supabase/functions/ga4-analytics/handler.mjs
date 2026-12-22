@@ -127,7 +127,7 @@ async function editionCounts(run, dateRanges, config) {
     byEdition.set(edition, row);
   }
   if (!byEdition.size && missing === null) return null;
-  return editions.filter(edition => byEdition.has(edition)).map(edition => ({
+  return editions.filter(edition => missing === null || byEdition.has(edition)).map(edition => ({
     edition, page_view: missing, newsletter_signup: missing, community_partner_application: missing, ...byEdition.get(edition),
   }));
 }
