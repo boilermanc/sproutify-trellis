@@ -90,6 +90,30 @@ test('the view filter applies by default; explicit branch names and IDs override
   }
 });
 
+test('FrontageIQ reports approved actions by tab in both single and mixed summaries', async () => {
+  const frontage = { ...connection({ id: 'fiq', name: 'FrontageIQ', slug: 'frontageiq' }, '835113'), allowed_events: ['login'] };
+  const h = harness({ list: [frontage, connections[0]], fetch: (branch, days) => {
+    const result = report(branch, days);
+    if (branch.id === frontage.id) result.data.feature_adoption.push({ event: 'login', users: 1, events: 3 });
+    return result;
+  } });
+  for (const question of ['Show FrontageIQ PostHog summary', 'Show all PostHog properties']) {
+    const answer = await h.ask(question);
+    const section = answer.text.split('FrontageIQ · project 835113\n')[1].split('\n\n')[0];
+    assert.match(section, /Active browser tabs in 30 days · 68/);
+    assert.match(section, /login · Tabs 1 · Events 3/);
+    assert.match(section, /Business Overview for verified signups/);
+    assert.match(section, /cached snapshot/);
+    assert.doesNotMatch(section, /discogs_connected|Active users|tracked sessions|Signed up|Activated|repeat activity/);
+    if (question.includes('all')) assert.match(answer.text, /Rekkrd · project 605974\nActive users:/);
+  }
+  for (const topic of ['sessions', 'retention', 'signups']) {
+    const answer = await h.ask(`FrontageIQ ${topic}`);
+    assert.match(answer.text, /cannot establish sessions, account milestones or retention/);
+    assert.doesNotMatch(answer.text, /tracked sessions|Signed up|Activated|repeat activity|signup\/install/);
+  }
+});
+
 test('explicit multi-branch comparison reads both without combining people', async () => {
   const h = harness();
   const answer = await h.ask('Compare Rekkrd and Rejoice retention');

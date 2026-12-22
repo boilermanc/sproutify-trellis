@@ -33,6 +33,15 @@ export const DEFAULT_POSTHOG_PROPERTIES = [
 ];
 
 export function getPosthogBranchDefaults(branchSlug) {
+  if (branchSlug === 'frontageiq') {
+    return {
+      allowed_events: [
+        'demo_started', 'demo_completed', 'map_opened', 'parcel_selected',
+        'assumptions_changed', 'login', 'scenario_saved', 'scenario_link_copied', 'support_submitted',
+      ],
+      allowed_properties: ['destination'],
+    };
+  }
   if (branchSlug === 'sproutify-home') {
     return {
       allowed_events: [

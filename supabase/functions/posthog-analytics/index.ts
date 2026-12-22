@@ -10,7 +10,9 @@ import {
   rowObject,
   runPosthogQuery,
 } from "../_shared/posthog.ts";
-import { posthogLifecycleForBranch } from "../_shared/posthog-contract.mjs";
+import { getPosthogBranchDefaults, posthogLifecycleForBranch } from "../_shared/posthog-contract.mjs";
+import { canReadPosthogConnection } from "../_shared/posthog-access.mjs";
+import { findReportingBranch } from "../_shared/reporting-branch.ts";
 import {
   buildStorefrontSearchQueries,
   fallbackStorefrontSearchReport,
@@ -35,10 +37,8 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 
-  if (!isPosthogRefreshRequest(req)) {
-    const operator = await requireTrellisUser(req);
-    if (operator instanceof Response) return operator;
-  }
+  const operator = isPosthogRefreshRequest(req) ? "scheduler" : await requireTrellisUser(req);
+  if (operator instanceof Response) return operator;
 
   let body: any;
   try { body = await req.json(); } catch { return json({ error: "Invalid JSON body" }, 400); }
@@ -50,11 +50,15 @@ Deno.serve(async (req: Request) => {
   const db = adminClient();
   const { data: connection } = await db
     .from("posthog_connections")
-    .select("*,branches(name,slug)")
+    .select("*,branches(name,slug,is_active)")
     .eq("id", connectionId)
     .eq("organization_id", ORG_ID)
     .maybeSingle();
-  if (!connection) return json({ error: "Connection not found" }, 404);
+  if (!connection || !await canReadPosthogConnection(connection, operator, findReportingBranch)) {
+    return json({ error: "Connection not found" }, 404);
+  }
+  const frontage = connection.branches?.slug === "frontageiq";
+  if (frontage && connection.status === "disconnected") return json({ error: "Connection not found" }, 404);
   const searchProfile = getStorefrontSearchProfile(connection.branches?.slug);
   const reportSearch = searchProfile && searchProfile.projectId === String(connection.project_id) &&
     connection.status !== "disconnected";
@@ -63,6 +67,7 @@ Deno.serve(async (req: Request) => {
     .from("posthog_metric_snapshots")
     .select("result,fetched_at")
     .eq("connection_id", connectionId)
+    .eq("branch_id", connection.branch_id)
     .eq("metric_key", "product_analytics_summary")
     .eq("window_days", windowDays)
     .order("fetched_at", { ascending: false })
@@ -104,10 +109,14 @@ Deno.serve(async (req: Request) => {
     const ONBOARDING_EVENTS = lifecycle.onboarding_events;
     const ACTIVATION_EVENTS = lifecycle.activation_events;
     const PAID_EVENTS = lifecycle.paid_events || [];
-    const allAllowedEvents = Array.isArray(connection.allowed_events) ? connection.allowed_events.map(String) : [];
+    const allAllowedEvents = frontage ? getPosthogBranchDefaults("frontageiq").allowed_events
+      : Array.isArray(connection.allowed_events) ? connection.allowed_events.map(String) : [];
     const milestoneEvents = allAllowedEvents.filter((event: string) =>
       !SIGNUP_EVENTS.includes(event) && !ONBOARDING_EVENTS.includes(event) && !ACTIVATION_EVENTS.includes(event) && !PAID_EVENTS.includes(event)
     );
+    const activityFilter = frontage
+      ? `event IN (${sqlList(milestoneEvents)})`
+      : "event NOT IN ('home analytics synced', 'home payment confirmed')";
 
     const activityQuery = `
       SELECT
@@ -118,7 +127,7 @@ Deno.serve(async (req: Request) => {
         uniqIf(distinct_id, timestamp >= now() - INTERVAL ${windowDays} DAY) AS unique_users,
         uniqIf(distinct_id, timestamp >= now() - INTERVAL ${windowDays} DAY AND event IN (${sqlList(SIGNUP_EVENTS)})) AS new_users
       FROM events
-      WHERE timestamp >= now() - INTERVAL ${Math.max(30, windowDays)} DAY AND event NOT IN ('home analytics synced', 'home payment confirmed')
+      WHERE timestamp >= now() - INTERVAL ${Math.max(30, windowDays)} DAY AND ${activityFilter}
     `;
     const funnelQuery = `
       SELECT
@@ -126,7 +135,7 @@ Deno.serve(async (req: Request) => {
         uniqIf(distinct_id, event IN (${sqlList(ONBOARDING_EVENTS)})) AS onboarded,
         uniqIf(distinct_id, event IN (${sqlList(ACTIVATION_EVENTS)})) AS activated
       FROM events
-      WHERE timestamp >= now() - INTERVAL ${windowDays} DAY
+      WHERE timestamp >= now() - INTERVAL ${windowDays} DAY${frontage ? ' AND ' + activityFilter : ''}
     `;
     const retentionQuery = `
       SELECT
@@ -142,7 +151,7 @@ Deno.serve(async (req: Request) => {
           countIf(timestamp >= now() - INTERVAL 30 DAY) AS active_current_30,
           countIf(timestamp >= now() - INTERVAL 60 DAY AND timestamp < now() - INTERVAL 30 DAY) AS active_previous_30
         FROM events
-        WHERE timestamp >= now() - INTERVAL 60 DAY AND event NOT IN ('home analytics synced', 'home payment confirmed')
+        WHERE timestamp >= now() - INTERVAL 60 DAY AND ${activityFilter}
         GROUP BY distinct_id
       )
     `;
@@ -277,7 +286,7 @@ Deno.serve(async (req: Request) => {
       stale: false,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "PostHog analytics query failed";
+    const message = !frontage && error instanceof Error ? error.message : "PostHog analytics query failed";
     await db.from("posthog_connections").update({ status: "error", last_error: message, updated_at: new Date().toISOString() }).eq("id", connectionId);
     if (latest) {
       return json({

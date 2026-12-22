@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { canReadPosthogConnection } from '../supabase/functions/_shared/posthog-access.mjs';
 import {
   canonicalEventType,
   DEFAULT_POSTHOG_EVENTS,
@@ -20,6 +21,50 @@ import {
   getStorefrontSearchProfile,
   readStorefrontSearchReport,
 } from '../supabase/functions/_shared/posthog-storefront-search.mjs';
+
+const frontage = {
+  branch_id: 'frontage-branch', branches: { slug: 'frontageiq', is_active: true },
+  host_url: 'https://us.posthog.com', project_id: '835113',
+};
+
+test('FrontageIQ defaults include only shipped actions and the save destination', () => {
+  const defaults = getPosthogBranchDefaults('frontageiq');
+  assert.deepEqual(defaults.allowed_events, [
+    'demo_started', 'demo_completed', 'map_opened', 'parcel_selected', 'assumptions_changed',
+    'login', 'scenario_saved', 'scenario_link_copied', 'support_submitted',
+  ]);
+  assert.deepEqual(defaults.allowed_properties, ['destination']);
+  assert.deepEqual(sanitizePosthogProperties({
+    destination: 'cloud', assumptions: 'private', message: 'private', email: 'private@example.com',
+  }, defaults.allowed_properties), { destination: 'cloud' });
+});
+
+test('FrontageIQ requires a matching reporting assignment for the exact connection branch', async () => {
+  const actor = { operatorId: 'staff' };
+  const branch = { slug: 'frontageiq', id: frontage.branch_id };
+  assert.equal(await canReadPosthogConnection(frontage, actor, async (who, id) => {
+    assert.equal(who, actor);
+    assert.equal(id, branch.id);
+    return branch;
+  }), true);
+  for (const denied of [null, { ...branch, id: 'other' }, { ...branch, slug: 'other' }]) {
+    assert.equal(await canReadPosthogConnection(frontage, actor, async () => denied), false);
+  }
+  assert.equal(await canReadPosthogConnection(frontage, undefined, assert.fail), false);
+  assert.equal(await canReadPosthogConnection(frontage, actor, async () => { throw Error('offline'); }), false);
+  const other = { ...frontage, project_id: '123', branches: { slug: 'rekkrd' } };
+  assert.equal(await canReadPosthogConnection(other, actor, assert.fail), true);
+});
+
+test('scheduled refresh still requires the active FrontageIQ branch and the exact US project', async () => {
+  assert.equal(await canReadPosthogConnection(frontage, 'scheduler', assert.fail), true);
+  for (const change of [
+    { project_id: '123' }, { host_url: 'https://eu.posthog.com' }, { branches: null },
+    { branches: { slug: 'frontageiq', is_active: false } }, { branches: { slug: 'other', is_active: true } },
+  ]) {
+    assert.equal(await canReadPosthogConnection({ ...frontage, ...change }, 'scheduler', assert.fail), false);
+  }
+});
 
 test('scopes the ATL search report to its project, production hosts, launch and requested period', () => {
   const profile = getStorefrontSearchProfile('atlurbanfarms');

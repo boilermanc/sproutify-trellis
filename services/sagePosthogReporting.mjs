@@ -48,21 +48,28 @@ function retentionLine(retention, days) {
   return `${days}-day repeat activity: ${count(retained)} of ${count(cohort)} users (${(retained / cohort * 100).toFixed(1)}%) active in the preceding ${days} days also appeared in the most recent ${days} days.`;
 }
 
+const usesTabs = connection => connection.branch_slug === 'frontageiq';
+const tabScope = 'FrontageIQ tracks actions by browser tab. One visitor can use multiple tabs. PostHog cannot establish sessions, account milestones or retention here. See Business Overview for verified signups.';
+
 function formatReport(connection, result, windowDays, topic) {
   const data = result.data;
   const lines = [`${connection.branch_name || connection.branch_slug || 'Unnamed branch'} · project ${connection.project_id}`];
-  if (topic === 'summary' || topic === 'usage') {
+  const tabs = usesTabs(connection);
+  if (tabs) {
+    lines.push(tabScope);
+    if (topic === 'summary' || topic === 'usage') lines.push(`Active browser tabs in ${windowDays} days · ${count(data.users?.total_in_window)}`);
+  } else if (topic === 'summary' || topic === 'usage') {
     lines.push(`Active users: ${count(data.active_users?.daily)} in 24 hours; ${count(data.active_users?.weekly)} in 7 days; ${count(data.active_users?.monthly)} in 30 days.`);
     lines.push(`In ${windowDays} days: ${count(data.users?.total_in_window)} distinct users and ${count(data.sessions)} tracked sessions.`);
   }
-  if (topic === 'summary' || topic === 'lifecycle') {
+  if (!tabs && (topic === 'summary' || topic === 'lifecycle')) {
     const lifecycle = data.lifecycle_funnel;
     lines.push(`Lifecycle event users (${windowDays} days): ${lifecycle?.labels?.signed_up || 'Signed up'} ${data.coverage?.signup === false ? 'unavailable' : count(lifecycle?.signed_up)}; ${lifecycle?.labels?.onboarded || 'Onboarded'} ${count(lifecycle?.onboarded)}; ${lifecycle?.labels?.activated || 'Activated'} ${count(lifecycle?.activated)}.`);
     if (data.coverage?.note) lines.push(data.coverage.note);
     if (data.coverage) lines.push(`First paid conversions (tracked new accounts): ${data.coverage.paid && data.paid_conversions != null ? count(data.paid_conversions) : 'unavailable'}.`);
     if (connection.branch_slug === 'rekkrd') lines.push('Rekkrd does not yet emit a separate onboarding-completion event; that stage cannot establish onboarding success or failure.');
   }
-  if (topic === 'summary' || topic === 'retention') {
+  if (!tabs && (topic === 'summary' || topic === 'retention')) {
     lines.push(retentionLine(data.retention, 7), retentionLine(data.retention, 30));
   }
   if (topic === 'summary' || topic === 'features') {
@@ -70,7 +77,9 @@ function formatReport(connection, result, windowDays, topic) {
     // aggregate milestone names, never arbitrary properties or raw event text.
     const adoption = Array.isArray(data.feature_adoption) ? data.feature_adoption.filter((row) => connection.allowed_events.includes(row.event)) : null;
     lines.push(adoption === null ? 'Feature milestones: unavailable.' : adoption.length
-      ? `Recorded feature milestones (${windowDays} days):\n${adoption.slice(0, 20).map((row) => `• ${row.event}: ${count(row.users)} users, ${count(row.events)} events`).join('\n')}`
+      ? `Recorded feature milestones (${windowDays} days):\n${adoption.slice(0, 20).map((row) => tabs
+        ? `• ${row.event} · Tabs ${count(row.users)} · Events ${count(row.events)}`
+        : `• ${row.event}: ${count(row.users)} users, ${count(row.events)} events`).join('\n')}`
       : 'No approved feature milestones were recorded in this window. This does not establish that features went unused.');
   }
   const fetchedAt = new Date(result.fetched_at);
@@ -112,7 +121,7 @@ export async function answerPosthogQuestion(question, options, readers) {
   const available = active.map((connection) => `${connection.branch_name || connection.branch_slug || 'Unnamed branch'} (project ${connection.project_id})`).join(', ');
   if (capability || /^(which|what)\b.*\b(properties|projects|branches|apps)\b.*\bconnected\b/.test(text)
     || /^(list|show)\b.*\bconnections\b/.test(text)) {
-    return { text: `${capability ? 'I can check tracked Trellis email opens and ATL event registrations through their reporting connections.\n\n' : ''}PostHog properties connected: ${available || 'none'}.\n\nFor connected properties, I can read active users, sessions, lifecycle event counts, approved feature milestones, and repeat activity over 7 or 30 days. Reports use rolling 7-, 30-, or 90-day windows and show their freshness. Ask about one branch or all PostHog properties. Arbitrary property breakdowns, raw user lists, sequenced funnels, and revenue attribution are not available through this reader.`, context: null };
+    return { text: `${capability ? 'I can check tracked Trellis email opens and ATL event registrations through their reporting connections.\n\n' : ''}PostHog properties connected: ${available || 'none'}.\n\nDepending on the property, I can read active users, sessions, lifecycle event counts, approved feature milestones, and repeat activity over 7 or 30 days. ${active.some(usesTabs) ? tabScope + ' ' : ''}Reports use rolling 7-, 30-, or 90-day windows and show their freshness. Ask about one branch or all PostHog properties. Arbitrary property breakdowns, raw user lists, sequenced funnels, and revenue attribution are not available through this reader.`, context: null };
   }
 
   // Discover branches from both the branch selector and connection metadata;
@@ -149,7 +158,7 @@ export async function answerPosthogQuestion(question, options, readers) {
 
   const unsupported = /\b(revenue|attribution|attribut\w*|replay|recordings?|raw events?|user lists?|emails?|addresses|individual|who|breakdown|break down|platform|device|country|browser|utm|growth|increas\w*|decreas\w*|changed|change|trend)\b/.test(text)
     || /\b(event|person|user) properties\b/.test(text);
-  if (unsupported) return { text: `For ${selected.map((connection) => connection.branch_name || connection.branch_slug).join(', ')}, Sage can currently read aggregate usage, lifecycle event counts, approved feature milestones, and repeat activity. That report does not contain the requested breakdown, user-level details, revenue attribution, or historical trend. Open PostHog for that analysis; I won’t infer it from summary totals.`, context };
+  if (unsupported) return { text: `For ${selected.map((connection) => connection.branch_name || connection.branch_slug).join(', ')}, Sage can currently read aggregate usage and approved feature milestones. That report does not contain the requested breakdown, user-level details, revenue attribution, or historical trend. Open PostHog for that analysis; I won’t infer it from summary totals.`, context };
 
   const results = await Promise.allSettled(selected.map(async (connection) => {
     const result = await readers.fetchAnalytics(connection.id, windowDays);
@@ -158,11 +167,13 @@ export async function answerPosthogQuestion(question, options, readers) {
   }));
   const reports = results.map((result, index) => result.status === 'fulfilled' ? result.value
     : `${selected[index].branch_name || selected[index].branch_slug || 'Requested branch'} · project ${selected[index].project_id}: report unavailable. Retry or check Reports → Product; no numbers estimated.`);
+  const scopeLabel = allScope ? 'all connected properties' : named.length ? 'named branches' : contextScope ? 'previously requested branches' : 'selected branches';
+  const header = `PostHog · rolling last ${windowDays} days · ${scopeLabel}\nWindows end at each report’s fetch time.`;
+  if (selected.every(usesTabs)) return { text: [header, ...reports, ...missingLines].join('\n\n'), context };
   const notes = ['Counts use PostHog distinct IDs, which may include anonymous visitors.'];
   if (selected.length > 1) notes.push('Projects are shown separately; people are not deduplicated across properties.');
   if (selectedTopic === 'summary' || selectedTopic === 'lifecycle') notes.push('Lifecycle stages are independent event counts, not a sequenced conversion funnel. Zero recorded events can also mean missing instrumentation.');
   if (/\bnew users?\b/.test(text)) notes.push('The report’s “new” count is based on signup/install events; it does not measure first-time visitors.');
   if (selectedTopic === 'summary' || selectedTopic === 'retention') notes.push('Repeat activity compares adjacent periods, not exact day-7/day-30 retention after signup.');
-  const scopeLabel = allScope ? 'all connected properties' : named.length ? 'named branches' : contextScope ? 'previously requested branches' : 'selected branches';
-  return { text: `PostHog · rolling last ${windowDays} days · ${scopeLabel}\nWindows end at each report’s fetch time. Active-user and repeat-activity periods are labeled separately.\n\n${[...reports, ...missingLines].join('\n\n')}\n\n${notes.join(' ')}`, context };
+  return { text: `${header} Active-user and repeat-activity periods are labeled separately.\n\n${[...reports, ...missingLines].join('\n\n')}\n\n${notes.join(' ')}`, context };
 }
