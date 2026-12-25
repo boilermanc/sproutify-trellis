@@ -1,7 +1,7 @@
 // Trellis: Tenant Secrets proxy
 //
 // Reads and writes the org's third-party credentials (Gemini/OpenAI/Anthropic,
-// Resend, Twilio, Woo, Meta, Slack) SERVER-SIDE with the service_role key.
+// Resend, Twilio, Woo, Slack) SERVER-SIDE with the service_role key.
 //
 // WHY THIS EXISTS: services/secretsService.ts previously ran
 //     supabase.from('tenant_secrets').select('*')
@@ -65,8 +65,6 @@ function toConfig(row: Record<string, any> | null) {
     twilio_token: r.twilio_token || "",
     woo_consumer_key: r.woo_consumer_key || "",
     woo_consumer_secret: r.woo_consumer_secret || "",
-    meta_app_id: r.meta_app_id || "",
-    meta_app_secret: r.meta_app_secret || "",
     manus_api_key: r.manus_api_key || "",
     manus_model: r.manus_model || "manus-1.6",
   };
@@ -78,7 +76,7 @@ const WRITABLE = [
   "active_llm", "gemini_api_key", "openai_api_key", "anthropic_api_key", "xai_api_key",
   "n8n_webhook_chat", "n8n_webhook_workflow", "slack_webhook",
   "resend_token", "resend_from_address", "twilio_sid", "twilio_token",
-  "woo_consumer_key", "woo_consumer_secret", "meta_app_id", "meta_app_secret",
+  "woo_consumer_key", "woo_consumer_secret",
   "manus_api_key", "manus_model",
 ] as const;
 
@@ -121,9 +119,9 @@ Deno.serve(async (req: Request) => {
   if (op === "get") {
     const { data, error } = await db
       .from("tenant_secrets")
-      .select("*")
+      .select((isAdmin ? WRITABLE : ["active_llm", ...AI_FIELDS]).join(","))
       .eq("organization_id", ORG_ID)
-      .maybeSingle();
+      .maybeSingle<Record<string, unknown>>();
 
     if (error) {
       console.error("tenant-secrets get failed");
@@ -175,5 +173,5 @@ Deno.serve(async (req: Request) => {
     return json({ success: true });
   }
 
-  return json({ error: `Unknown op: ${op}` }, 400);
+  return json({ error: "Unknown operation" }, 400);
 });

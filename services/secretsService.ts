@@ -31,6 +31,12 @@ export const DEFAULT_SECRETS: ApiKeyConfig = {
   manus_model: 'manus-1.6',
 };
 
+// During a staged rollout an older edge function might still return legacy
+// settings. Keep only the browser's known fields on both sides of the form.
+function browserSettings(input: ApiKeyConfig) {
+  return Object.fromEntries(Object.entries(input).filter(([key]) => Object.hasOwn(DEFAULT_SECRETS, key)));
+}
+
 export async function fetchSecrets(_organizationId?: string): Promise<ApiKeyConfig> {
   try {
     const { data, error } = await supabase.functions.invoke('tenant-secrets', {
@@ -38,7 +44,7 @@ export async function fetchSecrets(_organizationId?: string): Promise<ApiKeyConf
     });
 
     if (error) {
-      console.warn('[secrets] fetch failed, using defaults:', error.message);
+      console.warn('[secrets] fetch failed, using defaults');
       return DEFAULT_SECRETS;
     }
     if (!data?.secrets) {
@@ -47,13 +53,13 @@ export async function fetchSecrets(_organizationId?: string): Promise<ApiKeyConf
     }
 
     // Merge over defaults so a column added later can't leave a field undefined.
-    const safe = { ...DEFAULT_SECRETS, ...data.secrets };
+    const safe = { ...DEFAULT_SECRETS, ...browserSettings(data.secrets) };
     for (const field of ['gemini_api_key', 'openai_api_key', 'anthropic_api_key'] as const) {
       safe[field] = safe[field] ? AI_CONFIGURED : '';
     }
     return safe;
-  } catch (err) {
-    console.warn('[secrets] fetch threw, using defaults:', err);
+  } catch {
+    console.warn('[secrets] fetch threw, using defaults');
     return DEFAULT_SECRETS;
   }
 }
@@ -64,22 +70,22 @@ export async function saveSecrets(
 ): Promise<boolean> {
   try {
     const { data, error } = await supabase.functions.invoke('tenant-secrets', {
-      body: { op: 'save', secrets },
+      body: { op: 'save', secrets: browserSettings(secrets) },
     });
 
     if (error) {
-      console.error('[secrets] save failed:', error.message);
+      console.error('[secrets] save failed');
       return false;
     }
     // The function reports a rejected write in the payload, not as a transport
     // error — checking only `error` would report success on a failed save.
     if (data?.success !== true) {
-      console.error('[secrets] save rejected:', data?.error || 'unknown reason');
+      console.error('[secrets] save rejected');
       return false;
     }
     return true;
-  } catch (err) {
-    console.error('[secrets] save threw:', err);
+  } catch {
+    console.error('[secrets] save threw');
     return false;
   }
 }

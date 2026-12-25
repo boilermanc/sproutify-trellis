@@ -8,57 +8,12 @@ interface ServiceResult {
   error?: string;
 }
 
-interface OAuthTokens {
-  access_token: string;
-  refresh_token?: string;
-  platform_user_id?: string;
-  platform_username?: string;
-  scopes?: string[];
-  expires_at?: string;
-}
+// Meta grants are managed only by the server-backed Platform Setup flow.
+// These legacy helpers never accept or write access or refresh tokens.
+const legacyPlatforms: SocialPlatform[] = ['x', 'linkedin', 'tiktok', 'youtube'];
+export const isMetaPlatform = (platform: SocialPlatform) => platform === 'facebook' || platform === 'instagram';
+const usePlatformSetup = { success: false, error: 'Use Platform Setup to manage this connection.' };
 
-// ─── 1. saveCredential ──────────────────────────────────────────────
-// Called from Supabase Edge Function (OAuth callback) via service role.
-// Also callable from frontend via SECURITY DEFINER RPC.
-export async function saveCredential(
-  branchId: string,
-  platform: SocialPlatform,
-  tokens: OAuthTokens
-): Promise<ServiceResult> {
-  if (!branchId || !platform || !tokens.access_token) {
-    return { success: false, error: 'Missing required fields' };
-  }
-
-  const { data, error } = await supabase.rpc('upsert_social_credential', {
-    p_branch_id: branchId,
-    p_platform: platform,
-    p_access_token: tokens.access_token,
-    p_refresh_token: tokens.refresh_token || null,
-    p_platform_user_id: tokens.platform_user_id || null,
-    p_platform_username: tokens.platform_username || null,
-    p_scopes: tokens.scopes || [],
-    p_expires_at: tokens.expires_at || null,
-  });
-
-  if (error) {
-    return { success: false, error: error.message };
-  }
-  // The RPC signals a rejected write (e.g. an invalid platform) by RETURNING
-  // { success: false, error } rather than raising — a PostgREST-level `error`
-  // check alone would miss that and report success while nothing was saved.
-  if (data && (data as any).success === false) {
-    return { success: false, error: (data as any).error || 'Failed to save credential' };
-  }
-  return { success: true };
-}
-
-// ─── 1b. saveAppCredentials ─────────────────────────────────────────
-// Persists the developer-app credentials (App ID + App Secret) for a
-// branch+platform so the OAuth flow can read them via get_social_credential().
-// Saved with status='pending' and NO access token — the row only becomes
-// 'active' (connected) once the OAuth popup completes and stores a user token.
-// The deployed upsert merges on (branch_id, platform) and preserves app creds
-// on later OAuth writes, so this is safe to call before connecting.
 export async function saveAppCredentials(
   branchId: string,
   platform: SocialPlatform,
@@ -66,49 +21,29 @@ export async function saveAppCredentials(
   appSecret: string,
   branchSocialAccountId?: string,
 ): Promise<ServiceResult> {
-  if (!branchId || !platform) {
-    return { success: false, error: 'Branch and platform are required' };
+  if (!legacyPlatforms.includes(platform)) return usePlatformSetup;
+  if (!branchId || !appId?.trim() || !appSecret?.trim()) {
+    return { success: false, error: 'Branch, App ID and App Secret are required.' };
   }
-  if (!appId?.trim() || !appSecret?.trim()) {
-    return { success: false, error: 'App ID and App Secret are required' };
+  if ((platform === 'youtube') !== Boolean(branchSocialAccountId)) {
+    return { success: false, error: 'Choose an exact channel only for YouTube.' };
   }
-
-  if (platform === 'youtube' && !branchSocialAccountId) {
-    return { success: false, error: 'Choose the specific YouTube channel before saving credentials' };
-  }
-
-  const rpc = branchSocialAccountId ? 'save_social_account_app_credentials' : 'upsert_social_credential';
-  const params: Record<string, unknown> = {
-    p_branch_id: branchId,
-    p_platform: platform,
-    p_app_id: appId.trim(),
-    p_app_secret: appSecret.trim(),
-  };
-  if (branchSocialAccountId) {
-    params.p_branch_social_account_id = branchSocialAccountId;
-  } else {
-    params.p_access_token = null; // legacy unscoped app credentials only
-    params.p_status = 'pending';
-  }
-
-  const { data, error } = await supabase.rpc(rpc, params);
-
-  if (error) {
-    return { success: false, error: error.message };
-  }
-  // Same gotcha as saveCredential above — a rejected platform comes back as
-  // { success: false, error } inside `data`, not as a PostgREST `error`.
-  if (data && (data as any).success === false) {
-    return { success: false, error: (data as any).error || 'Failed to save app credentials' };
+  const scoped = platform === 'youtube';
+  const { data, error } = await supabase.rpc(
+    scoped ? 'save_social_account_app_credentials' : 'save_social_app_credentials',
+    {
+      p_branch_id: branchId, p_platform: platform,
+      p_app_id: appId.trim(), p_app_secret: appSecret.trim(),
+      ...(scoped && { p_branch_social_account_id: branchSocialAccountId }),
+    },
+  );
+  if (error || data?.success !== true || data.status !== 'pending') {
+    return { success: false, error: 'Could not save app credentials. Check access and the account selection.' };
   }
   return { success: true };
 }
 
-// ─── 1c. openSocialOAuthPopup ───────────────────────────────────────
-// Opens the social-oauth Edge Function in a popup for a branch+platform and
-// polls until the popup closes, then invokes onDone(). Shared by the Platform
-// Setup wizard and the Branch editor so the OAuth handshake lives in one place.
-// A CSRF state nonce is stashed in sessionStorage and verified on return.
+// Existing non-Meta popup flows only. Closing a popup triggers a fresh status check.
 export function openSocialOAuthPopup(
   branchId: string,
   platform: SocialPlatform,
@@ -116,7 +51,7 @@ export function openSocialOAuthPopup(
   onDone: () => void,
   branchSocialAccountId?: string,
 ): void {
-  if (!branchId || !platform || !supabaseUrl) return;
+  if (!branchId || !legacyPlatforms.includes(platform) || !supabaseUrl) return;
   if (platform === 'youtube' && !branchSocialAccountId) return;
   const oauthState = crypto.randomUUID();
   sessionStorage.setItem('oauth_state', oauthState);
@@ -157,7 +92,7 @@ export async function checkConnections(branchId: string): Promise<{
   });
 
   if (error) {
-    return { success: false, connections: [], error: error.message };
+    return { success: false, connections: [], error: 'Could not load connection statuses.' };
   }
 
   // RPC returns a jsonb array (or [] when the branch has no credentials).
@@ -166,9 +101,9 @@ export async function checkConnections(branchId: string): Promise<{
     credential_id: row.id || undefined,
     branch_social_account_id: row.branch_social_account_id || undefined,
     platform: row.platform as SocialPlatform,
-    is_connected: row.status === 'active',
+    is_connected: row.status === 'active' && (row.token_expires_at == null || Date.parse(row.token_expires_at) > Date.now()),
     platform_user_id: row.platform_user_id || undefined,
-    platform_username: row.platform_username || row.platform_metadata?.username || undefined,
+    platform_username: row.platform_username || undefined,
     connected_at: row.created_at || undefined,
     has_app_secret: row.has_app_secret === true,
   }));
@@ -191,13 +126,12 @@ export async function testConnection(
   const { data, error } = await supabase.functions.invoke('test-social-connection', {
     body: { branch_id: branchId, platform, branch_social_account_id: branchSocialAccountId },
   });
-  if (error) {
-    return { ok: false, error: error.message };
+  if (error || data?.ok !== true) {
+    return { ok: false, error: 'Could not verify this account. Check access in Platform Setup.' };
   }
   return {
-    ok: !!data?.ok,
-    username: data?.username,
-    error: data?.error,
+    ok: true,
+    username: typeof data.username === 'string' ? data.username : undefined,
   };
 }
 
@@ -212,7 +146,12 @@ export async function disconnectPlatform(
     return { success: false, error: 'Branch ID and platform are required' };
   }
 
-  const { data, error } = branchSocialAccountId
+  if (!legacyPlatforms.includes(platform)) return usePlatformSetup;
+  if ((platform === 'youtube') !== Boolean(branchSocialAccountId)) {
+    return { success: false, error: 'Check the exact account in Platform Setup before disconnecting.' };
+  }
+
+  const { data, error } = platform === 'youtube'
     ? await supabase.rpc('revoke_social_account_credential', {
         p_branch_id: branchId,
         p_branch_social_account_id: branchSocialAccountId,
@@ -222,11 +161,8 @@ export async function disconnectPlatform(
         p_platform: platform,
       });
 
-  if (error) {
-    return { success: false, error: error.message };
-  }
-  if (data && (data as any).success === false) {
-    return { success: false, error: (data as any).error || 'Failed to revoke credential' };
+  if (error || data?.success !== true) {
+    return { success: false, error: 'Failed to revoke credential.' };
   }
   return { success: true };
 }

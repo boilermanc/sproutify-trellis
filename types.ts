@@ -445,8 +445,6 @@ export interface ApiKeyConfig {
   resend_from_address: string;
   twilio_sid: string;
   twilio_token: string;
-  meta_app_id?: string;
-  meta_app_secret?: string;
   manus_api_key?: string;
   manus_model?: string;
 }
@@ -688,7 +686,7 @@ export interface MarketingTask {
   audit_log?: AuditLogEntry[];
 }
 
-export type ViewState = 'project-rooms' | 'sweetwater-leads' | 'dashboard' | 'profiles' | 'leads' | 'prospecting' | 'segments' | 'intelligence' | 'branches' | 'automations' | 'tasks' | 'email-preview' | 'dev-tools' | 'campaign-builder' | 'campaigns' | 'social-hub' | 'content-intelligence' | 'brand-intelligence' | 'settings' | 'support-hub' | 'reports' | 'knowledge-base' | 'help-center' | 'team' | 'user-profile' | 'platform-wizard' | 'marketing-wizard' | 'marketing-brands' | 'reddit-growth' | 'video-ad-lab' | 'media-generation' | 'motion-posts' | 'promo-studio' | 'trellis-studio' | 'studio-albums' | 'trellis-episodes' | 'clip-studio' | 'transcriptions' | 'ad-performance' | 'post-scheduler' | 'card-studio' | 'post-performance';
+export type ViewState = 'autopilot' | 'project-rooms' | 'sweetwater-leads' | 'dashboard' | 'profiles' | 'leads' | 'prospecting' | 'segments' | 'intelligence' | 'branches' | 'automations' | 'tasks' | 'email-preview' | 'dev-tools' | 'campaign-builder' | 'campaigns' | 'social-hub' | 'content-intelligence' | 'brand-intelligence' | 'settings' | 'support-hub' | 'reports' | 'knowledge-base' | 'help-center' | 'team' | 'user-profile' | 'platform-wizard' | 'marketing-wizard' | 'marketing-brands' | 'reddit-growth' | 'video-ad-lab' | 'media-generation' | 'motion-posts' | 'promo-studio' | 'trellis-studio' | 'studio-albums' | 'trellis-episodes' | 'clip-studio' | 'transcriptions' | 'ad-performance' | 'post-scheduler' | 'card-studio' | 'post-performance';
 
 export interface TranscriptionSegment {
   id?: string;

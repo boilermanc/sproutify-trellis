@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
+import {
+  activeIdentity, confirmMetaIdentity, validateMetaAuthorization, validateMetaOptions,
+} from '../services/metaConnectionService.ts';
+
+const facebook = { branchId: 'fixture', platform: 'facebook' };
+const instagram = { ...facebook, platform: 'instagram' };
+const callback = 'https://hub.example.invalid/functions/v1/social-oauth/callback';
+const scopes = ['pages_show_list', 'pages_read_engagement'];
+const igScopes = [...scopes, 'instagram_basic'];
+const binding = {
+  id: 'approved-1', appLabel: 'Fixture app', pageName: 'Fixture Page', pageId: '910001',
+  instagramId: '920001', connected: true, expiresAt: '2099-12-31T00:00:00.000Z',
+};
+
+test('only approved identity scopes and public, unambiguous binding data are displayable', () => {
+  const options = { scopes: igScopes, bindings: [binding] };
+  assert.deepEqual(validateMetaOptions(options, 'instagram'), options);
+  assert.throws(() => validateMetaOptions(options, 'facebook'));
+  for (const patch of [
+    { bindings: [binding, binding] }, { bindings: [{ ...binding, access_token: 'synthetic' }] },
+    { bindings: [{ ...binding, pageId: 'page name' }] }, { bindings: [{ ...binding, instagramId: 12345 }] },
+    { scopes }, { scopes: [...igScopes, 'instagram_content_publish'] }, { scopes: [...igScopes, igScopes[0]] },
+  ]) assert.throws(() => validateMetaOptions({ ...options, ...patch }, 'instagram'));
+  const empty = { scopes, bindings: [] };
+  assert.deepEqual(validateMetaOptions(empty, 'facebook'), empty);
+});
+
+test('login navigation is limited to the expected Facebook code dialog, callback and platform permissions', () => {
+  const base = 'https://www.facebook.com/v24.0/dialog/oauth';
+  const params = {
+    redirect_uri: callback, response_type: 'code', client_id: '900001',
+    state: 'meta.00000000-0000-4000-8000-000000000001', scope: scopes.join(','),
+  };
+  const url = (patch = {}) => base + '?' + new URLSearchParams({ ...params, ...patch });
+  const validate = value => validateMetaAuthorization(value, facebook, callback);
+  assert.equal(validate(url()), url());
+  const igUrl = url({ scope: igScopes.join(',') });
+  assert.equal(validateMetaAuthorization(igUrl, instagram, callback), igUrl);
+  for (const value of [
+    igUrl, url({ response_type: 'token' }), url({ redirect_uri: callback + '/other' }),
+    url({ state: 'another-flow' }), url({ client_id: '' }), url({ access_token: 'synthetic' }),
+    url({ scope: 'pages_show_list,pages_manage_posts' }), url() + '&scope=pages_manage_posts',
+    url().replace('www.facebook.com', 'www.facebook.com.example.invalid'),
+    url().replace('https://', 'https://other@'), url().replace('/dialog/oauth', '/redirect'),
+    url().replace('https://', 'http://'), url() + '#redirect',
+  ]) assert.throws(() => validate(value));
+});
+
+test('verification binds both the callback result and a fresh, unexpired grant to the reviewed identity', () => {
+  const approved = { ...binding, connected: false, expiresAt: null };
+  const result = { pageId: binding.pageId, instagramId: binding.instagramId };
+  const fresh = { scopes: igScopes, bindings: [binding] };
+  assert.equal(confirmMetaIdentity(approved, result, fresh), true);
+  assert.equal(confirmMetaIdentity(binding, { ...result, instagramId: null }, fresh), false);
+  assert.equal(confirmMetaIdentity(binding, { ...result, pageId: '910002' }, fresh), false);
+  assert.equal(activeIdentity(approved), false);
+  for (const patch of [
+    { pageId: '910003' }, { instagramId: '920003' }, { id: 'approved-2' }, { appLabel: 'Another app' },
+    { pageName: 'Another Page' }, { connected: false }, { expiresAt: null }, { expiresAt: '2001-01-01T00:00:00Z' },
+  ]) {
+    assert.equal(confirmMetaIdentity(approved, result, { ...fresh, bindings: [{ ...binding, ...patch }] }), false);
+  }
+});
+
+test('Platform Setup only offers the four intended identities and never initializes a live client in the fixture', async t => {
+  const server = await createServer({
+    configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, esbuild: { jsx: 'automatic' },
+    plugins: [{
+      name: 'offline-social', enforce: 'pre',
+      load(id) {
+        if (id.endsWith('/services/socialService.ts')) return 'export const checkConnections = () => { throw Error("Unexpected live lookup"); };';
+        if (id.endsWith('/lib/supabase.ts')) return 'throw Error("Unexpected Hub initialization");';
+      },
+    }],
+  });
+  t.after(() => server.close());
+  const { default: Wizard } = await server.ssrLoadModule('/pages/PlatformSetupWizard.tsx');
+  const slugs = ['frontageiq', '247-morning-brief', 'sweetwater-technology', 'pera', 'pera-home', 'sweetwater-urban-farms', 'rekkrd'];
+  const branches = slugs.map(slug => ({ id: slug, name: slug, slug, is_active: true }));
+  const render = list => renderToStaticMarkup(createElement(Wizard, { branches: list }));
+  const shell = render(branches);
+  for (const branch of branches) {
+    const count = shell.split('aria-label="' + branch.name + ' · ').length - 1;
+    assert.equal(count, slugs.indexOf(branch.slug) < 4 ? 2 : 0, branch.slug);
+  }
+  assert.match(render(branches.filter(b => b.slug !== 'pera')), /Pera Home is a separate product/);
+  const { default: Setup } = await server.ssrLoadModule('/components/MetaConnectionSetup.tsx');
+  const setup = renderToStaticMarkup(createElement(Setup, { branch: branches[0], platform: 'instagram', client: {} }));
+  assert.match(setup, /Local rehearsal/);
+  assert.match(setup, /frontageiq · Instagram/);
+  assert.doesNotMatch(setup, /password|App Secret|Create a New Meta App/);
+});
