@@ -134,6 +134,12 @@ chat/brief handoff, brand isolation and mobile layout.
 
 ## Content intelligence workflow
 
+### Trellis Autopilot · local simulation
+
+Run `npm run dev:autopilot` and open [the local daily plan](http://127.0.0.1:4398/?view=autopilot). It starts paused and uses synthetic accounts. See [setup, verification and release gates](docs/AUTOPILOT.md) for the daily worker and Meta connection rehearsal.
+
+For existing Facebook Pages and linked Instagram accounts, see [Meta identity setup](docs/META_CONNECTIONS.md). The local implementation requires a server-approved app reference and separate login for each precise target. No real grants or Page IDs ship with it.
+
 ### Content Studio examples
 
 Open any section in Content Studio to see a sample of the output. In sections that ask for a branch, the sample is visible before you choose one and stays available under **Example output** in the workspace. The examples use fictional content and figures so you can explore the tools without generating anything or connecting an account.

@@ -1,4 +1,4 @@
-import { BrandCardStyle } from '../types';
+import type { BrandCardStyle } from '../types';
 
 // Per-brand card style — the layer that makes a shared template render as a
 // specific brand rather than a recolored sibling.

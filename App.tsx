@@ -691,6 +691,7 @@ const AppContent: React.FC = () => {
           branchContext={branchContext}
           onOpenArticle={handleOpenHelpArticle}
           initialTab={settingsInitialTab}
+          onOpenPlatformSetup={() => setActiveView('platform-wizard')}
           autoStartConnectionNonce={connectionAutoStart.nonce}
           connectionPrefillName={connectionAutoStart.name}
           onConnectionAutoStartConsumed={() => setConnectionAutoStart(prev => ({ nonce: 0, name: undefined }))}
