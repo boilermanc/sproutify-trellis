@@ -37,7 +37,8 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
   SELECT coalesce(jsonb_object_agg(key, value #>> '{}'), '{}'::jsonb)
   FROM jsonb_each(CASE WHEN jsonb_typeof(metadata) = 'object' THEN metadata ELSE '{}'::jsonb END)
   WHERE key IN ('page_id','instagram_business_account_id','ig_user_id','page_name','username','connected_at')
-    AND jsonb_typeof(value) IN ('string','number');
+    AND (jsonb_typeof(value) = 'string' OR (jsonb_typeof(value) = 'number'
+      AND key IN ('page_id','instagram_business_account_id','ig_user_id')));
 $$;
 REVOKE ALL ON FUNCTION private.legacy_meta_fields(jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION private.legacy_meta_fields(jsonb) TO service_role;
@@ -182,7 +183,21 @@ BEGIN
     'id', sc.id, 'branch_social_account_id', sc.branch_social_account_id,
     'platform', sc.platform, 'platform_user_id', CASE WHEN sc.platform IN ('facebook','instagram')
       THEN private.legacy_meta_target(sc) ELSE effective.platform_user_id END,
-    'platform_username', effective.platform_username,
+    -- Older OAuth callbacks stored names only in metadata. Project a single
+    -- display string, never the metadata object or a serialized nested value.
+    'platform_username', (
+      SELECT name FROM (SELECT coalesce(
+        nullif(btrim(effective.platform_username), ''),
+        CASE WHEN effective.platform IN ('instagram','x','linkedin','tiktok')
+          AND jsonb_typeof(effective.platform_metadata->'username') = 'string'
+          THEN nullif(btrim(effective.platform_metadata->>'username'), '') END,
+        CASE WHEN effective.platform IN ('linkedin','tiktok')
+          AND jsonb_typeof(effective.platform_metadata->'display_name') = 'string'
+          THEN btrim(effective.platform_metadata->>'display_name') END
+      ) AS name) candidate
+      WHERE length(name) BETWEEN 1 AND 120
+        AND name !~* 'https?:|bearer[[:space:]]|access_token|refresh_token|app_secret|[a-z0-9_-]{40,}|[[:cntrl:]{}]|\[|\]'
+    ),
     'has_app_secret', coalesce(effective.app_secret_encrypted, '') <> '',
     'created_at', sc.created_at, 'token_expires_at', effective.token_expires_at,
     'status', CASE WHEN sc.status IS DISTINCT FROM 'active' THEN sc.status

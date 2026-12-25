@@ -20,12 +20,26 @@ function jobId(day: string, accountId: string, slot: number) {
 
 function scheduleTime(job: Job) {
   const time = ['09', '13', '17'][job.slot] + (job.channel === 'instagram' ? ':15' : ':00');
-  return buildSchedule(`${job.day}T12:00:00`, 1, 'daily', time)[0];
+  if (job.stage !== 'needs_review') return buildSchedule(`${job.day}T12:00:00`, 1, 'daily', time)[0];
+
+  // Both credential expiry and receipt matching refer to the original
+  // dispatch, even when the reviewing worker uses a different timezone.
+  const saved = job.post?.scheduled_for;
+  const instant = typeof saved === 'string' ? Date.parse(saved) : NaN;
+  const offset = (instant - Date.parse(`${job.day}T${time}:00Z`)) / 60000;
+  // Older snapshots lack a pinned offset. Still require a canonical UTC
+  // instant and a possible timezone for this exact local day and slot.
+  if (!Number.isInteger(offset / 15) || offset < -840 || offset > 720
+    || (job.scheduledOffsetMinutes !== undefined && job.scheduledOffsetMinutes !== offset)
+    || new Date(instant).toISOString() !== saved) {
+    throw new Error('No matching simulated dispatch for this receipt.');
+  }
+  return saved;
 }
 
 // Mirror the Post Scheduler contract but never call its live service. The
 // synthetic media reference pins the account and job for reconciliation.
-function preview(job: Job): Job['post'] {
+function preview(job: Job): NonNullable<Job['post']> {
   return {
     branch_id: `fixture:${job.brand}`, branch_slug: job.brand, platform: job.channel,
     caption: job.creative!.caption, media_type: 'image', media_urls: [`fixture:card:${job.id}.png`],
@@ -182,6 +196,7 @@ export function apply(state: State, action: Action, now: string, available: Acco
         continue;
       }
       job.post = preview(job);
+      job.scheduledOffsetMinutes = new Date(job.post.scheduled_for).getTimezoneOffset();
       move(job, 'scheduled');
       move(job, 'dispatch');
       job.attempts++;

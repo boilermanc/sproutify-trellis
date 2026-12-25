@@ -44,6 +44,7 @@ export interface Job {
   attempts: number;
   receipt?: string;
   post?: NewScheduledPost;
+  scheduledOffsetMinutes?: number; // Date.getTimezoneOffset() at the dispatched slot
 }
 
 export interface Settings {

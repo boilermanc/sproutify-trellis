@@ -142,11 +142,6 @@ BEGIN
           AND c.app_id ~ '^[1-9][0-9]{0,29}$' AND c.app_secret_encrypted <> ''
       ) candidate));
   END IF;
-  IF p_action <> 'options' THEN
-    UPDATE private.meta_attempts SET status = 'expired', code_encrypted = NULL, updated_at = now()
-      WHERE expires_at <= now() AND status IN ('pending','returned','checking');
-  END IF;
-
   IF p_action = 'approve' THEN
     -- Protected provisioning step. Never infer the source app from a name,
     -- a default credential or the first connected branch.
@@ -178,6 +173,8 @@ BEGIN
     RETURN jsonb_build_object('bindingId',b.id);
   END IF;
 
+  -- As with revoke, lock the binding before touching any of its attempts.
+  -- A callback only updates one attempt and never waits for a binding lock.
   SELECT * INTO b FROM private.meta_bindings m WHERE m.branch_id = target AND m.platform = channel
     AND m.branch_slug = slug AND m.page_name = expected_name AND m.revoked_at IS NULL FOR UPDATE;
   IF NOT FOUND AND p_action = 'options' AND channel = 'instagram' THEN
@@ -205,7 +202,11 @@ BEGIN
        OR b.instagram_id IS DISTINCT FROM p_data->>'instagramId' THEN
       RAISE EXCEPTION 'Account mismatch';
     END IF;
-    UPDATE private.meta_attempts SET status = 'cancelled', code_encrypted = NULL, updated_at = now()
+    -- Retire prior attempts for this binding only. Unrelated grants and
+    -- attempts must neither be locked nor changed by another brand's login.
+    UPDATE private.meta_attempts SET
+      status = CASE WHEN expires_at <= clock_timestamp() THEN 'expired' ELSE 'cancelled' END,
+      code_encrypted = NULL, updated_at = now()
       WHERE binding_id = b.id AND status IN ('pending','returned','checking');
     nonce := 'meta.' || gen_random_uuid()::text;
     INSERT INTO private.meta_attempts(binding_id,actor_id,session_id,state_digest,status)

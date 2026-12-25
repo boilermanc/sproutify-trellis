@@ -10,7 +10,11 @@ test('Meta uses the authenticated identity handler and cannot reach the legacy c
   assert.match(oauth, /await requireTrellisUser\(request, \["owner", "admin"\]\)/);
   assert.doesNotMatch(oauth, /^\s*(facebook|instagram):\s*\{/m);
   assert.equal(oauth.match(/!Object\.hasOwn\(PLATFORM_CONFIGS, platform\)/g)?.length, 2);
-  assert.ok(oauth.indexOf('if (meta) return meta') < oauth.indexOf('"upsert_social_credential"'));
+  const guard = oauth.indexOf('if (meta) return meta');
+  const upsert = oauth.indexOf('"upsert_social_credential"');
+  assert.ok(guard >= 0, 'Meta handler must return its response');
+  assert.ok(upsert >= 0, 'Legacy OAuth must retain the credential upsert');
+  assert.ok(guard < upsert, 'Meta must return before the legacy credential upsert');
 });
 
 test('the setup wizard live-tests an active credential before reporting success', () => {

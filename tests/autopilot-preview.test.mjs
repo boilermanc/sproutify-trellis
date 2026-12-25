@@ -57,7 +57,7 @@ test('preview is isolated, rejects cross-origin decisions and verifies a scoped 
 
 test('actual plan renders scoped controls, paired cards, evidence, holds, uncertain receipts, and daily totals', async t => {
   const server = await createServer({
-    configFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+    configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true }, esbuild: { jsx: 'automatic' },
   });
   t.after(() => server.close());

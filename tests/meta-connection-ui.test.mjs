@@ -69,7 +69,7 @@ test('verification binds both the callback result and a fresh, unexpired grant t
 
 test('Platform Setup only offers the four intended identities and never initializes a live client in the fixture', async t => {
   const server = await createServer({
-    configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, watch: null },
+    configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true }, esbuild: { jsx: 'automatic' },
     plugins: [{
       name: 'offline-social', enforce: 'pre',

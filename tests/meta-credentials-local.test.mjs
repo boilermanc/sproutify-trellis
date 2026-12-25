@@ -145,7 +145,7 @@ test('Meta credential migrations on a fresh, isolated PostgreSQL database', asyn
       SELECT platform_metadata->>'ig_user_id' = '555555555555555'
         AND platform_metadata::text NOT LIKE '%fixture-extra%'
       FROM social_credentials WHERE id = $1`, [id(41)]), true);
-    for (const patch of [{ page_name: { code: 'fixture-extra' } }, { username: ['fixture-extra'] }, []]) {
+    for (const patch of [{ page_name: { code: 'fixture-extra' } }, { username: ['fixture-extra'] }, { username: 123 }, []]) {
       await assert.rejects(scalar(`
         UPDATE social_credentials SET platform_metadata = $1::jsonb
         WHERE id = $2 RETURNING id`, [patch, id(41)]), { code: '23514' });
@@ -207,6 +207,32 @@ test('Meta credential migrations on a fresh, isolated PostgreSQL database', asyn
       { code: '42501' });
   });
 
+  await t.test('legacy account labels retain only validated display strings without exposing metadata', async () => {
+    await exec('RESET ROLE; BEGIN');
+    try {
+      const check = async (platform, column, metadata, expected) => {
+        await role('service_role');
+        await scalar(`UPDATE social_credentials SET platform = $1, platform_username = $2,
+          platform_metadata = $3::jsonb WHERE id = $4 RETURNING id`, [platform, column, metadata, id(41)]);
+        await role('authenticated', id(21));
+        const [row] = await scalar('SELECT public.list_social_connections($1)', [id(5)]);
+        assert.equal(row.platform_username, expected);
+        assert.ok(!('platform_metadata' in row) && !JSON.stringify(row).includes('private-marker'));
+      };
+      await check('instagram', null, { username: '  brand_ig  ' }, 'brand_ig');
+      await check('instagram', 'preferred', { username: 'other' }, 'preferred');
+      await check('x', '  ', { username: 'brand_x', other: 'private-marker' }, 'brand_x');
+      await check('linkedin', null, { username: 'Company News' }, 'Company News');
+      await check('tiktok', null, { display_name: 'Garden tips' }, 'Garden tips');
+      for (const username of [42, ['private-marker'], { value: 'private-marker' }, 'Bearer private-marker',
+        'https://example.invalid/', 'x'.repeat(48), 'long '.repeat(30), 'bad\nvalue']) {
+        await check('x', null, { username }, null);
+      }
+    } finally {
+      await exec('ROLLBACK');
+    }
+  });
+
   await t.test('legacy reads select the matching Page and only non-Meta apps can use the legacy form', async () => {
     await role('service_role');
     const legacy = () => scalar("SELECT public.get_social_credential($1,'facebook')", [source]);
@@ -266,6 +292,34 @@ test('Meta credential migrations on a fresh, isolated PostgreSQL database', asyn
       await exec("RESET ROLE; UPDATE private.meta_attempts SET expires_at = now() - interval '1 minute'");
       await role('service_role');
       await denied('callback', { state: login.state, code: 'fixture-expired' });
+    } finally {
+      await exec('ROLLBACK');
+    }
+  });
+
+  await t.test('begin retires only its own expired attempt and revoke cancels the replacement', async () => {
+    await exec('RESET ROLE; BEGIN');
+    try {
+      await role('service_role');
+      const second = { ...approval, branchId: other, pageName: 'Sweetwater Technology', pageId: '444' };
+      const firstTarget = { ...approval, ...await step('approve', approval) };
+      const secondTarget = { ...second, ...await step('approve', second) };
+      const first = await step('begin', firstTarget);
+      await step('callback', { state: first.state, code: 'fixture-return' });
+      const unrelated = await step('begin', secondTarget);
+      await exec("RESET ROLE; UPDATE private.meta_attempts SET expires_at = now() - interval '1 minute'");
+      await role('service_role');
+      const replacement = await step('begin', firstTarget);
+      await step('revoke', firstTarget);
+      await exec('RESET ROLE');
+      const status = id => scalar('SELECT status FROM private.meta_attempts WHERE id = $1', [id]);
+      assert.equal(await status(first.attemptId), 'expired');
+      assert.equal(await status(unrelated.attemptId), 'pending');
+      assert.equal(await status(replacement.attemptId), 'cancelled');
+      assert.equal(await scalar('SELECT code_encrypted IS NULL FROM private.meta_attempts WHERE id = $1',
+        [first.attemptId]), true);
+      await role('service_role');
+      await denied('callback', { state: unrelated.state, code: 'fixture-expired' });
     } finally {
       await exec('ROLLBACK');
     }

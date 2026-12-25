@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import { accounts } from '../services/autopilot/accounts.ts';
 import { apply, initialState } from '../services/autopilot/engine.ts';
@@ -220,6 +221,54 @@ test('ambiguous dispatch requires reconciliation against the same account, witho
   assert.equal(reconciled.jobs[0].stage, 'confirmed');
   assert.equal(reconciled.jobs[0].attempts, 1);
   assert.throws(() => apply(reconciled, { type: 'retry', id }, now));
+});
+
+test('a different worker timezone cannot move the original dispatch or its credential check', () => {
+  // Isolate TZ in a subprocess so other tests keep their own local clock.
+  execFileSync(process.execPath, ['--experimental-strip-types', '--input-type=module'], {
+    cwd: new URL('../', import.meta.url),
+    input: `
+      import assert from 'node:assert/strict';
+      import { apply } from './services/autopilot/engine.ts';
+      const ready = ${JSON.stringify(apply(isolated(), plan, now))};
+      const timestamp = '${now}';
+      const send = ${JSON.stringify({ ...send, outcome: 'ambiguous' })};
+      const reconcile = { type: 'reconcile', id: ready.jobs[0].id };
+      const expiresAtNoon = [{ ...${JSON.stringify(single)}, expiresAt: '${day}T12:00:00Z' }];
+
+      process.env.TZ = 'UTC';
+      const early = JSON.parse(JSON.stringify(apply(ready, send, timestamp)));
+      assert.equal(early.jobs[0].post.scheduled_for, '${day}T09:00:00.000Z');
+      process.env.TZ = 'America/Los_Angeles';
+      const late = apply(ready, send, timestamp);
+      assert.equal(late.jobs[0].post.scheduled_for, '${day}T17:00:00.000Z');
+      const recovered = apply(early, reconcile, timestamp, expiresAtNoon).jobs[0];
+      assert.equal(recovered.stage, 'confirmed');
+      assert.equal(recovered.attempts, 1);
+      assert.deepEqual(recovered.post, early.jobs[0].post);
+
+      process.env.TZ = 'UTC';
+      assert.throws(() => apply(late, reconcile, timestamp, expiresAtNoon), /expired/);
+      assert.equal(apply(late, reconcile, timestamp).jobs[0].stage, 'confirmed');
+    `,
+  });
+});
+
+test('reconciliation rejects invalid or shifted timestamps and changed media on the original job', () => {
+  const state = apply(apply(isolated(), plan, now), { ...send, outcome: 'ambiguous' }, now);
+  const { id, post } = state.jobs[0];
+  const reconcile = { type: 'reconcile', id };
+  const shifted = new Date(Date.parse(post.scheduled_for) + 3600000).toISOString();
+  for (const patch of [{ scheduled_for: undefined }, { scheduled_for: 'invalid' },
+    { scheduled_for: shifted }, { media_urls: ['fixture:wrong'] }]) {
+    const edited = structuredClone(state);
+    Object.assign(edited.jobs[0].post, patch);
+    assert.throws(() => apply(edited, reconcile, now), /matching/);
+  }
+  delete state.jobs[0].scheduledOffsetMinutes;
+  assert.equal(apply(state, reconcile, now).jobs[0].stage, 'confirmed');
+  state.jobs[0].post.scheduled_for = '2030-01-01T09:00:00.000Z';
+  assert.throws(() => apply(state, reconcile, now), /matching/);
 });
 
 test('only an explicit failure can be retried and the original job and spend are retained', () => {
