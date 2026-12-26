@@ -1,7 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Settings from '../../pages/Settings';
-import { DEFAULT_SECRETS } from '../../services/secretsService';
+import { DEFAULT_SECRETS, settingsSnapshot } from '../../services/secretsService';
 import { AI_CONFIGURED } from '../../services/aiBackend';
 import type { ApiKeyConfig, CredentialField, SettingsSaveResult, SettingsUpdate } from '../../types';
 import '../../index.css';
@@ -19,11 +19,16 @@ const initial: ApiKeyConfig = {
 
 function Fixture() {
   const server = useRef(initial);
-  const [keys, setKeys] = useState(initial);
+  const [snapshot, setSnapshot] = useState(() => settingsSnapshot(undefined, initial));
+  const [failRead, setFailRead] = useState(false);
   const [mode, setMode] = useState<'fail' | 'allow' | 'delay'>('fail');
   const [complete, setComplete] = useState<(() => void) | null>(null);
   const [attempt, setAttempt] = useState('');
   const nextRevision = () => new Date(Date.parse(server.current.revision!) + 1000).toISOString();
+  const refresh = (savedRevision?: string | null) => {
+    const keys = failRead ? DEFAULT_SECRETS : server.current;
+    setSnapshot(previous => settingsSnapshot(previous, keys, savedRevision));
+  };
 
   async function save({ expectedRevision, changes, replacements }: SettingsUpdate): Promise<SettingsSaveResult> {
     // Report names only, never the replacement values or a full request body.
@@ -46,7 +51,7 @@ function Fixture() {
       else next[field] = AI_CONFIGURED;
     }
     server.current = next;
-    setKeys(next);
+    refresh(next.revision);
     return true;
   }
 
@@ -57,11 +62,12 @@ function Fixture() {
       <button onClick={() => setMode('delay')}>Delay next save</button>
       {complete && <button onClick={() => complete()}>Complete save</button>}
       <button onClick={() => { server.current = { ...server.current, revision: nextRevision() }; }}>Simulate another save</button>
-      <button onClick={() => setKeys({ ...DEFAULT_SECRETS, revision: undefined })}>Fail status load</button>
+      <button onClick={() => setSnapshot(previous => settingsSnapshot(previous, DEFAULT_SECRETS))}>Fail status load</button>
+      <button onClick={() => setFailRead(previous => !previous)}>{failRead ? 'Restore reads' : 'Fail reads'}</button>
     </div>
     <p data-testid="last-save" className="break-all px-3 text-xs">{attempt}</p>
-    <Settings apiKeys={keys} initialTab="api" branches={[]} spokeConnections={[]} onSpokeConnectionsChange={() => {}}
-      onReloadApiKeys={async () => setKeys(server.current)} onUpdateApiKeys={save} />
+    <Settings key={snapshot.epoch} apiKeys={snapshot.keys} initialTab="api" branches={[]} spokeConnections={[]} onSpokeConnectionsChange={() => {}}
+      onReloadApiKeys={async () => refresh()} onUpdateApiKeys={save} />
   </main>;
 }
 createRoot(document.getElementById('root')!).render(<Fixture />);

@@ -303,3 +303,22 @@ test('a failed load and a read-only role leave the client unable to save default
     assert.deepEqual(server.stored(), initial);
   }
 });
+
+test('a failed refresh locks edits without losing drafts until a different revision is confirmed', () => {
+  const { client: { settingsSnapshot, DEFAULT_SECRETS } } = connectClient(fixture());
+  const first = settingsSnapshot(undefined, { revision });
+  const acknowledged = '2026-12-26T12:00:01.000Z';
+  const failed = settingsSnapshot(first, DEFAULT_SECRETS, acknowledged);
+  const retry = settingsSnapshot(failed, DEFAULT_SECRETS);
+  assert.equal(retry.keys.revision, undefined);
+  assert.equal(retry.confirmedRevision, acknowledged);
+  assert.equal(retry.epoch, first.epoch);
+  const restored = settingsSnapshot(retry, { revision: acknowledged });
+  assert.equal(restored.epoch, first.epoch);
+  assert.equal(restored.keys.revision, acknowledged);
+  const updated = settingsSnapshot(retry, { revision: '2026-12-26T12:00:02.000Z' });
+  assert.equal(updated.epoch, first.epoch + 1);
+  const empty = settingsSnapshot(updated, { revision: null });
+  assert.equal(empty.epoch, updated.epoch + 1);
+  assert.equal(settingsSnapshot(empty, { revision }).epoch, empty.epoch + 1);
+});

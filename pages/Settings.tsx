@@ -141,9 +141,7 @@ const Settings: React.FC<SettingsProps> = ({
   const reload = async () => {
     if (!onReloadApiKeys || busy) return;
     setSaving('reload');
-    setDrafts({});
     setVisibleKeys({});
-    setChanges({});
     setNotice(undefined);
     setManusTestResult(null);
     try {

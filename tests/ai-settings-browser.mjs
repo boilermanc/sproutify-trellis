@@ -113,10 +113,34 @@ try {
   await page.getByText(/Settings unavailable/).waitFor({ state: 'hidden' });
   await checkSaved('xAI API Key');
 
+  // A successful Manus write followed by a failed read must leave the unrelated
+  // draft locked until the server confirms whether someone else edited it.
+  const resend = field('Resend API Token');
+  for (const concurrentEdit of [false, true]) {
+    await resend.fill('fixture-other');
+    await button('Integrations').click();
+    await manus.fill('fixture-local');
+    await button('Fail reads').click();
+    await button('Save Key').click();
+    await page.getByText(/Settings unavailable/).waitFor();
+    assert.equal(await manus.inputValue(), '');
+    assert.deepEqual((await lastSave()).replacements, ['manus_api_key']);
+    await button('Secrets').click();
+    await button('Reload settings').click();
+    assert.equal(await resend.inputValue(), 'fixture-other');
+    assert.ok(await submit.isDisabled());
+    if (concurrentEdit) await button('Simulate another save').click();
+    await button('Restore reads').click();
+    await button('Reload settings').click();
+    await page.getByText(/Settings unavailable/).waitFor({ state: 'hidden' });
+    assert.equal(await resend.inputValue(), concurrentEdit ? '' : 'fixture-other');
+    assert.equal(await submit.isDisabled(), concurrentEdit);
+  }
+
   await page.setViewportSize({ width: 390, height: 844 });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (process.env.STUDIO_SCREENSHOT_DIR) await page.screenshot({ path: process.env.STUDIO_SCREENSHOT_DIR + '/ai-settings-mobile.png', fullPage: true });
   assert.equal(errors, 0, 'No unhandled page errors');
   assert.equal(blocked, 0, 'The fixture must never require a live client or an external request');
-  console.log('PASS · Credential markers, independent saves, pending and failed retries, conflicts, status reload, mobile layout.');
+  console.log('PASS · Credential markers, independent saves, pending and failed retries, conflicts, draft recovery, mobile layout.');
 } finally { await browser.close(); }

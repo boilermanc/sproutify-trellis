@@ -51,13 +51,13 @@ import SetPassword from './pages/SetPassword';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { getProfileByEmail, fetchAllBranches, hubSlugFromSpokeId } from './lib/supabaseService';
 import { useBranchStats } from './hooks/useBranchStats';
-import { DEFAULT_SECRETS, fetchSecrets, saveSecrets } from './services/secretsService';
+import { DEFAULT_SECRETS, fetchSecrets, saveSecrets, settingsSnapshot } from './services/secretsService';
 import { fetchSpokeConnections, migrateLocalStorageToSupabase } from './services/spokeConnectionsService';
 import { fetchBranchSocialAccounts, migrateLegacyBranchSocialAccounts } from './services/branchSocialAccountsService';
 import { fetchSocialSignals } from './services/socialService';
 import { fetchEngagementIndex, computeEngagementScore, type EngagementSummary } from './services/emailReportingService';
 import { mapFederatedConsent } from './utils/profileMapper';
-import { ViewState, Profile, MarketingEvent, MarketingTask, User, Brand, Ticket, Toast, ApiKeyConfig, SpokeConnection, SavedConnection, Branch, BranchInfo, BranchContext, BranchSocialAccountsMap, SocialActivity, DraftPost, DeployedCampaign } from './types';
+import { ViewState, Profile, MarketingEvent, MarketingTask, User, Brand, Ticket, Toast, SpokeConnection, SavedConnection, Branch, BranchInfo, BranchContext, BranchSocialAccountsMap, SocialActivity, DraftPost, DeployedCampaign } from './types';
 import { MOCK_EVENTS, MOCK_TASKS, DEFAULT_BRAND, MOCK_TICKETS } from './constants';
 import { AlertCircle, CheckCircle2, Info, X, Loader2 } from 'lucide-react';
 import FeatureErrorBoundary from './components/FeatureErrorBoundary';
@@ -205,10 +205,9 @@ const AppContent: React.FC = () => {
       }
     ];
   });
-  const [settings, setSettings] = useState<{ userId: string; keys: ApiKeyConfig }>();
+  const [settings, setSettings] = useState<ReturnType<typeof settingsSnapshot> & { userId: string }>();
   const apiKeys = settings && settings.userId === user?.id ? settings.keys : DEFAULT_SECRETS;
   const settingsRequest = useRef(0);
-  const [settingsEpoch, setSettingsEpoch] = useState(0);
 
   const [spokeConnections, setSpokeConnections] = useState<SpokeConnection[]>(() => {
     const saved = localStorage.getItem('trellis_spoke_connections');
@@ -446,12 +445,15 @@ const AppContent: React.FC = () => {
   }, [user?.email]);
 
   // Discard late reads (including post-save refreshes) after account changes.
-  const loadSettings = useCallback(async () => {
+  const loadSettings = useCallback(async (savedRevision?: string | null) => {
     const request = ++settingsRequest.current;
     if (!user?.id) { setSettings(undefined); return; }
     const keys = await fetchSecrets(SPROUTIFY_ORG_ID);
     if (request !== settingsRequest.current) return;
-    setSettings({ userId: user.id, keys });
+    setSettings(previous => ({
+      userId: user.id,
+      ...settingsSnapshot(previous?.userId === user.id ? previous : undefined, keys, savedRevision),
+    }));
     return keys;
   }, [user?.id]);
 
@@ -675,11 +677,9 @@ const AppContent: React.FC = () => {
       );
       case 'settings': return (
         <Settings
-          key={`${user?.id}-${settingsEpoch}`}
+          key={`${user?.id}-${settings?.epoch ?? 0}`}
           apiKeys={apiKeys}
-          onReloadApiKeys={async () => {
-            if (await loadSettings()) setSettingsEpoch(epoch => epoch + 1);
-          }}
+          onReloadApiKeys={async () => { await loadSettings(); }}
           onUpdateApiKeys={async (update) => {
             const request = settingsRequest.current;
             const result = await saveSecrets(SPROUTIFY_ORG_ID, update);
@@ -689,11 +689,11 @@ const AppContent: React.FC = () => {
               addToast('Could not save settings.', 'error');
               return false;
             }
-            const refreshed = await loadSettings();
-            if (refreshed && refreshed.revision !== result.revision) {
-              // Discard drafts if a second change landed during the refresh.
-              setSettingsEpoch(epoch => epoch + 1);
-              addToast('Saved. Reload and review the latest settings before making more changes.', 'info');
+            const refreshed = await loadSettings(result.revision);
+            if (refreshed && refreshed.revision === undefined) {
+              addToast('Saved. Reload settings to check the latest status before saving again.', 'info');
+            } else if (refreshed && refreshed.revision !== result.revision) {
+              addToast('Saved. Another edit arrived. Review the new settings before making changes.', 'info');
             } else if (refreshed) addToast('Configuration saved.', 'success');
             return true;
           }}

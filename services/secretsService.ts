@@ -22,6 +22,28 @@ export const DEFAULT_SECRETS: ApiKeyConfig = {
   manus_model: 'manus-1.6',
 };
 
+interface SettingsSnapshot {
+  keys: ApiKeyConfig;
+  confirmedRevision?: string | null;
+  epoch: number;
+}
+
+// A failed refresh removes write access, but provides no evidence of another
+// edit. Remember the last acknowledged save until we can compare a fresh read.
+export function settingsSnapshot(
+  previous: SettingsSnapshot | undefined,
+  keys: ApiKeyConfig,
+  savedRevision?: string | null,
+): SettingsSnapshot {
+  const expected = savedRevision === undefined ? previous?.confirmedRevision : savedRevision;
+  const changed = expected !== undefined && keys.revision !== undefined && keys.revision !== expected;
+  return {
+    keys,
+    confirmedRevision: keys.revision === undefined ? expected : keys.revision,
+    epoch: (previous?.epoch ?? 0) + (changed ? 1 : 0),
+  };
+}
+
 const credentials = [
   'gemini_api_key', 'openai_api_key', 'anthropic_api_key', 'xai_api_key',
   'slack_webhook', 'resend_token', 'twilio_sid', 'twilio_token',
