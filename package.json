@@ -49,6 +49,7 @@
     "test:social-oauth": "node --test tests/social-oauth-contract.test.mjs",
     "test:meta": "node --experimental-strip-types --test tests/social-oauth-contract.test.mjs tests/meta-flow.test.mjs tests/meta-connection-ui.test.mjs tests/meta-provider.test.mjs tests/meta-legacy.test.mjs",
     "test:meta:db": "node --test tests/meta-credentials-local.test.mjs",
+    "test:settings": "node --experimental-strip-types --test tests/tenant-settings.test.mjs tests/ai-backend.test.mjs tests/manus-contract.test.mjs tests/meta-legacy.test.mjs tests/motion-posts-contract.test.mjs",
     "content": "node scripts/content-intelligence.mjs",
     "test:trend-radar": "node --test tests/content-trend-radar.test.mjs",
     "test:opportunity-brief": "node --test tests/opportunity-brief.test.mjs tests/opportunity-lineage.test.mjs",

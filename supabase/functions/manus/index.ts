@@ -12,7 +12,8 @@
 //
 // The result is collected asynchronously by the `manus-poller` function (cron).
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { aiKeyUpdate } from "../_shared/ai-contract.mjs";
 
 const HUB_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
@@ -34,7 +35,7 @@ function json(body: unknown, status = 200) {
   });
 }
 
-async function getSecrets(db: ReturnType<typeof createClient>) {
+async function getSecrets(db: SupabaseClient) {
   const { data } = await db
     .from("tenant_secrets")
     .select("manus_api_key, manus_model")
@@ -94,21 +95,24 @@ function buildResearchPrompt(lead: any): string {
   ].join("\n");
 }
 
-async function requireUser(req: Request): Promise<Response | null> {
+async function currentUserId(req: Request): Promise<string | null> {
   const authHeader = req.headers.get("Authorization") || "";
-  if (!authHeader.startsWith("Bearer ")) return json({ error: "Missing Authorization header" }, 401);
-  const authed = createClient(HUB_URL, ANON_KEY, { global: { headers: { Authorization: authHeader } } });
-  const { data, error } = await authed.auth.getUser();
-  if (error || !data?.user) return json({ error: "Not authenticated" }, 401);
-  return null;
+  if (!authHeader.startsWith("Bearer ")) return null;
+  try {
+    const authed = createClient(HUB_URL, ANON_KEY, { global: { headers: { Authorization: authHeader } } });
+    const { data, error } = await authed.auth.getUser();
+    return error ? null : data?.user?.id || null;
+  } catch {
+    return null;
+  }
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  const authFail = await requireUser(req);
-  if (authFail) return authFail;
+  const userId = await currentUserId(req);
+  if (!userId) return json({ error: "Access denied." }, 401);
 
   let body: any;
   try {
@@ -117,28 +121,36 @@ Deno.serve(async (req: Request) => {
     return json({ error: "Invalid JSON body" }, 400);
   }
 
-  const db = createClient(HUB_URL, SERVICE_KEY);
   const op = body?.op;
 
   if (op === "test") {
-    const typed = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
-    const key = typed || (await getSecrets(db)).key;
-    if (!key) return json({ ok: false, error: "No Manus API key saved yet." });
+    const failure = { ok: false, error: "Unable to verify the Manus connection." };
     try {
+      const db = createClient(HUB_URL, SERVICE_KEY);
+      const { data: member, error } = await db.from("trellis_users").select("role,status")
+        .eq("auth_user_id", userId).maybeSingle();
+      if (error || member?.status !== "active" || !["owner", "admin"].includes(member.role)) {
+        return json({ ok: false, error: "Access denied." }, 403);
+      }
+      // A supplied replacement is tested once, never persisted. Only omission
+      // selects the saved key. Neither path can send a UI status marker.
+      const key = aiKeyUpdate(body.apiKey === undefined ? (await getSecrets(db)).key : body.apiKey);
+      if (!key) return json(failure);
       const resp = await fetch(`${MANUS_BASE}/v2/task.list?limit=1`, {
         headers: { "x-manus-api-key": key },
+        redirect: "error", cache: "no-store", signal: AbortSignal.timeout(10000),
       });
-      const payload = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        return json({ ok: false, error: payload?.error?.message || `Manus returned ${resp.status}` });
-      }
-      return json({ ok: true });
-    } catch (e) {
-      return json({ ok: false, error: `Could not reach Manus: ${(e as Error).message}` });
+      if (!resp.ok) return json(failure);
+      const payload = await resp.json();
+      return json(payload && typeof payload === "object" && !payload.error && payload.ok !== false
+        ? { ok: true } : failure);
+    } catch {
+      return json(failure);
     }
   }
 
   if (op === "research") {
+    const db = createClient(HUB_URL, SERVICE_KEY);
     const leadId = body?.leadId;
     if (!leadId) return json({ ok: false, error: "leadId is required" });
 

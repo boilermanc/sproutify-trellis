@@ -431,8 +431,10 @@ export interface N8nWebhooks {
 }
 
 export interface ApiKeyConfig {
+  /** Missing for read-only or unavailable settings. Null means no saved row yet. */
+  revision?: string | null;
   active_llm: LlmProvider;
-  /** Server configuration markers; plaintext is accepted only in the Settings save form. */
+  /** Saved credentials and webhook URLs are represented by status markers only. */
   gemini_api_key: string;
   openai_api_key: string;
   anthropic_api_key: string;
@@ -448,6 +450,18 @@ export interface ApiKeyConfig {
   manus_api_key?: string;
   manus_model?: string;
 }
+
+export type CredentialField = Exclude<keyof ApiKeyConfig,
+  'active_llm' | 'resend_from_address' | 'manus_model' | 'revision' | 'n8n_webhooks'
+> | 'n8n_webhook_chat' | 'n8n_webhook_workflow';
+
+export interface SettingsUpdate {
+  expectedRevision: string | null;
+  changes: Partial<Pick<ApiKeyConfig, 'active_llm' | 'resend_from_address' | 'manus_model'>>;
+  replacements: Partial<Record<CredentialField, string>>;
+}
+
+export type SettingsSaveResult = boolean | 'conflict';
 
 export type TicketStatus = 'open' | 'pending' | 'resolved' | 'closed';
 export type TicketPriority = 'low' | 'medium' | 'high' | 'urgent';

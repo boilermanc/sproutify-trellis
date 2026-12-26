@@ -224,22 +224,30 @@ test('the browser cannot bypass Meta setup or store tokens through old RPCs', as
   assert.ok(calls.every(row => !('p_access_token' in row.params)));
 });
 
-test('legacy tenant settings cannot return or resubmit Meta fields even during a rolling update', async () => {
-  let saved;
-  const legacy = { active_llm: 'openai', meta_app_secret: 'fixture-provider', meta_app_id: 'fixture' };
+test('legacy settings can neither disclose saved values to the UI nor be sent back by an old form', async () => {
+  const writes = [];
+  const legacy = { active_llm: 'openai', meta_app_secret: 'fixture-provider', meta_app_id: 'fixture',
+    xai_api_key: 'fixture-provider', resend_token: 'fixture-provider', manus_api_key: 'fixture-provider',
+    n8n_webhooks: { chat: 'fixture-provider', workflow: 'fixture-provider', extra: 'fixture-provider' } };
+  const revision = '2026-12-26T01:00:00.055Z';
   const supabase = { functions: { async invoke(_name, { body }) {
     if (body.op === 'get') return { data: { secrets: legacy } };
-    saved = body.secrets;
-    return { data: { success: true } };
+    writes.push(body);
+    return { data: { success: true, revision } };
   } } };
-  const client = load('services/secretsService.ts', { '../lib/supabase': { supabase }, './aiBackend': {} });
+  const client = load('services/secretsService.ts', { '../lib/supabase': { supabase }, './aiBackend': { AI_CONFIGURED: 'configured' } });
   const read = await client.fetchSecrets();
-  await client.saveSecrets('org', legacy);
-  for (const settings of [read, saved]) {
-    assert.equal(settings.active_llm, 'openai');
-    assert.equal(settings.meta_app_secret, undefined);
-    assert.equal(settings.meta_app_id, undefined);
-  }
+  assert.equal(read.active_llm, 'openai');
+  assert.equal(read.revision, undefined);
+  assert.equal(read.n8n_webhooks.chat, 'configured');
+  assert.doesNotMatch(JSON.stringify(read), /fixture-provider|meta_app|extra/);
+  assert.equal(await client.saveSecrets('org', legacy), false);
+  assert.equal(writes.length, 0);
+  await client.saveSecrets('org', { expectedRevision: revision, changes: legacy,
+    replacements: { meta_app_secret: 'fixture-provider', meta_app_id: 'fixture' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
+    { op: 'save', expectedRevision: revision, changes: { active_llm: 'openai' }, replacements: {} },
+  ]);
   for (const file of ['pages/Settings.tsx', 'supabase/functions/tenant-secrets/index.ts']) {
     assert.doesNotMatch(source(file), /meta_app_(?:id|secret)|metaWizardStep/);
   }

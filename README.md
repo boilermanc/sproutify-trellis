@@ -77,15 +77,32 @@ The function checks a valid session and active `trellis_users` membership before
 using the fixed Trellis organization's keys. Browser requests contain prompts and
 generation options only; provider errors and keys are never returned.
 
-`tenant-secrets` returns an empty string or `__configured_server_side__` in the
-three legacy AI key fields. This is a status marker used by existing availability
-checks, not a usable credential. Active members receive only AI status and the
-active provider; owners/admins retain access to the other integration settings.
-AI replacement keys can be entered by an admin in Settings → Secrets. A blank
-field or unchanged marker preserves the saved key; saving does not reveal it.
-Newly typed keys are cleared from the form after a successful save. Removing a
-key requires a separate backend administrative operation; blanking the form does
-not revoke it. Other integration credentials are outside this migration's scope.
+`tenant-secrets` returns an empty string or `__configured_server_side__` for
+each credential and webhook URL. Active members see AI status and the selected
+provider. Only active owners and admins can manage integrations. A saved marker
+indicates configuration only. It does not prove that a provider will accept a key.
+
+In Settings → Secrets, enter only replacements. Blank fields keep their saved
+values. Reveal works only on new input. Settings → Integrations → Manus has
+its own save action. Test Connection uses a new key if entered, or tests the
+stored key on the server. A failed save keeps the draft for retry. A conflicting
+edit discards drafts and requires **Reload settings** before re-entry. Removing
+a credential requires separate backend administration.
+
+Settings reads provide an exact `updated_at` revision to administrators.
+An absent row has a null revision and supports insert only. A missing revision
+disables editing. Each save sends only changed preferences and explicit replacements
+with the revision read. Legacy full-form requests are rejected. A conflicting
+update returns HTTP 409. Before release, verify a unique `organization_id` and
+non-null, timezone-aware `updated_at` on existing rows. All writers, including
+any separately authorized rotation, must advance that timestamp in the same
+write. Check simultaneous edits in staging. The offline tests model the database
+with a synthetic client.
+
+Release the reviewed `tenant-secrets` and `manus` functions with JWT verification
+before the matching UI. Refresh open tabs and confirm older forms cannot save.
+If recovery is needed, keep editing disabled while repairing the server.
+Never restore a response that contains saved credentials.
 
 Server environment variables `GEMINI_API_KEY`, `OPENAI_API_KEY`, and
 `ANTHROPIC_API_KEY` take precedence over the corresponding `tenant_secrets`
@@ -119,9 +136,10 @@ old endpoint that returned plaintext keys.
 Local checks (no live provider calls):
 
 ```sh
-node --test tests/ai-backend.test.mjs tests/card-direction-copy.test.mjs tests/creative-studio-ideas.test.mjs
+npm run test:settings
+node --test tests/card-direction-copy.test.mjs tests/creative-studio-ideas.test.mjs
 npx tsc --noEmit
-deno check supabase/functions/ai-generate/index.ts supabase/functions/tenant-secrets/index.ts
+deno check supabase/functions/ai-generate/index.ts supabase/functions/tenant-secrets/index.ts supabase/functions/manus/index.ts
 npm run build
 ```
 
