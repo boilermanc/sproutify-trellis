@@ -251,6 +251,20 @@ test('the browser can start research for active administrators and assigned lead
   }
 });
 
+test('missing Manus configuration directs authorized researchers to Settings without creating a task', async () => {
+  const guidance = { ok: false, error: 'A Trellis owner or admin must configure Manus in Settings.' };
+  for (const saved of ['', AI_CONFIGURED]) {
+    const f = fixture({ saved, role: 'operator' });
+    assert.deepEqual({ ...await f.start(leadId) }, guidance);
+    assert.deepEqual(f.events, ['trellis_users', 'target', 'branches', 'trellis_user_branches', 'profile', 'tenant_secrets']);
+  }
+  const reply = code => fixture({ invoke: async () => ({ data: { ok: false, code, error: diagnostic } }) }).start(leadId);
+  assert.deepEqual({ ...await reply('MANUS_NOT_CONFIGURED') }, guidance);
+  assert.deepEqual({ ...await reply('UNKNOWN') }, {
+    ok: false, error: 'Could not confirm the deep dive. Check its status before retrying.',
+  });
+});
+
 test('research keeps denial, provider and recording diagnostics out of browser messages and logs', async () => {
   for (const options of [
     { authError: true }, { noMember: true }, { insertError: true },

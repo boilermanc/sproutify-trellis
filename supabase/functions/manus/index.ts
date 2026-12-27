@@ -225,7 +225,9 @@ async function handle(req: Request) {
     if (leadErr || !lead || lead.id !== leadId || lead.branch_id !== branchId) return denied();
 
     const { key, model } = await getSecrets(db);
-    if (!aiKeyUpdate(key)) return json({ ok: false, error: "No Manus API key saved. Add it in Settings first." });
+    if (!aiKeyUpdate(key)) {
+      return json({ ok: false, code: "MANUS_NOT_CONFIGURED", error: "No Manus API key saved. Add it in Settings first." });
+    }
     const prompt = buildResearchPrompt(lead);
 
     let taskId = "";

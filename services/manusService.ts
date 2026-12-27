@@ -56,6 +56,9 @@ export async function startDeepDive(leadId: string): Promise<StartDeepDiveResult
     if (data?.ok === true && !data.error && typeof data.research_id === 'string' && data.research_id) {
       return { ok: true, research_id: data.research_id };
     }
+    if (data?.ok === false && data.code === 'MANUS_NOT_CONFIGURED') {
+      return { ok: false, error: 'A Trellis owner or admin must configure Manus in Settings.' };
+    }
     // Older deployments can send provider diagnostics in a successful HTTP response.
     return failed;
   } catch {
