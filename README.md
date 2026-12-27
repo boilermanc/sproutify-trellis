@@ -19,6 +19,25 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 3. Run the app:
    `npm run dev`
 
+## Lead research history
+
+Leads reads badges and Deep Dive history through the signed-in database session.
+Reports must still match the lead, its profile and its active branch. Active
+owners and admins can read across active branches. Operators need a lead or
+member assignment. Portal-only users must pass the existing SignalScout check
+for Sweetwater Technology. Browser sessions cannot write research history.
+
+Test with `node --test tests/lead-research-history.test.mjs` using
+`@electric-sql/pglite` 0.5.8 installed locally or `PGLITE_MODULE` set to its
+package directory. Tests create only synthetic in-memory databases.
+
+Apply just the [history migration](supabase/migrations/20261227191024_restrict_lead_research_history.sql)
+to the verified Hub after checking the Sweetwater branch and portal function.
+The master schema skips this block where the optional history table is absent.
+If browser reads must be suspended, revoke table privileges from PUBLIC, anon
+and authenticated. Keep RLS and the scoped policy in place. Verify service
+access, then reapply the reviewed migration after correcting the cause.
+
 ## Business Overview signup and enrollment counts
 
 For FrontageIQ, see [signup counts, GA4, PostHog and brand setup](docs/FRONTAGEIQ.md).
