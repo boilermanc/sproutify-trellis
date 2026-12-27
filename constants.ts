@@ -1,6 +1,7 @@
 import SWEETWATER_TRACE_SQL_SCHEMA from './supabase/migrations/20261119165427_sweetwater_trace_clients.sql?raw';
 import NEWSLETTER_SCHEDULER_AUTH_SQL_SCHEMA from './supabase/migrations/20261116151520_newsletter_scheduler_authorization.sql?raw';
 import NEWSLETTER_RESEND_SAFETY_SQL_SCHEMA from './supabase/migrations/20261115145257_newsletter_resend_safety.sql?raw';
+import LEAD_RESEARCH_HISTORY_SQL from './supabase/migrations/20261227191024_restrict_lead_research_history.sql?raw';
 import PROJECT_ROOMS_SQL_SCHEMA from './supabase/migrations/20261106032348_project_rooms.sql?raw';
 import PROJECT_ROOM_CRM_SQL_SCHEMA from './supabase/migrations/20261113140728_project_room_crm.sql?raw';
 import PROJECT_ROOM_SLACK_SQL_SCHEMA from './supabase/migrations/20261109170937_project_room_slack.sql?raw';
@@ -3114,6 +3115,7 @@ ${PROJECT_ROOM_SLACK_SQL_SCHEMA}
 ${PROJECT_ROOM_CRM_SQL_SCHEMA}
 ${NEWSLETTER_RESEND_SAFETY_SQL_SCHEMA}
 ${NEWSLETTER_SCHEDULER_AUTH_SQL_SCHEMA}
+${LEAD_RESEARCH_HISTORY_SQL}
 `;
 
 export const WEBHOOK_SPECS = {
