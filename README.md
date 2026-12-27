@@ -89,6 +89,14 @@ stored key on the server. A failed save keeps the draft for retry. A conflicting
 edit discards drafts and requires **Reload settings** before re-entry. Removing
 a credential requires separate backend administration.
 
+Manus connection checks require an active Trellis owner or admin. Lead research
+resolves the lead's active branch on the server. Owners and admins can research
+across active branches. Operators need a lead or member assignment on that
+branch. A caller without a Trellis staff record can research only Sweetwater
+Technology leads when the existing SignalScout membership and MFA check passes
+under that caller's session. Disabled staff and read-only roles cannot use the
+portal as a fallback. No service credential alone authorizes a user request.
+
 Settings reads provide an exact `updated_at` revision to administrators.
 An absent row has a null revision and supports insert only. A missing revision
 disables editing. Each save sends only changed preferences and explicit replacements
