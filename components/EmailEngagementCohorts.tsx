@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Loader2, MousePointerClick, ShoppingBag, Users, X } from 'lucide-react';
-import { EnrichedProfile } from '../types';
+import { ChartNoAxesCombined, Download, Loader2, MousePointerClick, ShoppingBag, Users, X } from 'lucide-react';
+import { BranchInfo, EnrichedProfile } from '../types';
+import { emailRate, engagementSummary } from '../services/emailEngagementSummary';
 import {
+  CampaignEmailStat,
   CampaignEngagementRecipient,
   fetchRecentCampaignEngagement,
 } from '../services/emailReportingService';
@@ -9,8 +11,8 @@ import {
 type CohortCampaign = { id: string; subject: string };
 
 interface Props {
-  branchSlug: string;
-  campaigns: CohortCampaign[];
+  branch: BranchInfo;
+  launches: CampaignEmailStat[];
   profiles: EnrichedProfile[];
 }
 
@@ -34,14 +36,14 @@ interface Cohort {
 
 const csvCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
 
-const downloadCohort = (cohort: Cohort, branchSlug: string) => {
+const downloadCohort = (cohort: Cohort, branchSlug: string, hasOrderHistory: boolean) => {
   const header = ['Name', 'Email', 'Campaigns opened', 'Campaigns clicked', 'Ordered after open', 'Last purchase'];
   const rows = cohort.people.map((person) => [
     person.name,
     person.email,
     person.campaignsOpened,
     person.campaignsClicked,
-    person.orderedAfterOpen ? 'Yes' : 'No',
+    hasOrderHistory ? (person.orderedAfterOpen ? 'Yes' : 'No') : 'Unavailable',
     person.lastPurchaseAt || '',
   ]);
   const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
@@ -54,7 +56,14 @@ const downloadCohort = (cohort: Cohort, branchSlug: string) => {
   URL.revokeObjectURL(url);
 };
 
-const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profiles }) => {
+const EmailEngagementCohorts: React.FC<Props> = ({ branch, launches, profiles }) => {
+  const summary = useMemo(() => engagementSummary(launches), [launches]);
+  const campaigns = useMemo(() => launches.slice(0, 5)
+    .map((row) => ({ id: row.campaign_id, subject: row.campaign_subject })), [launches]);
+  // The report-level selector can narrow the global scope even further.
+  // Match the same spoke display name as Reports before correlating orders.
+  const branchProfiles = useMemo(() => profiles.filter((profile) => profile._spoke_name === branch.name), [profiles, branch.name]);
+  const hasOrderHistory = branchProfiles.some((profile) => profile.order_stats?.last_purchase_at);
   const [recipientsByCampaign, setRecipientsByCampaign] = useState<Record<string, CampaignEngagementRecipient[]>>({});
   const [loading, setLoading] = useState(campaigns.length >= 2);
   const [error, setError] = useState<string | null>(null);
@@ -76,8 +85,8 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
     if (campaigns.length < 2 || loading || error) return [];
 
     const profileByEmail = new Map<string, EnrichedProfile>();
-    for (const profile of profiles) {
-      const email = (profile.email || '').toLowerCase();
+    for (const profile of branchProfiles) {
+      const email = (profile.email || '').trim().toLowerCase();
       if (!email) continue;
       const existing = profileByEmail.get(email);
       const currentPurchase = profile.order_stats?.last_purchase_at || '';
@@ -144,7 +153,9 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
       if (campaignSet.length < minimum) return { id, label, description, people: [], eligible: 0, tone };
       const eventCounts = frequency(campaignSet, event);
       const deliveredCounts = frequency(campaignSet, 'deliveredAt');
-      const emails = [...eventCounts.entries()].filter(([, count]) => count >= minimum).map(([email]) => email);
+      const emails = [...eventCounts.entries()]
+        .filter(([email, count]) => count >= minimum && (deliveredCounts.get(email) ?? 0) >= minimum)
+        .map(([email]) => email);
       const eligible = [...deliveredCounts.values()].filter((count) => count >= minimum).length;
       return {
         id,
@@ -159,7 +170,7 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
     const both = build('opened-both', 'Opened both', 'Opened each of the latest two campaigns', 2, 2, 'emerald');
     const twoOfThree = build('opened-2-of-3', 'Opened 2 of 3', 'Repeat openers across the latest three campaigns', 3, 2, 'blue');
     const threeOfFive = build('opened-3-of-5', 'Opened 3 of 5', 'Consistently engaged across the latest five campaigns', 5, 3, 'violet');
-    const clicked = build('clicked-latest-5', 'Clicked recently', 'Clicked at least one of the latest five campaigns', 5, 1, 'amber', 'firstClickedAt');
+    const clicked = build('clicked-latest-5', 'Clicked recently', 'Clicked a link in the latest five campaigns, excluding unsubscribe links', 5, 1, 'amber', 'firstClickedAt');
     const orderedPeople = both.people.filter((person) => person.orderedAfterOpen);
     const ordered: Cohort = {
       id: 'opened-both-then-ordered',
@@ -170,7 +181,7 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
       tone: 'rose',
     };
     return [both, twoOfThree, threeOfFive, clicked, ordered];
-  }, [campaigns, recipientsByCampaign, profiles, loading, error]);
+  }, [campaigns, recipientsByCampaign, branchProfiles, loading, error]);
 
   const toneClasses: Record<Cohort['tone'], string> = {
     emerald: 'border-emerald-100 bg-emerald-50/60 text-emerald-700',
@@ -180,8 +191,28 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
     rose: 'border-rose-100 bg-rose-50/60 text-rose-700',
   };
 
+  const repeat = cohorts.find((cohort) => cohort.id === 'opened-both');
   return (
     <div className="mb-6 border border-slate-200 bg-white p-4 sm:p-6">
+      {summary && (
+        <section aria-label="Engagement summary" className="mb-6 rounded-2xl border border-emerald-100 bg-emerald-50/50 px-4 py-4 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <ChartNoAxesCombined size={17} className="shrink-0 text-emerald-700" />
+              {branch.name} engagement
+            </h3>
+            <span className="text-xs font-semibold text-emerald-800">{summary.period}</span>
+          </div>
+          <p className="mt-2 text-sm leading-relaxed text-slate-700">{summary.text}</p>
+          {repeat && repeat.eligible > 0 && (
+            <p className="mt-1 text-sm leading-relaxed text-slate-700">
+              Of {repeat.eligible.toLocaleString()} recipients on both recent sends,{' '}
+              <strong>{repeat.people.length.toLocaleString()} opened both</strong> ({emailRate(repeat.people.length, repeat.eligible)}).
+            </p>
+          )}
+          <p className="mt-2 text-xs text-slate-500">Reminders count as separate campaigns. Recent results can change as people engage.</p>
+        </section>
+      )}
       <div className="mb-5">
         <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
           <Users size={17} className="text-emerald-600" /> Engagement cohorts
@@ -201,7 +232,17 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
         <>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             {cohorts.map((cohort) => {
-              const rate = cohort.eligible > 0 ? Math.round((cohort.people.length / cohort.eligible) * 100) : null;
+              if (cohort.id === 'opened-both-then-ordered' && !hasOrderHistory) {
+                return (
+                  <div key={cohort.id} className="border border-slate-200 bg-slate-50 p-4 text-slate-500">
+                    <ShoppingBag size={15} className="mb-2" />
+                    <p className="text-2xl font-black">—</p>
+                    <p className="mt-1 text-[10px] font-black uppercase tracking-widest">{cohort.label}</p>
+                    <p className="mt-2 text-xs">No order history available for {branch.name}.</p>
+                  </div>
+                );
+              }
+              const rate = cohort.eligible > 0 ? emailRate(cohort.people.length, cohort.eligible) : null;
               return (
                 <button key={cohort.id} type="button" onClick={() => setSelectedCohort(cohort)} className={`min-h-11 border p-4 text-left transition hover:border-slate-400 ${toneClasses[cohort.tone]}`}>
                   <div className="mb-2 flex items-center justify-between">
@@ -211,13 +252,14 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
                   <p className="text-2xl font-black">{cohort.people.length.toLocaleString()}</p>
                   <p className="mt-1 text-[10px] font-black uppercase tracking-widest">{cohort.label}</p>
                   <p className="mt-2 text-[10px] leading-relaxed opacity-75">{cohort.description}</p>
-                  {rate !== null && <p className="mt-2 text-[10px] font-black">{rate}% of eligible recipients</p>}
+                  {rate !== null && <p className="mt-2 text-[10px] font-black">{rate} of {cohort.eligible.toLocaleString()} eligible recipients</p>}
                 </button>
               );
             })}
           </div>
           <div className="mt-4 rounded-xl bg-slate-50 px-4 py-3 text-[10px] leading-relaxed text-slate-500">
-            Latest campaigns: {campaigns.map((campaign) => `“${campaign.subject}”`).join(' · ')}. Purchase matches use the federated profile’s latest ATL order date and are correlation only until campaign IDs are persisted on orders.
+            Latest campaigns: {campaigns.map((campaign) => `“${campaign.subject}”`).join(' · ')}.
+            {hasOrderHistory && ` Orders use the latest ${branch.name} order date. Timing alone cannot establish that an email caused a purchase.`}
           </div>
         </>
       )}
@@ -231,7 +273,7 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profil
                 <p className="text-xs text-slate-500">{selectedCohort.people.length.toLocaleString()} people · {selectedCohort.description}</p>
               </div>
               <div className="flex items-center gap-2">
-                <button type="button" onClick={() => downloadCohort(selectedCohort, branchSlug)} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-600 hover:bg-slate-50"><Download size={14} /> CSV</button>
+                <button type="button" onClick={() => downloadCohort(selectedCohort, branch.slug, hasOrderHistory)} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-600 hover:bg-slate-50"><Download size={14} /> CSV</button>
                 <button type="button" onClick={() => setSelectedCohort(null)} className="rounded-xl bg-slate-100 p-2 text-slate-500 hover:text-slate-900" aria-label="Close cohort"><X size={17} /></button>
               </div>
             </div>
