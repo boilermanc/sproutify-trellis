@@ -18,6 +18,23 @@ test('branded alerts escape visitor content and retain plain text and correct re
  assert.match(email.html,/<html lang="en" dir="ltr">/);
 });
 test('empty queue does not generate an email',()=>assert.deepEqual(run(worker,'Build Lead Alert',{}),[]));
+test('card callbacks retain a separate request ID, phone and consent through intake and alerts', () => {
+  const body = {
+    requestId: '11111111-1111-4111-8111-111111111111',
+    event: 'intro_contact_request', intent: 'legacy-card', source: 'card-callback',
+    contactMethod: 'callback', contact: { name: 'Sample', email: 'sample@example.test', phone: '2025550101' },
+    context: { summary: 'Please ask Clint to call me.' }, messages: [], consent: { marketing: false }, testMode: true,
+  };
+  const capture = load('sweetwater-inquiry.json');
+  const saved = run(capture, 'Validate Inquiry', {body})[0].json.p_payload;
+  assert.deepEqual(JSON.parse(JSON.stringify(saved)), body);
+  const alert = run(worker, 'Build Lead Alert', {
+    ...saved, ...saved.contact, id: 'test', request_id: saved.requestId,
+    contact_method: saved.contactMethod, is_test: saved.testMode, entry_page: '/card',
+  })[0].json.email;
+  assert.match(alert.text, /Phone: 2025550101/);
+  assert.match(alert.text, /Please ask Clint to call me/);
+});
 test('original contact retries share identity and preserve complete message',()=>{
  const body={name:'Test',email:'test@example.invalid',subject:'Test subject',message:'Hello '.repeat(220),testMode:true};
  const a=run(contact,'Validate Inquiry',{body})[0].json.p_payload;

@@ -28,13 +28,14 @@ export interface SweetwaterInquiry {
 const fields = 'id,request_id,intent,source,entry_page,name,email,phone,contact_method,context,messages,consent,is_test,status,notes,notification_status,notification_attempts,notification_error,notification_message_id,notified_at,created_at,updated_at';
 export async function fetchSweetwaterInquiries(page: number, status: string, showTests: boolean) {
   const {data: allowed, error: accessError} = await supabase.rpc('is_trellis_admin');
-  if (accessError || !allowed) throw new Error('Sweetwater Leads requires an active Trellis owner or administrator account.');
-  let query = supabase.from('sweetwater_inquiries').select(fields, {count:'exact'}).order('created_at',{ascending:false}).range(page*25,page*25+24);
+  if (accessError) throw new Error('Could not verify Sweetwater access. Please refresh.');
+  if (allowed !== true) throw new Error('Sweetwater Leads requires an active Trellis owner or administrator account.');
+  let query = supabase.from('sweetwater_inquiries').select(fields, {count:'exact'}).order('created_at',{ascending:false}).order('id').range(page*25,page*25+24);
   if (status !== 'all') query = query.eq('status',status);
   if (!showTests) query = query.eq('is_test',false);
   const {data,error,count} = await query;
-  if (error) throw new Error('Could not load Sweetwater inquiries. Please retry.');
-  return {rows:(data || []) as SweetwaterInquiry[],count:count || 0};
+  if (error || !data || count === null) throw new Error('Could not load Sweetwater inquiries. Please retry.');
+  return {rows:data as SweetwaterInquiry[],count};
 }
 export async function saveSweetwaterFollowUp(inquiry: SweetwaterInquiry, status: InquiryStatus, notes: string) {
   const {data,error} = await supabase.from('sweetwater_inquiries')

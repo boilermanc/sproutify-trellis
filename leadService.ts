@@ -50,58 +50,52 @@ export async function fetchOpenLeadCountsByBranch(
   }, {});
 }
 
-/** Fetch the pipelines configured for a branch. */
-export async function fetchPipelines(branchId: string): Promise<LeadPipeline[]> {
-  const { data, error } = await supabase
+/** Discover every CRM source in the selected branches before choosing a pipeline. */
+export async function fetchPipelines(branchIds: string[]): Promise<LeadPipeline[]> {
+  if (!branchIds.length) return [];
+  const { data, count, error } = await supabase
     .from('lead_pipelines')
-    .select('*')
-    .eq('branch_id', branchId)
-    .order('created_at', { ascending: true });
+    .select('*', { count: 'exact' })
+    .in('branch_id', branchIds)
+    .order('created_at', { ascending: true })
+    .order('id');
 
-  if (error) {
-    console.error('Error fetching lead pipelines:', error);
-    throw error;
-  }
+  if (error) throw error;
+  if (!data || data.length !== count) throw new Error('Incomplete lead pipeline list.');
 
-  return (data || []).map((row: any) => ({
+  return data.map(row => ({
     ...row,
     stages: Array.isArray(row.stages) ? row.stages : [],
   }));
 }
 
-/** Fetch branch leads with their resolved Hub identity fields. */
+/** Read only the selected pipeline, including rows beyond the API page limit. */
 export async function fetchLeads(
   branchId: string,
-  opts?: { status?: string; stage?: string }
+  pipelineId: string,
 ): Promise<Lead[]> {
-  let query = supabase
-    .from('leads')
-    .select(`
-      *,
-      profile:profiles (
-        first_name,
-        last_name,
-        email,
-        phone,
-        tags,
-        is_subscribed,
-        marketing_pause
-      )
-    `)
-    .eq('branch_id', branchId)
-    .order('created_at', { ascending: false });
-
-  if (opts?.status) query = query.eq('status', opts.status);
-  if (opts?.stage) query = query.eq('stage', opts.stage);
-
-  const { data, error } = await query;
-
-  if (error) {
-    console.error('Error fetching leads:', error);
-    throw error;
+  const leads: Lead[] = [];
+  let total: number | null = null;
+  do {
+    const { data, error, count } = await supabase
+      .from('leads')
+      .select('*,profile:profiles(first_name,last_name,email,phone,tags,is_subscribed,marketing_pause)', { count: 'exact' })
+      .eq('branch_id', branchId)
+      .eq('pipeline_id', pipelineId)
+      .order('created_at', { ascending: false })
+      .order('id')
+      .range(leads.length, leads.length + 499);
+    if (error) throw error;
+    if (!data || count === null || (total !== null && total !== count) || (!data.length && count > leads.length)) {
+      throw new Error('Incomplete lead list. Please refresh.');
+    }
+    total = count;
+    leads.push(...data as unknown as Lead[]);
+  } while (leads.length < total);
+  if (leads.length !== total || new Set(leads.map(row => row.id)).size !== total) {
+    throw new Error('Lead list changed. Please refresh.');
   }
-
-  return (data || []) as Lead[];
+  return leads;
 }
 
 async function createLeadProfile(input: NewLeadInput, email: string): Promise<Profile> {

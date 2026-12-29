@@ -9,7 +9,7 @@ export const PAGE_INFO: Partial<Record<ViewState, string>> = {
     "A federated, cross-spoke customer directory. Every profile here is read live from the connected spoke databases (ATL Urban Farms, Farm, School, etc.) and merged into one Golden Record by email — nothing is copied or stored locally. Use it to see a customer's full history across every site they've touched, check their consent per brand, and open their order and engagement history.",
 
   leads:
-    "Tracks prospects who haven't converted into paying customers yet — inquiries and sign-ups that live only in Trellis, not federated from a spoke. Use it to run a pipeline: log where a lead came from, move them through stages, and follow their timeline before they graduate into a Profile.",
+    "Choose a lead source for the selected branches. Review Sweetwater Technology inquiries, SpectIQ demo and early access requests, FrontageIQ parcel reviews, or a sales pipeline. Each inbox keeps its own permissions and follow-up history. A branch without a connected source may still receive inquiries.",
 
   prospecting:
     "A founder-only acquisition workspace for SpectIQ inspection-company prospects. It keeps territory research, evidence, verification, follow-ups, and sales progress isolated from Farm Leads and tenant profiles; your trusted Trellis administrator login and explicit founder approvals protect sensitive actions.",

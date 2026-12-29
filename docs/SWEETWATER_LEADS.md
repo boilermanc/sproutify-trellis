@@ -1,5 +1,7 @@
 # Sweetwater Leads
 
+Under **Audience → Leads**, select **Sweetwater Technology** to see this same inbox. With several branches selected, choose **Sweetwater Technology · Website inquiries**. The separate Sweetwater Urban Farms branch does not open this inbox. Changing source, branch or page prompts before discarding unsaved notes.
+
 Open **Audience → Sweetwater Leads**, or https://trellis.sproutify.app/?view=sweetwater-leads. Active Trellis owners and administrators can review contacts, source pages, context, transcripts, consent, alert attempts, notes, and follow-up status. Test inquiries are hidden by default. Notes and statuses use optimistic concurrency; unsaved changes prompt before leaving.
 
 ## Live capture and alerts
@@ -7,7 +9,8 @@ Open **Audience → Sweetwater Leads**, or https://trellis.sproutify.app/?view=s
 - `sweetwater-inquiry` accepts AI-help, app-idea, greenhouse-interest, and card-chat captures. An acknowledgement is returned after the database save.
 - The original website contact URL, `4a7ce38b-f497-424f-9936-f636f5b68514`, now saves the original form body into the same inbox. Full messages are retained in the conversation; the alert summary is limited to 1,000 characters. Identical submissions within a UTC day share a content-derived retry ID. The database compares the full payload before acknowledging a reused ID.
 - Card chat saves on `lead_captured`, rather than on every subsequent chat message. It preserves source, segment/interest, submitted conversation, and explicit consent, using the browser session UUID for retry safety.
-- **Sweetwater Lead Email Alerts** checks every minute. It sends branded HTML plus plain text to **clint@sweetwater.technology**, from **Sweetwater Tech <notifications@sproutify.app>**, using the existing native Resend API credential. Sweetwater's domain is not currently a verified Resend sender.
+- The prepared Sweetwater website callback flow submits a separate `legacy-card` inquiry with `contactMethod=callback` and a phone number. Reusing the chat session ID for that changed request would conflict with the first capture. Verify that the site receives the matching callback receipt and that a retry creates only one callback request. The initial chat and callback are two requests from the same person.
+- **Sweetwater Lead Email Alerts** checks every minute. The published workflow controls the sender and recipient. Check the active workflow when verifying delivery. A saved inquiry records the provider status, without identifying the destination mailbox.
 - One inquiry is claimed per run. Claims have a two-minute lease; failed sends retry after five minutes, up to eight attempts within 23 hours. Resend idempotency keys prevent duplicate sends. The inbox says provider acceptance; delivery is separately verified in Resend.
 - Phone-only inquiries have no fabricated email or profile. Existing customer names, phone numbers, and global marketing preferences are preserved. No marketing is triggered by this inbox.
 
