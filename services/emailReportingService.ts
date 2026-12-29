@@ -983,24 +983,27 @@ export async function fetchSuppressions(branchSlug: string | null, campaignIds: 
 
 export interface EmailSuppressionStatus {
   suppressed: boolean;
+  scope?: string;
   reason?: string;
   source?: string;
   created_at?: string;
 }
 
-// Whether a specific address is on the suppression list (unsubscribed / bounced /
-// complained). Returns { suppressed: false } when clean.
-export async function fetchSuppressionForEmail(email: string): Promise<EmailSuppressionStatus> {
+// Other businesses' suppressions do not apply to the selected profile. An
+// address can have both a global row and a business-specific unsubscribe.
+export async function fetchSuppressionForEmail(email: string, branchSlug?: string): Promise<EmailSuppressionStatus> {
   if (!email) return { suppressed: false };
   try {
     const { data, error } = await supabase
       .from('email_suppressions')
-      .select('reason,source,created_at')
-      .eq('email', email.toLowerCase())
-      .maybeSingle();
+      .select('scope,reason,source,created_at')
+      .eq('email', email.trim().toLowerCase())
+      .in('scope', branchSlug ? ['global', branchSlug.toLowerCase()] : ['global']);
     if (error) throw error;
-    if (!data) return { suppressed: false };
-    return { suppressed: true, reason: data.reason, source: data.source, created_at: data.created_at };
+    const record = data?.find(row => row.scope === 'global' && row.reason === 'unsubscribe')
+      ?? data?.find(row => row.reason === 'unsubscribe')
+      ?? data?.[0];
+    return record ? { suppressed: true, ...record } : { suppressed: false };
   } catch (e) {
     console.error('fetchSuppressionForEmail failed:', e);
     return { suppressed: false };

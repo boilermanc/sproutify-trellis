@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { reportedHubPreference } from '../services/profileEmailConsent.mjs';
 import { Profile, MarketingEvent, QueuedTask, FailedSync, Branch, Role, EnrichedProfile } from '../types';
 
 /**
@@ -91,6 +92,7 @@ export async function fetchHubNativeProfiles(): Promise<HubNativeResult> {
         // An explicit false is respected; anything else leaves consent to
         // mapFederatedConsent rather than inventing an opt-in here.
         subscribed: row.is_subscribed !== false,
+        reported_email_preference: reportedHubPreference(row, slug),
         created_at: row.created_at || undefined,
         last_login_at: row.last_login_at || row.last_sign_in_at || undefined,
         tags: Array.isArray(row.tags) ? row.tags.filter((t: unknown) => typeof t === 'string') : undefined,

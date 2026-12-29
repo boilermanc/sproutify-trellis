@@ -1,4 +1,5 @@
 import { profileText } from './services/profileIdentity.mjs';
+import { reportedSpokePreference } from './services/profileEmailConsent.mjs';
 import { isRekkrdConnection } from './supabase/functions/_shared/rekkrd-profile-metrics.mjs';
 import { attachProfileSubscriptions } from './services/profileSubscriptions.mjs';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
@@ -344,6 +345,7 @@ export async function fetchSpokeProfiles(
       for (const row of t.rows) {
         const profile: NormalizedSpokeProfile = {
           email: String(row[mapping.email] ?? ''),
+          reported_email_preference: reportedSpokePreference(t.table_name, mapping, row),
           _spoke_id: connection.id,
           _spoke_name: connection.name,
         };
@@ -1056,6 +1058,7 @@ export const fetchEnrichedProfiles = async (
         subscribed: authoritativeNewsletterConnectionIds.has(identity.spoke_id)
           ? activeNewsletterKeys.has(key)
           : true, // Legacy fallback for spokes without an authoritative newsletter source
+        reported_email_preference: authoritativeNewsletterConnectionIds.has(identity.spoke_id) ? activeNewsletterKeys.has(key) : null,
         created_at: identity.first_order_date,
         _spoke_id: identity.spoke_id,
         _spoke_name: identity.spoke_name,
