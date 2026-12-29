@@ -4,6 +4,7 @@ import {
   adminClient, authorizeRead, cors, isUuid, json, matchesCredential,
   metaProfile, providerRead, safeName, type Credential,
 } from "../_shared/social-read.ts";
+import { checkRejoice, rejoicePage } from "./rejoice.ts";
 
 const platforms = ["instagram", "facebook", "x", "linkedin", "tiktok", "youtube"];
 
@@ -63,6 +64,9 @@ Deno.serve(async (req: Request) => {
       return json({ ok: false, error: "No active credential for this account. Check Platform Setup." });
     }
     const username = await probe(data);
+    if (!username && platform === "facebook" && data.platform_user_id === rejoicePage) {
+      return json(await checkRejoice(data));
+    }
     return username ? json({ ok: true, username })
       : json({ ok: false, error: "Could not verify the expected account. Check Platform Setup." });
   } catch {

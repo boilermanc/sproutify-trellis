@@ -30,6 +30,7 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows }: {
   rows: SocialConnectionStatus[];
 }) {
   const [status, setStatus] = useState<'idle' | 'checking' | 'verified' | 'failed'>('idle');
+  const [guidance, setGuidance] = useState('');
   const row = rows[0];
   if (!allowed || !branch.is_active || branch.slug !== 'rejoice' || !branch.id ||
       rows.length !== 1 || row.platform !== platform || !row.is_connected ||
@@ -39,8 +40,10 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows }: {
   const check = async () => {
     if (status === 'checking') return;
     setStatus('checking');
+    setGuidance('');
     try {
       const result = await testConnection(branch.id, platform);
+      if (!result.ok && result.guidance) setGuidance(result.guidance);
       setStatus(result.ok === true ? 'verified' : 'failed');
     } catch {
       setStatus('failed');
@@ -57,7 +60,7 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows }: {
       </button>
       <p role="status" className={`text-xs font-medium ${status === 'failed' ? 'text-red-700' : status === 'verified' ? 'text-emerald-800' : 'text-slate-600'}`}>
         {status === 'verified' ? `Rejoice ${label} verified. Publishing access is untested.`
-          : status === 'failed' ? `Could not verify the Rejoice ${label}. Keep Page approvals paused.`
+          : status === 'failed' ? (guidance || `Could not verify the Rejoice ${label}.`) + ' Keep Page approvals paused.'
           : status === 'checking' ? `Checking the saved ${label} with Meta…` : 'Read-only check of the saved account. No posts or permission changes.'}
       </p>
     </div>
