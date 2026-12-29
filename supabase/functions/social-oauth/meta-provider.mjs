@@ -60,7 +60,7 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
     if (permission.scope === 'pages_read_engagement') targetedRead = true;
   }
   if (page) requireGrant(pinned ? targetedRead : storable, 'META_SCOPE_MISMATCH');
-  return { userId: data.user_id, expiry: Math.min(...expiry.filter(t => t > 0)), tokenExpiry: expiry[0],
+  return { userId: data.user_id, expiry: Math.min(...expiry.filter(t => t > 0)),
     targetedRead, storable };
 }
 
@@ -123,9 +123,9 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   requireGrant(opaque(user) && ((pinned && lifetime === undefined) ||
     (Number.isSafeInteger(lifetime) && lifetime > 0 && timestamp(start + lifetime))), 'META_INVALID_EXCHANGE');
   const login = await inspect(user, 'USER');
-  // Data access alone cannot establish the lifetime of a token when the
-  // exchange omits expires_in. Require the inspected USER token's own expiry.
-  requireGrant(lifetime !== undefined || login.tokenExpiry > 0, 'META_USER_EXPIRY');
+  // A numeric expires_at of zero means no scheduled token expiry. checkProof
+  // still requires a finite future data-access deadline in that case. The
+  // earlier of the USER and PAGE limits always caps the saved connection.
   const loginEnd = lifetime === undefined ? login.expiry : Math.min(start + lifetime, login.expiry);
   requireGrant(loginEnd > Date.now() / 1000, 'META_EXPIRED');
   const me = await request('me', { fields: 'id' }, user);
