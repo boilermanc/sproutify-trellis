@@ -112,7 +112,7 @@ type AuthView = 'login' | 'reset-password';
 const AppContent: React.FC = () => {
   const { user, loading, isPasswordRecovery, signOut } = useAuth();
   const [authView, setAuthView] = useState<AuthView>('login');
-  const [activeView, setActiveViewState] = useState<ViewState>(() => { const view = new URLSearchParams(window.location.search).get('view'); return view === 'project-rooms' || view === 'sweetwater-leads' || view === 'prospecting' ? view : 'dashboard'; });
+  const [activeView, setActiveViewState] = useState<ViewState>(() => { const view = new URLSearchParams(window.location.search).get('view'); return view === 'project-rooms' || view === 'leads' || view === 'sweetwater-leads' || view === 'prospecting' ? view : 'dashboard'; });
   const [campaignDraftId, setCampaignDraftId] = useState<string | null>(null);
   const [focusedCampaignId, setFocusedCampaignId] = useState<string | null>(null);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'integrations' | 'spokes' | 'api' | 'social' | 'team' | undefined>(undefined);
@@ -154,6 +154,7 @@ const AppContent: React.FC = () => {
 
   const changeBranchScope = (slugs: string[]) => {
     if (!studioView?.branchRequired) {
+      if (activeView === 'leads' && inquiryDirty.current && !window.confirm('Discard unsaved follow-up changes?')) return;
       setActiveBranchSlugs(slugs);
       return;
     }
@@ -599,7 +600,7 @@ const AppContent: React.FC = () => {
     switch (activeView) {
       case 'dashboard': return <Dashboard onViewChange={(view) => { if (view === 'campaign-builder') setCampaignDraftId(null); setActiveView(view); }} onOpenCampaignDraft={(id) => { setCampaignDraftId(id); setActiveView('campaign-builder'); }} events={events} tasks={tasks} profiles={profiles} brand={currentBrand} spokeConnections={spokeConnections} onSpokeConnectionsChange={setSpokeConnections} savedConnections={savedConnections} onToggleFavorite={handleToggleFavorite} branchStats={branchStats} branches={branches} branchContext={branchContext} scheduledPosts={scheduledPosts} setScheduledPosts={setScheduledPosts} onOpenArticle={handleOpenHelpArticle} />;
       case 'profiles': return <Profiles onTestFlow={setTestEmail} events={events} spokeConnections={spokeConnections} branchStats={branchStats} branchContext={branchContext} onOpenArticle={handleOpenHelpArticle} />;
-      case 'leads': return <Leads branchContext={branchContext} addToast={addToast} />;
+      case 'leads': return <Leads branchContext={branchContext} addToast={addToast} onInquiryDirtyChange={onInquiryDirtyChange} />;
       case 'sweetwater-leads': return <SweetwaterLeads onDirtyChange={onInquiryDirtyChange} />;
       case 'prospecting': return <Prospecting addToast={addToast} />;
       case 'segments': return <Segments spokeConnections={spokeConnections} branchStats={branchStats} branchContext={branchContext} onSendCampaign={(seg) => { try { localStorage.setItem('trellis_pending_campaign_segment', seg.id); } catch { /* ignore */ } setCampaignDraftId(null); setActiveView('campaign-builder'); }} />;

@@ -2,6 +2,20 @@
 
 [FrontageIQ](https://frontageiq.com/) is a free parcel map and land split calculator. Its [brand guide](brand-profiles/frontageiq.md) covers the Forsyth County demo, creative constraints and contact details. Keep campaign subscriptions and profile sync off. A login is not a marketing opt-in.
 
+## Parcel reviews in Leads
+
+**Audience → Leads → FrontageIQ** reads historical and new parcel review requests from the [FrontageIQ support inbox](https://frontageiq.com/admin/). The source identifies the Parcel Data topic and the review form's complete message header. A manually submitted ticket with the same format also matches. General support questions, accounts, demo activity and private staff notes stay out of Leads. Manage status on FrontageIQ and refresh Leads to see updates.
+
+The signed-in user needs an active Trellis owner or admin role, an active FrontageIQ branch, and a verified email matching a current FrontageIQ support administrator. The backend derives that address from authentication. Only the page offset comes from the browser. Requests return at most 25 records and the frontend distinguishes denial or a failed read from an empty inbox.
+
+### Release and verification
+
+1. Confirm both project bindings with Switchboard. Follow **Parcel review requests in Trellis** in the FrontageIQ repository's `database/README.md` for the service-only SQL, source function and dedicated shared credential. Keep that credential separate from signup reporting. Leave the public form and existing tickets intact.
+2. Deploy Trellis `frontageiq-inbound-leads` with JWT verification enabled. Release the frontend after validating the two functions with an authorized administrator and checking denial for unmatched identities. Compare the newest and oldest qualifying ticket IDs and statuses against the source. No sync job, profile import or backfill is required.
+3. To recover, restore the preceding frontend and disable the lead functions. Continue using the support inbox directly. No ticket data needs to be restored.
+
+Local checks include `npm run test:leads` and `deno check --no-config --no-lock --node-modules-dir=none supabase/functions/frontageiq-inbound-leads/index.ts`. See the [Leads browser checks](../README.md#lead-sources) for the isolated preview.
+
 ## Installation
 
 1. Verify the Trellis Hub binding through Switchboard. Check for an existing FrontageIQ site or duplicate slug. Apply only the reviewed `20261222112646_configure_frontageiq_branch.sql` migration to that hub. Check the internal branch, active identity, marketing brand and domain profile. No new operator assignments are required for existing owners and admins.

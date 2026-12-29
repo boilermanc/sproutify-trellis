@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
+import { getProspectingAccessStatus } from '../../services/prospectingService';
 
 const stages = {
   new: 'New',
@@ -38,8 +39,15 @@ export default function InboundLeads() {
     setError('');
     setSaveError('');
     async function load() {
+      const access = await getProspectingAccessStatus().catch(() => null);
+      if (!active) return;
+      if (!access) throw new Error('Could not check SpectIQ access. Please refresh.');
+      if (!access.authorized) throw new Error('SpectIQ founder access is required to view website leads.');
       const { data, error } = await supabase.functions.invoke<LeadPage>('spectiq-inbound-leads', { body: { offset } });
-      if (error || !data) throw new Error('Could not load SpectIQ website leads.');
+      if (error || !data || !Array.isArray(data.leads) || typeof data.hasMore !== 'boolean') {
+        throw new Error('Could not load SpectIQ website leads.');
+      }
+      if (!active) return;
       const ids = data.leads.map(lead => lead.id);
       const result = ids.length
         ? await supabase.from('spectiq_inbound_lead_followups').select('signup_id,stage').in('signup_id', ids)
@@ -74,17 +82,20 @@ export default function InboundLeads() {
 
   return (
     <section className="mt-5 rounded-sm border border-slate-200 bg-white p-5" aria-labelledby="inbound-leads-title">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="inbound-leads-title" className="text-xl font-black text-slate-900">Inbound website leads</h2>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="inbound-leads-title" className="text-xl font-black text-slate-900">SpectIQ website leads</h2>
         <button type="button" className="rounded-sm border px-3 py-2" disabled={loading || saving !== null}
           onClick={() => setRefresh(value => value + 1)}>Refresh leads</button>
       </div>
+      <p className="mt-2 text-sm text-slate-600">Demo requests and early access signups. Follow-up changes are saved in Trellis and send no messages.</p>
       {loading && <p role="status" className="mt-4">Loading website leads…</p>}
       {error && <p role="alert" className="mt-4 text-rose-700">{error}</p>}
       {saveError && <p role="alert" className="mt-4 text-rose-700">{saveError}</p>}
       {!loading && !error && page && (
         <>
-          {page.leads.length === 0 && <p className="mt-4 text-slate-600">No website leads on this page.</p>}
+          <p role="status" className="mt-4 text-sm text-slate-600">
+            {page.leads.length ? `Showing ${offset + 1}–${offset + page.leads.length}${page.hasMore ? '' : ' of ' + (offset + page.leads.length)}` : 'No website leads on this page.'}
+          </p>
           <ul className="mt-3 divide-y divide-slate-200">
             {page.leads.map(lead => (
               <li key={lead.id} className="flex flex-wrap items-start justify-between gap-3 py-4">
@@ -112,7 +123,7 @@ export default function InboundLeads() {
           </ul>
         </>
       )}
-      {(offset > 0 || page) && (
+      {(offset > 0 || page?.hasMore) && (
         <nav aria-label="Lead pages" className="mt-3 flex gap-4">
           <button type="button" disabled={offset === 0 || loading || saving !== null} className="underline disabled:text-slate-400"
             onClick={() => setOffset(value => value - 50)}>Newer leads</button>

@@ -2,6 +2,18 @@ import React, {useEffect,useRef,useState} from 'react';
 import {Mail,RefreshCw} from 'lucide-react';
 import {fetchSweetwaterInquiries,saveSweetwaterFollowUp,InquiryStatus,SweetwaterInquiry} from '../services/sweetwaterInquiryService';
 
+const intentLabels: Record<string, string> = {
+  'website-contact': 'Website contact',
+  'legacy-card': 'Card chat',
+  'app-idea': 'App idea',
+  'ai-help': 'AI help',
+  'greenhouse-interest': 'Greenhouse event',
+};
+const intentLabel = (row: SweetwaterInquiry) => {
+  if (row.intent === 'legacy-card' && row.contact_method === 'callback') return 'Card callback';
+  if (row.intent === 'website-contact' && row.source === 'website:/ai-lab-january-2027') return 'AI Lab interest';
+  return intentLabels[row.intent] ?? row.intent;
+};
 const dateLabel = (value:string) => new Date(value).toLocaleString();
 const control = 'rounded-xl border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:outline-2 focus:outline-emerald-600';
 
@@ -21,7 +33,7 @@ const InquiryDetail: React.FC<{inquiry:SweetwaterInquiry;onSaved:(row:Sweetwater
     finally{lock.current=false;setPending(false);}
   }
   return <article className="space-y-6 rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 sm:p-7">
-    <header><p className="text-sm text-slate-600">{inquiry.is_test?'TEST INQUIRY · ':''}{inquiry.intent} · {dateLabel(inquiry.created_at)}</p><h2 className="mt-2 text-2xl font-bold">{inquiry.name}</h2></header>
+    <header><p className="text-sm text-slate-600">{inquiry.is_test?'TEST INQUIRY · ':''}{intentLabel(inquiry)} · {dateLabel(inquiry.created_at)}</p><h2 className="mt-2 text-2xl font-bold">{inquiry.name}</h2></header>
     <dl className="grid gap-3 text-sm sm:grid-cols-2">
       <div><dt className="font-bold">Preferred contact</dt><dd>{inquiry.contact_method==='callback'?'Phone callback':'Email'}</dd></div>
       <div><dt className="font-bold">Entry page / source</dt><dd className="break-words">{inquiry.entry_page} / {inquiry.source}</dd></div>
@@ -29,7 +41,7 @@ const InquiryDetail: React.FC<{inquiry:SweetwaterInquiry;onSaved:(row:Sweetwater
       <div><dt className="font-bold">Phone</dt><dd>{inquiry.phone || 'Not provided'}</dd></div>
     </dl>
     <section><h3 className="font-bold">Inquiry summary</h3><dl className="mt-3 space-y-3">{Object.entries(inquiry.context).map(([key,value])=><div key={key}><dt className="text-sm font-semibold capitalize">{key.replace(/([A-Z])/g,' $1')}</dt><dd className="whitespace-pre-wrap break-words text-sm text-slate-700">{value || 'Not provided'}</dd></div>)}</dl></section>
-    <section className="rounded-xl bg-slate-50 p-4 text-sm"><h3 className="font-bold">Email alert to clint@sweetwater.technology</h3><p className="mt-2">{inquiry.notification_status==='sent'?'Accepted by email provider':inquiry.notification_status} · {inquiry.notification_attempts} attempt(s)</p>{inquiry.notified_at&&<p>{dateLabel(inquiry.notified_at)}</p>}{inquiry.notification_error&&<p role="status" className="mt-2 text-red-700">{inquiry.notification_error}</p>}<p className="mt-2 text-slate-600">Provider acceptance does not confirm inbox delivery. This inquiry remains here even if the alert fails.</p></section>
+    <section className="rounded-xl bg-slate-50 p-4 text-sm"><h3 className="font-bold">Team email alert</h3><p className="mt-2">{inquiry.notification_status==='sent'?'Accepted by email provider':inquiry.notification_status} · {inquiry.notification_attempts} {inquiry.notification_attempts === 1 ? 'attempt' : 'attempts'}</p>{inquiry.notified_at&&<p>{dateLabel(inquiry.notified_at)}</p>}{inquiry.notification_error&&<p role="status" className="mt-2 text-red-700">{inquiry.notification_error}</p>}<p className="mt-2 text-slate-600">Provider acceptance does not confirm inbox delivery. This inquiry remains here even if the alert fails.</p></section>
     <p className="text-sm text-slate-700">Marketing consent: {inquiry.consent.marketing?'Yes':'No'}. {inquiry.consent.eventFollowUp?'Event follow-up requested. Interest is not an RSVP or reserved seat.':'Contact requested; no appointment booked.'}</p>
     <details><summary className="cursor-pointer font-bold">Conversation ({inquiry.messages.length} messages)</summary><div className="mt-3 space-y-3">{inquiry.messages.map((turn,index)=><p key={index} className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 p-3 text-sm"><strong>{turn.role==='user'?'Visitor':'Sage'}: </strong>{turn.content}</p>)}{!inquiry.messages.length&&<p className="mt-2 text-sm">No chat transcript was submitted.</p>}</div></details>
     <form onSubmit={save}><fieldset disabled={pending} className="space-y-4"><label className="block text-sm font-bold">Follow-up status<select className={`${control} mt-2 block w-full`} value={status} onChange={event=>setStatus(event.target.value as InquiryStatus)}><option value="new">New</option><option value="contacted">Contacted</option><option value="closed">Closed</option></select></label><label className="block text-sm font-bold">Internal notes<textarea className={`${control} mt-2 block w-full`} rows={4} maxLength={5000} value={notes} onChange={event=>setNotes(event.target.value)}/></label><button className="min-h-11 rounded-xl bg-emerald-700 px-5 py-2 font-bold text-white">{pending?'Saving...':'Save follow-up'}</button></fieldset>{message&&<p role="status" className="mt-3 text-sm">{message}</p>}</form>
@@ -37,7 +49,8 @@ const InquiryDetail: React.FC<{inquiry:SweetwaterInquiry;onSaved:(row:Sweetwater
   </article>;
 };
 
-export default function SweetwaterLeads({onDirtyChange}:{onDirtyChange?:(dirty:boolean)=>void}) {
+export default function SweetwaterLeads({onDirtyChange, embedded = false}:{onDirtyChange?:(dirty:boolean)=>void; embedded?:boolean}) {
+  const Heading = embedded ? 'h2' : 'h1';
   const dirty=useRef(false);
   const markDirty=React.useCallback((value:boolean)=>{dirty.current=value;onDirtyChange?.(value);},[onDirtyChange]);
   const leave=()=>{if(dirty.current && !window.confirm('Discard unsaved follow-up changes?'))return false;markDirty(false);return true;};
@@ -57,13 +70,44 @@ export default function SweetwaterLeads({onDirtyChange}:{onDirtyChange?:(dirty:b
     return ()=>{live=false;};
   },[page,status,showTests,refresh]);
   const inquiry=rows.find(row=>row.id===selected);
-  return <div className="space-y-6 p-4 sm:p-8">
-    <header><h1 className="flex items-center gap-3 text-3xl font-bold"><Mail aria-hidden="true"/>Sweetwater Leads</h1><p className="mt-3 max-w-3xl text-sm text-slate-600">Business AI, app ideas and greenhouse event interest. Saved inquiries and alert history stay here, separate from farm customers. No marketing is sent from this page.</p></header>
+  return <div className={embedded ? 'space-y-5 rounded-xl border border-slate-200 bg-white p-4 sm:p-6' : 'space-y-6 p-4 sm:p-8'}>
+    <header>
+      <Heading className="flex items-center gap-3 text-2xl font-black"><Mail aria-hidden="true" className="shrink-0 text-emerald-700"/>{embedded ? 'Sweetwater Technology inquiries' : 'Sweetwater Leads'}</Heading>
+      <p className="mt-2 max-w-3xl text-sm text-slate-600">Website contacts, card chats, callbacks and event interest. Saving notes or changing status sends no email.</p>
+    </header>
     <div className="flex flex-wrap items-center gap-4"><label className="text-sm font-bold">Status <select value={status} className={control} onChange={event=>{if(!leave())return;setStatus(event.target.value);setPage(0);setSelected(null);}}><option value="all">All</option><option value="new">New</option><option value="contacted">Contacted</option><option value="closed">Closed</option></select></label><label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={showTests} onChange={event=>{if(!leave())return;setShowTests(event.target.checked);setPage(0);setSelected(null);}}/>Include test inquiries</label><button disabled={loading} onClick={()=>{if(leave())setRefresh(value=>value+1);}} className={`${control} inline-flex min-h-11 items-center gap-2`}><RefreshCw size={16}/>Refresh</button></div>
     {error?<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>:loading?<p role="status">Loading inquiries...</p>:<>
-      <p className="text-sm">{count} inquiry/inquiries · Page {page+1} of {Math.max(1,Math.ceil(count/25))}</p>
-      <div className="grid gap-6 xl:grid-cols-[minmax(260px,1fr)_2fr]"><div className="space-y-3">{rows.map(row=><button key={row.id} onClick={()=>{if(leave())setSelected(row.id);}} aria-pressed={row.id===selected} className={`block w-full rounded-xl border p-4 text-left ${row.id===selected?'border-emerald-600 bg-emerald-50':'border-slate-200 bg-white'}`}><span className="block font-bold text-slate-900">{row.is_test?'TEST · ':''}{row.name}</span><span className="mt-1 block text-sm text-slate-600">{row.intent} · {row.status}</span><span className="block text-xs text-slate-600">{dateLabel(row.created_at)} · Alert: {row.notification_status}</span></button>)}{!rows.length&&<p>No inquiries match these filters.</p>}</div><div>{inquiry?<InquiryDetail key={inquiry.id} inquiry={inquiry} onDirtyChange={markDirty} onSaved={saved=>setRows(current=>current.map(row=>row.id===saved.id?saved:row))}/>:<p className="rounded-xl border border-dashed border-slate-300 p-6 text-slate-600">Select an inquiry to review details and follow-up.</p>}</div></div>
-      <nav aria-label="Inquiry pages" className="flex gap-3"><button className={control} disabled={page===0} onClick={()=>{if(!leave())return;setPage(value=>value-1);setSelected(null);}}>Previous</button><button className={control} disabled={(page+1)*25>=count} onClick={()=>{if(!leave())return;setPage(value=>value+1);setSelected(null);}}>Next</button></nav>
+      <p className="text-sm" role="status">{count} {count === 1 ? 'inquiry' : 'inquiries'} · Page {page+1} of {Math.max(1,Math.ceil(count/25))}</p>
+      <div className="grid gap-6 break-words xl:grid-cols-[minmax(260px,1fr)_2fr]">
+        <div className="min-w-0 space-y-3">
+          {rows.map(row => (
+            <button key={row.id} onClick={() => { if (selected !== row.id && leave()) setSelected(row.id); }} aria-pressed={row.id === selected}
+              className={`block w-full rounded-xl border p-4 text-left ${row.id === selected ? 'border-emerald-600 bg-emerald-50' : 'border-slate-200 bg-white'}`}>
+              <span className="flex flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 font-bold text-slate-900">{row.is_test ? 'TEST · ' : ''}{row.name}</span>
+                <span className={`rounded-full px-2 py-1 text-xs font-semibold capitalize ${row.status === 'new' ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-700'}`}>{row.status}</span>
+              </span>
+              <span className="mt-1 block text-sm text-slate-700">{intentLabel(row)}</span>
+              <span className="mt-1 block text-xs text-slate-600">{dateLabel(row.created_at)}</span>
+              {row.notification_status === 'failed' && <span className="text-xs font-semibold text-rose-800">Email alert failed</span>}
+            </button>
+          ))}
+          {!rows.length && <p>No inquiries match these filters.</p>}
+        </div>
+        <div className="min-w-0">
+          {inquiry ? <InquiryDetail key={inquiry.id} inquiry={inquiry} onDirtyChange={markDirty} onSaved={saved => {
+            if (status !== 'all' && status !== saved.status) {
+              markDirty(false);
+              setSelected(null);
+              if (rows.length === 1 && page > 0) setPage(value => value - 1);
+              else setRefresh(value => value + 1);
+            } else {
+              setRows(current => current.map(row => row.id === saved.id ? saved : row));
+            }
+          }} /> : <p className="rounded-xl border border-dashed border-slate-300 p-6 text-slate-600">Select an inquiry to review details and follow-up.</p>}
+        </div>
+      </div>
+      {(count > 25 || page > 0) && <nav aria-label="Inquiry pages" className="flex gap-3"><button className={control} disabled={page===0} onClick={()=>{if(!leave())return;setPage(value=>value-1);setSelected(null);}}>Previous</button><button className={control} disabled={(page+1)*25>=count} onClick={()=>{if(!leave())return;setPage(value=>value+1);setSelected(null);}}>Next</button></nav>}
     </>}
   </div>;
 }

@@ -802,6 +802,16 @@ If two profiles exist for the same customer (typically from a data quality issue
     desc: 'Understanding is_subscribed, marketing_pause, and status — and when each applies.',
     time: '4m',
     content: `
+## Email consent in Profiles
+Choose a business and open Filters to find people by email consent. The totals cover everyone in the selected business.
+
+- Subscribed means the current preference is on.
+- Not opted in means the preference is off and Trellis found no matching unsubscribe. Someone may have left the signup box unchecked or changed their settings later.
+- Unsubscribed means Trellis has an unsubscribe record for this business or all businesses. It takes precedence over the current preference. Open the profile for the scope and date.
+- Unverified means the preference or unsubscribe check is unavailable. Refresh to retry a failed check.
+
+These labels are separate from paid membership. Bounces, complaints and marketing pauses can still block delivery.
+
 ## Why Three Separate Fields?
 Trellis uses three independent fields to manage whether a customer receives marketing. They serve different purposes and should not be conflated.
 

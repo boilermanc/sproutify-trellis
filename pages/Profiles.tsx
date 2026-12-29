@@ -20,7 +20,9 @@ import {
   SlidersHorizontal, ChevronDown
 } from 'lucide-react';
 import { ProfileDetailDrawer } from './ProfileDetailDrawer';
-import { getConsentLabel } from '../utils';
+import { fetchUnsubscribedEmails } from '../services/suppressionService';
+import { profileEmailConsent } from '../services/profileEmailConsent.mjs';
+import { ProfileEmailConsent, consentLabels } from '../components/ProfileEmailConsent';
 
 interface ProfilesProps {
   onTestFlow?: (email: string) => void;
@@ -121,6 +123,37 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
   const isFederating = branchStats.isLoading;
   const federationError = branchStats.errors.length > 0 ? branchStats.errors.join('; ') : null;
 
+  const selectedBusinessId = selectedSpokeIds.size === 1 ? Array.from(selectedSpokeIds)[0] : '';
+  const selectedBusiness = dataSources.find(source => source.id === selectedBusinessId);
+  const linkedBranches = branches.filter(branch => selectedBusinessId && branch.spoke_connection_id === selectedBusinessId);
+  const branchSlug = selectedBusiness?.isHub
+    ? branchStats.hubSources.find(source => source.id === selectedBusinessId)?.slug
+    : linkedBranches.length === 1 ? linkedBranches[0].slug : undefined;
+  const [consentFilter, setConsentFilter] = useState('all');
+  const [lookup, setLookup] = useState<{
+    slug: string;
+    fetchedAt: string | null;
+    emails: Set<string> | null;
+  } | null>(null);
+  const { lastFetchedAt } = branchStats;
+  useEffect(() => {
+    if (!branchSlug) return;
+    let cancelled = false;
+    fetchUnsubscribedEmails([branchSlug]).then(emails => {
+      if (!cancelled) setLookup({ slug: branchSlug, fetchedAt: lastFetchedAt, emails });
+    }).catch(() => {
+      if (cancelled) return;
+      setLookup({ slug: branchSlug, fetchedAt: lastFetchedAt, emails: null });
+      setConsentFilter('all');
+    });
+    return () => { cancelled = true; };
+  }, [selectedBusinessId, branchSlug, lastFetchedAt]);
+
+  // A different business or a new profile snapshot must never inherit old results.
+  const unsubscribedEmails = !branchSlug ? null
+    : lookup?.slug === branchSlug && lookup.fetchedAt === lastFetchedAt ? lookup.emails : undefined;
+  const checkingConsent = unsubscribedEmails === undefined;
+
   const profileStats = useMemo(() => {
     if (federatedProfiles.length === 0) return null;
 
@@ -130,10 +163,11 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
     const vipCount = withOrders.filter(p => (p.order_stats?.ltv || 0) >= 50).length;
     const avgOrderValue = totalOrders > 0 ? totalLTV / totalOrders : 0;
 
-    // Consent breakdown
-    const optedIn = federatedProfiles.filter(p => p.subscribed === true).length;
-    const optedOut = federatedProfiles.filter(p => p.subscribed === false).length;
-    const consentUnverified = federatedProfiles.filter(p => p.subscribed === undefined || p.subscribed === null).length;
+    const consentCounts = { subscribed: 0, not_opted_in: 0, unsubscribed: 0, unverified: 0 };
+    for (const profile of federatedProfiles) {
+      const status = profileEmailConsent(profile, unsubscribedEmails);
+      if (status !== 'checking') consentCounts[status]++;
+    }
 
     return {
       totalProfiles: federatedProfiles.length,
@@ -143,11 +177,9 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
       totalOrders,
       vipCount,
       avgOrderValue,
-      optedIn,
-      optedOut,
-      consentUnverified,
+      consentCounts,
     };
-  }, [federatedProfiles]);
+  }, [federatedProfiles, unsubscribedEmails]);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [planFilter, setPlanFilter] = useState('all');
@@ -199,8 +231,11 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
   // business before any customer profiles are shown.
 
   const selectBusiness = (id: string) => {
+    if (id === selectedBusinessId) return;
     setSelectedSpokeIds(new Set([id]));
     setSelectedFederatedProfile(null);
+    setLookup(null);
+    setConsentFilter('all');
     setPlanFilter('all');
     setActivityFilter('all');
     setCollectionFilter('all');
@@ -209,12 +244,10 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
   };
 
   const activeConnectionCount = dataSources.length;
-  const selectedBusinessId = selectedSpokeIds.size === 1 ? Array.from(selectedSpokeIds)[0] : '';
-  const selectedBusiness = dataSources.find(source => source.id === selectedBusinessId);
   const showMembershipColumn = selectedBusiness?.name.toLowerCase().includes('rekkrd') ?? false;
   const showLastLoginColumn = federatedProfiles.some(profile => Boolean(profileLastLoginAt(profile)));
   const showOrdersColumn = federatedProfiles.some(profile => Boolean(profile.order_stats));
-  const activeFilterCount = (showMembershipColumn ? [planFilter, activityFilter, collectionFilter] : [])
+  const activeFilterCount = (showMembershipColumn ? [planFilter, activityFilter, collectionFilter, consentFilter] : [consentFilter])
     .filter(value => value !== 'all').length;
 
   // Build branchMap for fast lookup by slug
@@ -279,16 +312,17 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
       (p.phone && p.phone.toLowerCase().includes(q)) ||
       (p.id && p.id.toLowerCase().includes(q))
     )
+    .filter(p => consentFilter === 'all' || profileEmailConsent(p, unsubscribedEmails) === consentFilter)
     .filter(p => planFilter === 'all' || (planFilter === '__unknown' ? !currentSubscription(p.subscription_records)?.plan : currentSubscription(p.subscription_records)?.plan === planFilter))
     .filter(p => activityFilter === 'all' || subscriptionState(currentSubscription(p.subscription_records)) === activityFilter)
     .filter(p => matchesCollectionFilter(p, collectionFilter))
     .sort((a, b) => compareProfileSubscriptions(a, b, profileSort));
-  }, [federatedProfiles, searchTerm, planFilter, activityFilter, collectionFilter, profileSort]);
+  }, [federatedProfiles, searchTerm, planFilter, activityFilter, collectionFilter, profileSort, consentFilter, unsubscribedEmails]);
 
   // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedSites, selectedSegments, selectedTags, subscriptionFilter, selectedSpokeIds, planFilter, activityFilter, collectionFilter, profileSort, dataSource]);
+  }, [searchTerm, selectedSites, selectedSegments, selectedTags, subscriptionFilter, selectedSpokeIds, planFilter, activityFilter, collectionFilter, profileSort, dataSource, consentFilter, lastFetchedAt]);
 
   // Pagination calculations
   const totalPages = Math.ceil((dataSource === 'federated' ? filteredFederatedProfiles.length : filtered.length) / pageSize);
@@ -392,13 +426,23 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
                 <span className="text-[10px] font-bold uppercase tracking-wider text-black">revenue</span>
               </div>
             </>}
-            <div className="flex items-baseline gap-1.5 pr-4 mr-4 border-r border-slate-200">
-              <span className="text-base font-black text-black">{profileStats.optedIn}</span>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-black">opted in</span>
-            </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-base font-black text-black">{profileStats.optedOut}</span>
-              <span className="text-[10px] font-bold uppercase tracking-wider text-black">opted out</span>
+            <div role="group" aria-label="Email consent totals" aria-live="polite" className="flex flex-wrap items-baseline gap-x-5 gap-y-1">
+              {checkingConsent ? (
+                <span className="text-xs text-slate-600">Checking email consent…</span>
+              ) : unsubscribedEmails === null ? (
+                <span role="alert" className="text-xs font-semibold text-amber-800">
+                  Could not check unsubscribe records. {branchSlug ? 'Refresh to try again.' : 'Check the business connection in Settings.'}
+                </span>
+              ) : Object.entries(consentLabels).map(([status, label]) => {
+                const count = profileStats.consentCounts[status as keyof typeof consentLabels];
+                if (status === 'unverified' && count === 0) return null;
+                return (
+                  <span key={status} className="inline-flex items-baseline gap-1.5">
+                    <b className="text-base font-black text-black">{count}</b>{' '}
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-black">{label}</span>
+                  </span>
+                );
+              })}
             </div>
             <button
               type="button"
@@ -415,7 +459,7 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
                   <span><b>{profileStats.vipCount}</b> VIP customers</span>
                   <span><b>{profileStats.withOrders}</b> profiles with orders</span>
                 </>}
-                {profileStats.consentUnverified > 0 && <span><b>{profileStats.consentUnverified}</b> consent unverified</span>}
+                <p className="basis-full">Unsubscribed means Trellis recorded an unsubscribe for this business or all businesses. Not opted in means the email preference is off with no matching unsubscribe record.</p>
               </div>
             )}
           </div>
@@ -423,7 +467,13 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
 
         {dataSource === 'federated' && selectedSpokeIds.size > 0 && showFilters && (
           <div id="profile-filters" className="border-t border-slate-100 bg-slate-50/70 p-3 space-y-2">
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto] gap-3 items-end">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[repeat(5,minmax(0,1fr))_auto] gap-3 items-end">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-black">Email consent
+                <select aria-label="Email consent filter" value={consentFilter} disabled={!unsubscribedEmails} onChange={event => setConsentFilter(event.target.value)} className="block w-full mt-1 border border-slate-200 bg-white rounded-sm p-2 text-xs normal-case tracking-normal text-black disabled:opacity-60">
+                  <option value="all">All statuses</option>
+                  {Object.entries(consentLabels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+                </select>
+              </label>
               {showMembershipColumn && <>
                 <label className="text-[10px] font-bold uppercase tracking-wider text-black">Plan
                   <select aria-label="Plan filter" value={planFilter} onChange={event => setPlanFilter(event.target.value)} className="block w-full mt-1 border border-slate-200 bg-white rounded-sm p-2 text-xs normal-case tracking-normal text-black">
@@ -448,7 +498,7 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
                   {showMembershipColumn && <><option value="plan">Plan: A–Z</option><option value="active">Active first</option><option value="ending">End date: earliest first</option><option value="records">Records added: most first</option></>}
                 </select>
               </label>
-              <button onClick={() => { setPlanFilter('all'); setActivityFilter('all'); setCollectionFilter('all'); setSearchTerm(''); }} className="h-9 px-2 text-xs font-bold text-black">Clear filters</button>
+              <button onClick={() => { setPlanFilter('all'); setActivityFilter('all'); setCollectionFilter('all'); setConsentFilter('all'); setSearchTerm(''); }} className="h-9 px-2 text-xs font-bold text-black">Clear filters</button>
             </div>
             {showMembershipColumn && collectionFilter === 'empty' && <p className="text-xs text-black">Only confirmed empty collections are included. To target Rekkrd users, select Rekkrd in Campaign Builder and choose the saved audience “Rekkrd: No records yet”. Email consent and suppression still apply.</p>}
             {showMembershipColumn && <p className="text-[11px] text-black">Activity uses reported subscription status and period dates—not email consent or recent app usage. Missing data stays unknown.</p>}
@@ -532,15 +582,8 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
                     {showOrdersColumn && profile.order_stats && (
                       <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-black"><DollarSign className="w-3 h-3" />{profile.order_stats.ltv.toFixed(2)} · {profile.order_stats.order_count} orders</span>
                     )}
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[9px] font-bold uppercase ${
-                      profile.subscribed
-                        ? 'bg-emerald-50 text-black border border-emerald-100'
-                        : profile.subscribed === false
-                        ? 'bg-rose-50 text-black border border-rose-100'
-                        : 'bg-amber-50 text-black border border-amber-100'
-                    }`}>
-                      {profile.subscribed === true ? 'Sub' : profile.subscribed === false ? 'Unsub' : 'Unverified'}
-                    </span>
+                    <span className="text-[11px] font-semibold">Email</span>
+                    <ProfileEmailConsent status={profileEmailConsent(profile, unsubscribedEmails)} />
                   </div>
                 </div>
                 <ChevronRight size={16} className="text-slate-300 shrink-0" />
@@ -646,26 +689,7 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
                     )}
                   </td>}
                   <td className="px-8 py-5 text-right">
-                    <div className="flex flex-col items-end gap-1">
-                      <span className={`inline-flex items-center px-2 py-1 rounded-sm text-[10px] font-bold uppercase ${
-                        profile.subscribed
-                          ? 'bg-emerald-50 text-black border border-emerald-100'
-                          : profile.subscribed === false
-                          ? 'bg-rose-50 text-black border border-rose-100'
-                          : 'bg-amber-50 text-black border border-amber-100'
-                      }`}>
-                        {profile.subscribed === true ? 'Subscribed' : profile.subscribed === false ? 'Unsubscribed' : 'Unverified'}
-                      </span>
-                      {(() => {
-                        const source = profile.subscribed !== undefined && profile.subscribed !== null ? 'spoke_native' : 'import_default';
-                        const consent = getConsentLabel(source);
-                        return (
-                          <span className="text-[8px] font-bold uppercase tracking-widest text-black">
-                            {consent.label}
-                          </span>
-                        );
-                      })()}
-                    </div>
+                    <ProfileEmailConsent status={profileEmailConsent(profile, unsubscribedEmails)} />
                   </td>
                 </tr>
               ))
@@ -673,7 +697,7 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
           </tbody>
         </table>
         </div>
-        {dataSource === 'federated' && filteredFederatedProfiles.length === 0 && <p className="p-6 text-sm text-black" role="status">{isFederating ? 'Loading profiles…' : 'No profiles match these filters.'}</p>}
+        {dataSource === 'federated' && filteredFederatedProfiles.length === 0 && <p className="p-6 text-sm text-black" role="status">{isFederating || checkingConsent ? 'Loading profiles…' : 'No profiles match these filters.'}</p>}
 
         {/* Pagination Controls */}
         <div className="px-4 sm:px-10 py-4 sm:py-6 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
@@ -907,6 +931,8 @@ const Profiles: React.FC<ProfilesProps> = ({ onTestFlow, events, spokeConnection
       {/* Federated Profile Detail Drawer */}
       <ProfileDetailDrawer
         profile={selectedFederatedProfile}
+        branchSlug={branchSlug}
+        consentStatus={selectedFederatedProfile && profileEmailConsent(selectedFederatedProfile, unsubscribedEmails)}
         onClose={() => setSelectedFederatedProfile(null)}
       />
     </div>
