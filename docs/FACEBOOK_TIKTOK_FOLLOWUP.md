@@ -67,7 +67,7 @@ The scheduler accepts only Instagram and Facebook. Existing TikTok rows should r
 
 1. Map each active Trellis branch to the TikTok profile it actually uses. Obtain confirmation from the profile owner. Leave branches without a profile disconnected.
 2. Use a single owner grant per profile. Sproutify Home owns the shared connection for Sproutify Farm. Verify the owner account and preserve the Farm alias. Assign individual videos to only one branch for reporting.
-3. For a reporting-only rollout, review the OAuth request **before** reconnecting accounts. Login Kit supplies `user.info.basic`. Display API supplies `video.list`. The current default OAuth request also includes `video.publish` and `video.upload`. Prepare a read-only authorization path before expanding access. Never infer consent from a stored status alone.
+3. Check the [read-only TikTok permissions](TIKTOK_METRICS.md#connection-checks) on the consent screen before reconnecting. Older grants may still include upload or publishing permissions. Never infer consent from a stored status alone.
 4. Validate a matching account ID, a known public video and a subsequent metrics sync for each participating profile. See [TikTok metrics](TIKTOK_METRICS.md). Confirm that the separate T1 refresh and T2 metrics schedules are healthy.
 
 Both B5 and T1 disable saved manual, successful and failed execution payloads and progress snapshots. Verify those settings separately on any approved n8n import. Neither the repository merge nor frontend deployment installs workflows.
