@@ -30,11 +30,30 @@ export async function fetchSuppressedEmails(branchScopes: string[] = []): Promis
 // this throws on failure so the UI can show an unknown value instead of a false 0.
 export async function fetchUnsubscribedEmails(branchScopes: string[] = []): Promise<Set<string>> {
   const scopes = Array.from(new Set(['global', ...branchScopes.map((scope) => scope.toLowerCase())]));
-  const { data, error } = await supabase
-    .from('email_suppressions')
-    .select('email')
-    .eq('reason', 'unsubscribe')
-    .in('scope', scopes);
-  if (error) throw error;
-  return new Set((data || []).map((row: { email: string }) => String(row.email).trim().toLowerCase()).filter(Boolean));
+  const emails = new Set<string>();
+  // A truncated list would silently mislabel people on later pages. Count rows
+  // before deduplicating addresses with both global and branch records.
+  let offset = 0;
+  let expected: number | null = null;
+  do {
+    const { data, error, count } = await supabase
+      .from('email_suppressions')
+      .select('email', { count: 'exact' })
+      .eq('reason', 'unsubscribe')
+      .in('scope', scopes)
+      .order('email').order('scope')
+      .range(offset, offset + 999);
+    if (error) throw error;
+    if (!data || count == null || (expected !== null && count !== expected)
+      || offset + data.length > count || (!data.length && offset < count)) {
+      throw new Error('Incomplete unsubscribe records');
+    }
+    expected = count;
+    for (const row of data) {
+      const email = row.email?.trim().toLowerCase();
+      if (email) emails.add(email);
+    }
+    offset += data.length;
+  } while (offset < expected);
+  return emails;
 }

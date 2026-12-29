@@ -1,5 +1,29 @@
 # Profiles: signup and subscriptions
 
+## Marketing email consent
+
+The **Email consent** filter, summary, profile rows and detail drawer use the same
+status. Totals cover the selected business before filtering. **Unsubscribed**
+requires a current Trellis unsubscribe record for the selected business or all
+businesses, even when the source preference is still on. Bounces, complaints
+and manual blocks are separate delivery restrictions.
+
+Without a matching record, an enabled preference shows **Subscribed** and a
+disabled preference shows **Not opted in**. This includes unchecked signup
+boxes and later preference changes. The available data cannot establish that
+someone never opted in. **Unverified** covers missing preferences, missing
+emails and unavailable unsubscribe checks. Refresh retries the check.
+Order-only defaults and the Home view's MailerLite group membership do not
+establish opt-in. A Hub profile needs an explicit business opt-in as well as
+the global preference to show Subscribed.
+
+Profiles reads the existing [suppression list](UNSUBSCRIBE_AND_SUPPRESSION.md)
+without changing preferences, audience selection or sending rules. Check
+with `node --test tests/profile-email-consent.test.mjs` and the browser fixture
+below.
+
+## Signup and plan
+
 In Profiles → Live Spokes, select Rekkrd or another branch. Signup & plan shows
 the source profile's creation date, current plan, source subscription status,
 and period end. Open a profile for its subscription history. Plan and activity

@@ -312,6 +312,9 @@ export interface NormalizedSpokeProfile {
   last_name?: string;
   phone?: string;
   subscribed?: boolean;
+  // Profiles only. Null marks a missing preference even when the legacy
+  // audience mapper supplies a boolean default for subscribed.
+  reported_email_preference?: boolean | null;
   // Rekkrd keeps these preferences separately. `subscribed` is their union for
   // Trellis targeting, while the originals remain available for audit/display.
   email_digest_optin?: boolean;

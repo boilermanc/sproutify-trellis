@@ -5,14 +5,17 @@ import { X, Mail, Phone, Calendar, DollarSign, ShoppingBag, Package, Layers, Tre
 import { EnrichedProfile, SocialActivity } from '../types';
 import { PLATFORM_ICONS, PLATFORM_COLORS, SOCIAL_PLATFORM_META, getSocialUrl } from '../utils';
 import { EmailActivitySection } from '../components/EmailActivitySection';
+import { ProfileEmailConsent, type ConsentStatus } from '../components/ProfileEmailConsent';
 
 interface ProfileDetailDrawerProps {
   profile: EnrichedProfile | null;
+  branchSlug?: string;
+  consentStatus: ConsentStatus | null;
   onClose: () => void;
   socialSignals?: SocialActivity[];
 }
 
-export const ProfileDetailDrawer: React.FC<ProfileDetailDrawerProps> = ({ profile, onClose, socialSignals }) => {
+export const ProfileDetailDrawer: React.FC<ProfileDetailDrawerProps> = ({ profile, branchSlug, consentStatus, onClose, socialSignals }) => {
   if (!profile) return null;
 
   // Check for social handles in metadata (convention: metadata.social_handles)
@@ -47,6 +50,7 @@ export const ProfileDetailDrawer: React.FC<ProfileDetailDrawerProps> = ({ profil
           </div>
           <button
             onClick={onClose}
+            aria-label="Close profile"
             className="p-2 hover:bg-gray-100 rounded-sm transition-colors"
           >
             <X className="w-5 h-5 text-gray-500" />
@@ -74,6 +78,11 @@ export const ProfileDetailDrawer: React.FC<ProfileDetailDrawerProps> = ({ profil
                 <Mail className="w-4 h-4 text-gray-400" />
                 <span className="text-gray-900">{profile.email}</span>
               </div>
+              {consentStatus && (
+                <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
+                  Email consent <ProfileEmailConsent status={consentStatus} />
+                </div>
+              )}
               {profile.phone && (
                 <div className="flex items-center gap-3 text-sm">
                   <Phone className="w-4 h-4 text-gray-400" />
@@ -96,7 +105,7 @@ export const ProfileDetailDrawer: React.FC<ProfileDetailDrawerProps> = ({ profil
           </section>
 
           {/* Email Activity — per-contact engagement timeline (Hub email_events, keyed by email) */}
-          <EmailActivitySection email={profile.email} />
+          <EmailActivitySection email={profile.email} branchSlug={branchSlug} />
 
           {/* Social Presence */}
           {handleEntries.length > 0 && (
