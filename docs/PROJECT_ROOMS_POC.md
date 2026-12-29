@@ -90,7 +90,9 @@ Missing webhook configuration or failed delivery is logged. Worker query and lea
 
 With Vite serving that fixture, run `node tests/project-room-aeo-browser.mjs` to exercise the AEO save flow and mobile layout. Set `PROJECT_ROOM_TEST_URL` to the local Vite origin and `PLAYWRIGHT_MODULE` if using a bundled runtime.
 
-Deployment: apply `supabase/migrations/20261106032348_project_rooms.sql` to the bound Trellis hub; deploy `project-rooms` with gateway verification disabled because the function explicitly authenticates both browser and cron paths. Do not remove those checks. The migration is included in the Schema Engine's master SQL stamp. Frontend deployment uses the existing GitHub `deploy.yml` workflow and verifies the exact live `build-info.txt` commit.
+The Trellis Hub already records `supabase/migrations/20261106033838_project_rooms.sql` as applied. The migration is included in the Schema Engine's master SQL stamp.
+
+Deploy `project-rooms` with gateway verification disabled because the function explicitly authenticates both browser and cron paths. Do not remove those checks. Frontend deployment uses the existing GitHub `deploy.yml` workflow and verifies the exact live `build-info.txt` commit.
 
 ## Lessons
 

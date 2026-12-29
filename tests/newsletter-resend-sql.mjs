@@ -48,7 +48,7 @@ try {
   const reporting=readFileSync(new URL('../supabase/migrations/20260824220214_fix_rekkrd_email_consent_and_campaign_stats.sql',import.meta.url),'utf8');
   const statsView=reporting.slice(reporting.indexOf('CREATE OR REPLACE VIEW campaign_stats_by_id'),reporting.indexOf('CREATE OR REPLACE VIEW campaign_recipient_status_by_id'));
   await db.exec(statsView);
-  const migration=readFileSync(new URL('../supabase/migrations/20261115145257_newsletter_resend_safety.sql',import.meta.url),'utf8');
+  const migration=readFileSync(new URL('../supabase/migrations/20261116145138_newsletter_resend_safety.sql',import.meta.url),'utf8');
   await db.exec(migration);await db.exec(migration);
   assert.equal((await db.query("select has_table_privilege('anon','campaign_recipients','select') allowed")).rows[0].allowed,false);
   assert.equal((await db.query("select has_table_privilege('authenticated','campaign_recipients','truncate') allowed")).rows[0].allowed,false);

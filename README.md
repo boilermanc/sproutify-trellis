@@ -19,6 +19,8 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 3. Run the app:
    `npm run dev`
 
+For applied SQL history and isolated database checks, see [Trellis migration recovery](docs/MIGRATION_HISTORY_RECOVERY.md).
+
 ## YouTube performance
 
 In **Reports → YouTube**, use **All sources** beside **Refresh** to select
@@ -475,7 +477,7 @@ Supported merge fields (`first_name`, `email`, `unsubscribe_url`, conditional fi
 
 ### Authorization and migration review
 
-Prepared migration: `supabase/migrations/20261115145257_newsletter_resend_safety.sql`, included in the master `SQL_SCHEMA`. It was generated through Switchboard and **has not been applied**. It adds service-only invoker RPCs, reminder guards and a unique index; it introduces no customer-profile storage. Existing outbox/event records remain orchestration data.
+The Trellis Hub records `supabase/migrations/20261116145138_newsletter_resend_safety.sql` as applied. It is included in the master `SQL_SCHEMA`. It adds service-only invoker RPCs, reminder guards and a unique index. Existing outbox and event records remain orchestration data.
 
 Inspection found anonymous ALL access on `campaign_recipients` and unrestricted authenticated email-data read policies. The migration removes anonymous access and authenticated TRUNCATE/REFERENCES/TRIGGER privileges, enables RLS, adds restrictive active-staff boundaries and converts transitive dependent reporting views to security-invoker views. It blocks old clients from inserting/updating reminders or editing/deleting their audience outside the server path. Existing permissive policies cannot override the restrictive boundaries.
 
@@ -523,7 +525,7 @@ Dispatch also requires `NEWSLETTER_DISPATCH_ENABLED` to equal the string `true` 
 
 These settings were configured during the authorized production rollout. Existing cron calls using only a service-role Bearer token need coordinated scheduler-header configuration before enabling production dispatch. The new fingerprint context intentionally invalidates previously queued reminder fingerprints: quarantine/reconcile them, never rewrite their fingerprints or recreate them to bypass duplicate guards. See [the coordinated staging plan](docs/NEWSLETTER_STAGING_ROLLOUT.md) for ordering, isolation and recovery.
 
-Production enablement on 2026-11-16: after explicit authorization, dispatch is enabled and `campaign-sender-tick` runs every two minutes. Migration `20261116151520_newsletter_scheduler_authorization.sql` routes only this tick through `private.post_newsletter_worker()`, retaining the existing reaper and leaving other workers unchanged. The private helper reads the existing gateway credential plus `newsletter_worker_token` from Vault and sends the dedicated `x-newsletter-worker-token` header. The latter must match `NEWSLETTER_WORKER_TOKEN` in the Edge Function environment. Never place either credential in a migration, browser configuration or logs. Missing, invalid or duplicate credentials fail closed. The helper cannot be called by public/authenticated/service roles directly; the existing service-only tick retains its security-definer boundary and empty search path.
+Production enablement on 2026-11-16: after explicit authorization, dispatch is enabled and `campaign-sender-tick` runs every two minutes. Migration `20261116151934_newsletter_scheduler_authorization.sql` routes only this tick through `private.post_newsletter_worker()`, retaining the existing reaper and leaving other workers unchanged. The private helper reads the existing gateway credential plus `newsletter_worker_token` from Vault and sends the dedicated `x-newsletter-worker-token` header. The latter must match `NEWSLETTER_WORKER_TOKEN` in the Edge Function environment. Never place either credential in a migration, browser configuration or logs. Missing, invalid or duplicate credentials fail closed. The helper cannot be called by public/authenticated/service roles directly; the existing service-only tick retains its security-definer boundary and empty search path.
 
 The normal scheduled tick was observed returning HTTP 200 with an empty processed list; queue, sent-outbox and provider-attribution counts were unchanged. No campaign was queued and no authorized sender was manually invoked. Regression coverage: `node tests/newsletter-scheduler-sql.mjs /absolute/path/to/@electric-sql/pglite/dist/index.js` uses embedded PostgreSQL and a recording HTTP stub, and applies the migration twice without invoking a real worker. Emergency containment remains `NEWSLETTER_DISPATCH_ENABLED=false` plus pausing cron job 3; do not remove authorization or alter approved audience fingerprints.
 

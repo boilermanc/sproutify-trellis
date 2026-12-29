@@ -26,7 +26,9 @@ No retention/watch-time/website-click metrics are exposed by this integration. D
 
 ## Release and recovery
 
-After explicit release approval: apply only `20261019175229_tiktok_readonly_metrics.sql` to the Switchboard-bound Trellis Hub; deploy `tiktok-metrics` (it verifies authorization itself); deploy the OAuth scope addition and frontend; import `T2-tiktok-metrics-sync.json`, bind the existing Trellis server credential, and leave it inactive until a live permission and single-post metrics test succeeds. Then enable the six-hour read sync. The blueprint disables execution payload retention. The publisher remains inactive throughout.
+The Trellis Hub has already applied `20261019180913_tiktok_readonly_metrics.sql`. Verify the version before release and skip the SQL step where it is recorded.
+
+After explicit release approval, deploy `tiktok-metrics` (it verifies authorization itself), the OAuth scope addition and the frontend. Import `T2-tiktok-metrics-sync.json`, bind the existing Trellis server credential, and leave it inactive until a live permission and single-post metrics test succeeds. Then enable the six-hour read sync. The blueprint disables execution payload retention. The publisher remains inactive throughout.
 
 Verify anonymous and unassigned requests are rejected; reconnect Home, verify granted `video.list`, track the known Home URL, compare returned totals to TikTok, and confirm Farm stays empty. Run a second sync to confirm no duplicate daily snapshot. Test missing permissions and missing videos without clearing prior metrics.
 

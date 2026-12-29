@@ -100,8 +100,8 @@ test('Meta credential migrations on a fresh, isolated PostgreSQL database', asyn
     FROM social_credentials WHERE id='${approval.sourceId}';
   `);
 
-  const hardening = await migration('20261225120000_harden_social_credentials');
-  const oauth = await migration('20261225121000_meta_oauth');
+  const hardening = await migration('20261229140438_harden_social_credentials');
+  const oauth = await migration('20261229140439_meta_oauth');
   await t.test('an unavailable encryption key blocks conversion before metadata is removed', async () => {
     await exec('BEGIN; UPDATE private.fixture_keys SET value = NULL');
     try {
