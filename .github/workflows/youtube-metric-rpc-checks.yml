@@ -10,6 +10,13 @@ on:
       - 'tests/youtube-account-analytics.test.mjs'
       - 'tests/youtube-channel-workflow.test.mjs'
       - 'supabase/functions/youtube-analytics/**'
+      - 'supabase/functions/_shared/youtube-project.mjs'
+      - 'services/youtubeProjectFeed.ts'
+      - 'services/videoPerformanceService.ts'
+      - 'components/YouTubePerformancePanel.tsx'
+      - 'components/YouTubeAccountSelector.tsx'
+      - 'tests/youtube-performance-browser.mjs'
+      - 'tests/fixtures/youtube-performance.*'
       - '.github/workflows/youtube-metric-rpc-checks.yml'
 
 permissions:
