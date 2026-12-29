@@ -5,6 +5,8 @@ const numeric = value => typeof value === 'string' && /^[1-9]\d{0,29}$/.test(val
 const validState = value => typeof value === 'string' && value.startsWith('meta.') && uuid(value.slice(5));
 const label = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 120;
 const version = 'v24.0';
+const adminActions = new Set(['adminStatus', 'adminRotate', 'adminApprove']);
+const revision = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 
 function identity(binding, instagram) {
   return numeric(binding.pageId) && (instagram ? numeric(binding.instagramId) : binding.instagramId === null);
@@ -23,7 +25,7 @@ export function sessionIdFor(request, userId) {
 
 // Only this route handles Meta. Other providers use the existing GET route.
 // No provider diagnostics, stored tokens or raw RPC results leave this boundary.
-export async function handleMetaRequest(req, { appOrigin, redirectUri, authenticate, step, verify = verifyMetaGrant }) {
+export async function handleMetaRequest(req, { appOrigin, redirectUri, authenticate, step, adminStep, verify = verifyMetaGrant }) {
   const url = new URL(req.url);
   const origin = req.headers.get('origin');
   const headers = {
@@ -59,13 +61,33 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
     if (!uuid(actor?.actorId) || !uuid(actor?.sessionId) || !['owner','admin'].includes(actor.role)) return reject(403);
     const input = await req.json();
     const { action, branchId, platform, bindingId, pageId, instagramId, attemptId } = input;
+    const base = { actorId: actor.actorId, sessionId: actor.sessionId, branchId, platform };
+    if (adminActions.has(action)) {
+      // The database owns the mapping, app reference and one-use Vault slot.
+      // An operator can confirm a displayed target, never supply a source or grant.
+      const read = action === 'adminStatus';
+      const keys = ['action','branchId','platform', ...(read ? [] : ['pageId','appId','revision'])];
+      if (!uuid(branchId) || platform !== 'facebook' || Object.keys(input).some(key => !keys.includes(key))) return reject();
+      if (!read) {
+        if (action === 'adminRotate' && actor.role !== 'owner') return reject(403);
+        if (!numeric(pageId) || !numeric(input.appId) || !revision(input.revision)) return reject();
+        const result = await adminStep(action, { ...base, pageId, appId: input.appId, revision: input.revision });
+        return result?.success === true ? json({ success: true }) : reject();
+      }
+      const data = await adminStep(action, base);
+      if (!numeric(data?.pageId) || !label(data.pageName) || !numeric(data.appId) || !label(data.appLabel)
+        || !revision(data.revision) || typeof data.canRotate !== 'boolean'
+        || !['blocked','needs_rotation','staged','ready','approved'].includes(data.state)) return reject();
+      return json({ success: true, pageId: data.pageId, pageName: data.pageName,
+        appId: data.appId, appLabel: data.appLabel, revision: data.revision, state: data.state,
+        canRotate: actor.role === 'owner' && data.canRotate });
+    }
     const instagram = platform === 'instagram';
     if (!uuid(branchId) || (!instagram && platform !== 'facebook') ||
       !['options','begin','finish','cancel'].includes(action)) return reject();
     const keys = ['action','branchId','platform', ...(action === 'begin' ? ['bindingId','pageId','instagramId']
       : action === 'options' ? [] : ['attemptId'])];
     if (Object.keys(input).some(key => !keys.includes(key))) return reject();
-    const base = { actorId: actor.actorId, sessionId: actor.sessionId, branchId, platform };
     const scopes = ['pages_show_list', 'pages_read_engagement', ...(instagram ? ['instagram_basic'] : [])];
     if (action === 'options') {
       const { bindings } = await step('options', base);
