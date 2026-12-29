@@ -257,7 +257,7 @@ test('broad Page grants never produce a one-time result for incomplete, denied o
   }
 });
 
-test('absent exchange lifetime requires an explicit USER expiry and respects the earliest verified deadline', async () => {
+test('absent exchange lifetime respects the earliest verified deadline', async () => {
   for (const [key, field] of [['userProof', 'expires_at'], ['userProof', 'data_access_expires_at'],
     ['pageProof', 'expires_at'], ['pageProof', 'data_access_expires_at']]) {
     const f = omitted();
@@ -265,11 +265,40 @@ test('absent exchange lifetime requires an explicit USER expiry and respects the
     f.data[key][field] = String(f.end - 120);
     assert.equal((await f.run()).expiresAt, new Date((f.end - 120) * 1000).toISOString());
   }
-  const f = omitted();
-  delete f.data.exchange.expires_in;
-  f.data.userProof.expires_at = 0;
-  await assert.rejects(f.run(), { message: 'META_USER_EXPIRY' });
-  assert.deepEqual(f.requests, ['oauth/access_token', '']);
+});
+
+test('a numeric zero USER expiry is bounded by both data windows and never permits a broader Page grant', async () => {
+  for (const target of [source, ...destinations]) {
+    const f = omitted(target);
+    f.input.businessVerified = target !== source;
+    delete f.data.exchange.expires_in;
+    f.data.userProof.expires_at = 0;
+    f.data.pageProof.expires_at = 0;
+    for (const remaining of [-90, 120]) {
+      f.data.userProof.data_access_expires_at = f.end + remaining;
+      const result = await f.run();
+      assert.equal(result.expiresAt, new Date(Math.min(f.end, f.end + remaining) * 1000).toISOString());
+      assert.equal(result.pageId, target[0]);
+      assert.ok(f.isSelected(result.pageToken));
+    }
+    f.data.pageProof.granular_scopes[1].target_ids.push('999');
+    await assert.rejects(f.run(), { message: 'META_READ_VERIFIED_NOT_SAVED' });
+    f.data.owner.id = '999';
+    await assert.rejects(f.run(), { message: 'META_PAGE_MISMATCH' });
+  }
+});
+
+test('an omitted exchange lifetime cannot bypass a missing, elapsed or unbounded user deadline', async () => {
+  for (const [token, dataAccess] of [[0, 0], [0, undefined], [0, null], [0, 1], [0, -1], [0, '0'],
+    [undefined, 4102444800], [null, 4102444800], ['0', 4102444800], [false, 4102444800]]) {
+    const f = omitted(destinations[0]);
+    f.input.businessVerified = true;
+    delete f.data.exchange.expires_in;
+    f.data.userProof.expires_at = token;
+    f.data.userProof.data_access_expires_at = dataAccess;
+    await assert.rejects(f.run(), { message: dataAccess === 1 ? 'META_EXPIRED' : 'META_USER_EXPIRY' });
+    assert.deepEqual(f.requests, ['oauth/access_token', '']);
+  }
 });
 
 test('only canonical positive exchange seconds are accepted when supplied', async () => {
