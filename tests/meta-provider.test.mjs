@@ -161,13 +161,13 @@ test('direct proof never overrides a denied, mismatched, malformed or incomplete
   }
 });
 
-test('an omitted Page still needs a narrow exact Page grant, matching operator and independent Page /me', async () => {
+test('an omitted Page still needs exact Page proof, matching operator and independent Page /me', async () => {
   for (const [field, patch, code] of [
     ['selected', { id: '999' }, 'META_PAGE_MISMATCH'],
     ['selected', { tasks: [] }, 'META_PAGE_ACCESS_REQUIRED'],
     ['pageProof', { granular_scopes: [] }, 'META_SCOPE_MISMATCH'],
-    ['pageProof', { granular_scopes: [{ scope: 'pages_read_engagement', target_ids: [source[0], '999'] }] }, 'META_SCOPE_MISMATCH'],
-    ['pageProof', { scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { granular_scopes: [{ scope: 'pages_read_engagement', target_ids: ['999'] }] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { scopes: ['pages_show_list', 'pages_manage_posts'] }, 'META_SCOPE_MISMATCH'],
     ['pageProof', { user_id: '402' }, 'META_TOKEN_MISMATCH'],
     ['pageProof', { app_id: '101' }, 'META_TOKEN_MISMATCH'],
     ['pageProof', { type: 'USER' }, 'META_TOKEN_MISMATCH'],
@@ -183,6 +183,135 @@ test('an omitted Page still needs a narrow exact Page grant, matching operator a
   const f = omitted();
   f.data.selected.access_token = f.data.exchange.access_token;
   await assert.rejects(f.run(), { message: 'META_PAGE_MISMATCH' });
+});
+
+function includeManagedPage(f) {
+  f.data.second.data.push({ id: f.input.pageId, name: f.input.pageName, tasks: ['MANAGE'] });
+}
+
+test('a listed, otherwise narrow pinned Page also requires explicit read targets on both proofs', async () => {
+  for (const key of ['userProof', 'pageProof']) {
+    const f = omitted(destinations[0]);
+    f.input.businessVerified = true;
+    includeManagedPage(f);
+    delete f.data[key].granular_scopes[1].target_ids;
+    await assert.rejects(f.run(), { message: 'META_SCOPE_MISMATCH' });
+  }
+});
+
+test('only a one-time result can leave a fully verified pinned read with a non-isolated Page grant', async () => {
+  for (const target of [source, ...destinations]) {
+    for (const listed of [true, false]) {
+      for (const broaden of [
+        proof => proof.granular_scopes[1].target_ids.push('999'),
+        proof => proof.granular_scopes[0].target_ids.push('999'),
+        proof => proof.scopes.push('pages_manage_posts'),
+        proof => proof.granular_scopes.push({ scope: 'pages_manage_posts', target_ids: [target[0]] }),
+        proof => { proof.scopes = ['pages_read_engagement']; },
+      ]) {
+        const f = omitted(target);
+        if (target !== source) f.input.businessVerified = true;
+        if (listed) includeManagedPage(f);
+        broaden(f.data.pageProof);
+        await assert.rejects(f.run(), error => error.message === 'META_READ_VERIFIED_NOT_SAVED' &&
+          Object.keys(error).length === 0 && !error.cause);
+        assert.deepEqual(f.requests.slice(-3), [target[0], '', 'me']);
+      }
+    }
+  }
+});
+
+test('no one-time result for unaudited or unpinned listed Pages, other apps or Instagram', async () => {
+  for (const f of [
+    omitted(destinations[0]), omitted(['123', source[1]]), omitted([source[0], 'Wrong name']),
+    omitted(source, 'facebook', '101'), omitted(source, 'instagram'),
+  ]) {
+    includeManagedPage(f);
+    f.data.pageProof.granular_scopes[1].target_ids.push('999');
+    await assert.rejects(f.run(), { message: 'META_SCOPE_MISMATCH' });
+  }
+});
+
+test('broad Page grants never produce a one-time result for incomplete, denied or mismatched proof', async () => {
+  for (const [field, patch, code] of [
+    ['userProof', { granular_scopes: [] }, 'META_SCOPE_MISMATCH'],
+    ['userProof', { scopes: ['pages_show_list'] }, 'META_SCOPE_MISMATCH'],
+    ['userProof', { user_id: '402' }, 'META_TOKEN_MISMATCH'],
+    ['selected', { tasks: ['ANALYZE'] }, 'META_PAGE_ACCESS_REQUIRED'],
+    ['selected', { id: '999' }, 'META_PAGE_MISMATCH'],
+    ['pageProof', { granular_scopes: [] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { granular_scopes: [{ scope: 'pages_read_engagement', target_ids: ['999'] }] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { granular_scopes: [{ scope: 'pages_read_engagement', target_ids: [source[0], null] }] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { app_id: '101' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { user_id: '402' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { profile_id: '999' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { expires_at: 1 }, 'META_EXPIRED'],
+    ['owner', { name: 'Other' }, 'META_PAGE_MISMATCH'],
+    ['owner', { tasks: [] }, 'META_PAGE_ACCESS_REQUIRED'],
+  ]) {
+    const f = omitted();
+    includeManagedPage(f);
+    f.data.pageProof.scopes.push('pages_manage_posts');
+    Object.assign(f.data[field], patch);
+    await assert.rejects(f.run(), { message: code });
+  }
+});
+
+test('absent exchange lifetime requires an explicit USER expiry and respects the earliest verified deadline', async () => {
+  for (const [key, field] of [['userProof', 'expires_at'], ['userProof', 'data_access_expires_at'],
+    ['pageProof', 'expires_at'], ['pageProof', 'data_access_expires_at']]) {
+    const f = omitted();
+    delete f.data.exchange.expires_in;
+    f.data[key][field] = String(f.end - 120);
+    assert.equal((await f.run()).expiresAt, new Date((f.end - 120) * 1000).toISOString());
+  }
+  const f = omitted();
+  delete f.data.exchange.expires_in;
+  f.data.userProof.expires_at = 0;
+  await assert.rejects(f.run(), { message: 'META_USER_EXPIRY' });
+  assert.deepEqual(f.requests, ['oauth/access_token', '']);
+});
+
+test('only canonical positive exchange seconds are accepted when supplied', async () => {
+  const valid = omitted();
+  valid.data.exchange.expires_in = '120';
+  const before = Math.floor(Date.now() / 1000);
+  const expires = Date.parse((await valid.run()).expiresAt) / 1000;
+  assert.ok(expires >= before + 120 && expires <= Math.floor(Date.now() / 1000) + 120);
+  for (const lifetime of [null, 0, -1, 0.5, true, [], {}, '', '0', '01', '+1', '1.5', '1e3', ' 1',
+    '9007199254740992', Number.MAX_SAFE_INTEGER]) {
+    const f = omitted();
+    f.data.exchange.expires_in = lifetime;
+    await assert.rejects(f.run(), { message: 'META_INVALID_EXCHANGE' });
+    assert.deepEqual(f.requests, ['oauth/access_token']);
+  }
+});
+
+test('absent and string lifetimes stay disabled for other apps, unaudited targets and Instagram', async () => {
+  for (const lifetime of [undefined, '120']) {
+    for (const f of [omitted(source, 'facebook', '101'), omitted(destinations[0]), omitted(source, 'instagram')]) {
+      includeManagedPage(f);
+      f.data.exchange.expires_in = lifetime;
+      await assert.rejects(f.run(), { message: 'META_INVALID_EXCHANGE' });
+    }
+  }
+  const f = fixture();
+  f.data.pageProof.expires_at = String(f.end);
+  await assert.rejects(f.run(), { message: 'META_PAGE_EXPIRY' });
+});
+
+test('invalid USER and PAGE deadlines have separate errors from elapsed grants', async () => {
+  for (const [key, code] of [['userProof', 'META_USER_EXPIRY'], ['pageProof', 'META_PAGE_EXPIRY']]) {
+    for (const patch of [{ expires_at: undefined }, { expires_at: null }, { data_access_expires_at: '01' },
+      { expires_at: Number.MAX_SAFE_INTEGER }, { expires_at: 0, data_access_expires_at: 0 }]) {
+      const f = omitted();
+      Object.assign(f.data[key], patch);
+      await assert.rejects(f.run(), { message: code });
+    }
+    const f = fixture();
+    f.data[key].expires_at = 1;
+    await assert.rejects(f.run(), { message: 'META_EXPIRED' });
+  }
 });
 
 test('pins an exact Page across cursor pages, checks both proofs and returns only its scoped credential', async () => {
@@ -269,5 +398,5 @@ test('HTTP failures, provider diagnostics and invalid response bodies never esca
     async () => Response.json({ error: { message: 'provider diagnostic' } }),
     async () => new Response('provider diagnostic', { status: 403 }),
     async () => new Response('provider diagnostic'),
-  ]) await assert.rejects(verifyMetaGrant(fixture().input, fetchImpl), { message: 'META_PROVIDER_REJECTED' });
+  ]) await assert.rejects(verifyMetaGrant(fixture().input, fetchImpl), { message: 'META_INVALID_EXCHANGE' });
 });

@@ -168,6 +168,8 @@ test('only a confirmed failed transition returns a fixed, terminal reason', asyn
     ['META_PAGE_ACCESS_REQUIRED', 'management_missing'], ['META_PAGE_MISSING', 'page_missing'],
     ['META_SCOPE_MISMATCH', 'scope_mismatch'], ['META_TOKEN_MISMATCH', 'identity_mismatch'],
     ['META_EXPIRED', 'grant_invalid'], ['META_PROVIDER_REJECTED', 'provider_rejected'],
+    ['META_INVALID_EXCHANGE', 'exchange_invalid'], ['META_USER_EXPIRY', 'user_expiry'],
+    ['META_PAGE_EXPIRY', 'page_expiry'], ['META_READ_VERIFIED_NOT_SAVED', 'read_verified_not_saved'],
     [privateMarker, 'unavailable'], [null, 'save_failed'],
   ]) {
     const { post } = fixture({

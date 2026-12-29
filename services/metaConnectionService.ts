@@ -87,6 +87,10 @@ const retryGuidance = new Map([
   ['provider_rejected', 'Trellis could not complete the check with Meta. Check the selected account before signing in again.'],
   ['save_failed', 'Trellis could not save this connection. Check its status before starting another login.'],
   ['grant_invalid', 'Trellis could not validate this grant. Start a new login with the approved account.'],
+  ['exchange_invalid', 'Trellis could not complete or validate the login exchange. No new access was saved.'],
+  ['user_expiry', 'Trellis could not confirm a valid expiry for the Facebook user login. No new access was saved.'],
+  ['page_expiry', 'Trellis could not confirm a valid expiry for the Page credential. No new access was saved.'],
+  ['read_verified_not_saved', 'Page identity verified once. Trellis discarded the grant because it could not confirm read-only access limited to this Page. No new connection was saved. Keep existing permissions unchanged.'],
   ['unavailable', 'Verification was unavailable. Start a new login later.'],
 ]);
 

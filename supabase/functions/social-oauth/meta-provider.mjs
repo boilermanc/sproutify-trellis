@@ -22,33 +22,46 @@ function requireGrant(condition, code) {
   if (!condition) throw new Error(code);
 }
 
-function checkProof(data, { appId, pageId, instagramId, scopes }, type, now) {
+// Only canonical positive decimal strings or numeric integers. Numeric
+// zero is a debug-token sentinel and cannot establish a deadline by itself.
+const seconds = (value, pinned) => pinned && typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;
+const timestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= 8640000000000;
+
+function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pinned) {
   const page = type === 'PAGE';
   requireGrant(data?.is_valid === true && !data.error && !data.errors && data.app_id === appId &&
     data.type === type && numeric(data.user_id) && (!page || data.profile_id === pageId), 'META_TOKEN_MISMATCH');
-  const expiry = [data.expires_at, data.data_access_expires_at];
-  requireGrant(expiry.every(t => Number.isSafeInteger(t) && (t === 0 || t > now)) &&
-    expiry.some(t => t > 0), 'META_EXPIRED');
+  const expiry = [seconds(data.expires_at, pinned), seconds(data.data_access_expires_at, pinned)];
+  requireGrant(expiry.every(timestamp) && expiry.some(t => t > 0), page ? 'META_PAGE_EXPIRY' : 'META_USER_EXPIRY');
+  requireGrant(expiry.every(t => t === 0 || t > now), 'META_EXPIRED');
 
   // The transient user token may already cover other Pages. Only an
   // identity-only Page token can leave this function for encrypted storage.
   const allowed = scope => scopes.includes(scope) || scope === 'public_profile';
-  requireGrant(Array.isArray(data.scopes) && scopes.every(s => data.scopes.includes(s)) &&
-    (!page || data.scopes.every(allowed)), 'META_SCOPE_MISMATCH');
-  const granular = data.granular_scopes ?? [];
+  const validScope = scope => typeof scope === 'string' && scope && scope === scope.trim();
+  requireGrant(Array.isArray(data.scopes) && data.scopes.every(validScope), 'META_SCOPE_MISMATCH');
+  const complete = scopes.every(s => data.scopes.includes(s));
+  let storable = page && complete && data.scopes.every(allowed);
+  requireGrant(page ? storable || (pinned && data.scopes.includes('pages_read_engagement')) : complete,
+    'META_SCOPE_MISMATCH');
+  const granular = data.granular_scopes === undefined ? [] : data.granular_scopes;
   requireGrant(Array.isArray(granular), 'META_SCOPE_MISMATCH');
   let targetedRead = false;
   for (const permission of granular) {
-    requireGrant(typeof permission?.scope === 'string' && (!page || allowed(permission.scope)), 'META_SCOPE_MISMATCH');
-    if (!scopes.includes(permission.scope) || permission.target_ids === undefined) continue;
+    requireGrant(validScope(permission?.scope), 'META_SCOPE_MISMATCH');
+    if (page && !allowed(permission.scope)) storable = false;
+    if (permission.target_ids === undefined || (!page && !scopes.includes(permission.scope))) continue;
     const target = permission.scope === 'instagram_basic' ? instagramId : pageId;
     requireGrant(Array.isArray(permission.target_ids), 'META_SCOPE_MISMATCH');
     const ids = permission.target_ids.map(id => Number.isSafeInteger(id) ? String(id) : id);
-    requireGrant(ids.every(numeric) && ids.includes(target) && (!page || ids.every(id => id === target)),
-      'META_SCOPE_MISMATCH');
+    requireGrant(ids.length && ids.every(numeric), 'META_SCOPE_MISMATCH');
+    if (scopes.includes(permission.scope)) requireGrant(ids.includes(target), 'META_SCOPE_MISMATCH');
+    if (page && ids.some(id => id !== target)) storable = false;
     if (permission.scope === 'pages_read_engagement') targetedRead = true;
   }
-  return { userId: data.user_id, expiry: Math.min(...expiry.filter(t => t > 0)), targetedRead };
+  if (page) requireGrant(pinned ? targetedRead : storable, 'META_SCOPE_MISMATCH');
+  return { userId: data.user_id, expiry: Math.min(...expiry.filter(t => t > 0)), tokenExpiry: expiry[0],
+    targetedRead, storable };
 }
 
 export async function verifyMetaGrant(input, fetchImpl = fetch) {
@@ -62,6 +75,8 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   requireGrant(Array.isArray(scopes) && scopes.length === required.length &&
     required.every(scope => scopes.includes(scope)), 'META_SCOPE_MISMATCH');
   const isTarget = row => row.id === pageId && typeof row.name === 'string' && row.name.trim() === pageName.trim();
+  const pinned = !instagram && appId === '2339658906483600' && directPages.get(pageId) === pageName &&
+    (pageId === rejoicePage || input.businessVerified === true);
 
   const graph = 'https://graph.facebook.com/' + version + '/';
   const signal = AbortSignal.timeout(20000);
@@ -79,7 +94,7 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
       return result;
     } catch {
       // Never log or propagate provider diagnostics, URLs or request bodies.
-      throw new Error('META_PROVIDER_REJECTED');
+      throw new Error(path === 'oauth/access_token' ? 'META_INVALID_EXCHANGE' : 'META_PROVIDER_REJECTED');
     }
   }
 
@@ -96,7 +111,7 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
     let proof;
     try { proof = JSON.parse(row.body); } catch { throw new Error('META_PROVIDER_REJECTED'); }
     requireGrant(proof && !proof.error && !proof.errors, 'META_PROVIDER_REJECTED');
-    return checkProof(proof.data, input, type, Date.now() / 1000);
+    return checkProof(proof.data, input, type, Date.now() / 1000, pinned);
   }
 
   const start = Math.floor(Date.now() / 1000);
@@ -104,9 +119,15 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
     client_id: appId, client_secret: appSecret, code, redirect_uri: redirectUri, grant_type: 'authorization_code',
   });
   const user = exchange.access_token;
-  requireGrant(opaque(user) && Number.isSafeInteger(exchange.expires_in) && exchange.expires_in > 0,
-    'META_INVALID_EXCHANGE');
+  const lifetime = seconds(exchange.expires_in, pinned);
+  requireGrant(opaque(user) && ((pinned && lifetime === undefined) ||
+    (Number.isSafeInteger(lifetime) && lifetime > 0 && timestamp(start + lifetime))), 'META_INVALID_EXCHANGE');
   const login = await inspect(user, 'USER');
+  // Data access alone cannot establish the lifetime of a token when the
+  // exchange omits expires_in. Require the inspected USER token's own expiry.
+  requireGrant(lifetime !== undefined || login.tokenExpiry > 0, 'META_USER_EXPIRY');
+  const loginEnd = lifetime === undefined ? login.expiry : Math.min(start + lifetime, login.expiry);
+  requireGrant(loginEnd > Date.now() / 1000, 'META_EXPIRED');
   const me = await request('me', { fields: 'id' }, user);
   requireGrant(me.id === login.userId, 'META_TOKEN_MISMATCH');
 
@@ -145,25 +166,22 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
 
   // A business-owned Page can be absent from an otherwise complete list.
   // Never treat a listed mismatch, task denial or failed scan as absence.
-  if (!match) {
-    requireGrant(!instagram && appId === '2339658906483600' && directPages.get(pageId) === pageName &&
-      (pageId === rejoicePage || input.businessVerified === true) && login.targetedRead, 'META_PAGE_MISSING');
-    requireGrant(Math.min(start + exchange.expires_in, login.expiry) > Date.now() / 1000, 'META_EXPIRED');
-  }
+  if (!match) requireGrant(pinned && login.targetedRead, 'META_PAGE_MISSING');
+  if (pinned) requireGrant(login.targetedRead, 'META_SCOPE_MISMATCH');
+  requireGrant(loginEnd > Date.now() / 1000, 'META_EXPIRED');
 
   const page = await request(pageId, {
     fields: 'id,name,access_token' + (instagram ? ',instagram_business_account' : ''),
   }, user);
   requireGrant(isTarget(page) && opaque(page.access_token) &&
     page.access_token !== user, 'META_PAGE_MISMATCH');
-  if (!match && page.tasks !== undefined) requireGrant(canManage(page.tasks), 'META_PAGE_ACCESS_REQUIRED');
+  if (pinned && page.tasks !== undefined) requireGrant(canManage(page.tasks), 'META_PAGE_ACCESS_REQUIRED');
   const pageToken = page.access_token;
   const grant = await inspect(pageToken, 'PAGE');
   requireGrant(grant.userId === login.userId, 'META_TOKEN_MISMATCH');
-  if (!match) requireGrant(grant.targetedRead, 'META_SCOPE_MISMATCH');
   const owner = await request('me', { fields: 'id,name' }, pageToken);
   requireGrant(isTarget(owner), 'META_PAGE_MISMATCH');
-  if (!match && owner.tasks !== undefined) requireGrant(canManage(owner.tasks), 'META_PAGE_ACCESS_REQUIRED');
+  if (pinned && owner.tasks !== undefined) requireGrant(canManage(owner.tasks), 'META_PAGE_ACCESS_REQUIRED');
 
   let username = '';
   if (instagram) {
@@ -173,8 +191,11 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
       /^[A-Za-z0-9._]{1,30}$/.test(ig.username), 'META_IG_MISMATCH');
     username = ig.username;
   }
-  const end = Math.min(start + exchange.expires_in, login.expiry, grant.expiry);
-  requireGrant(end > Date.now() / 1000 && end <= 8640000000000, 'META_EXPIRED');
+  const end = Math.min(loginEnd, grant.expiry);
+  requireGrant(end > Date.now() / 1000, 'META_EXPIRED');
+  // The only outcome for an independently verified but broad Page grant
+  // is a fixed reason. The caller never receives any part of the credential.
+  requireGrant(grant.storable, 'META_READ_VERIFIED_NOT_SAVED');
   return {
     pageToken, pageId, pageName: pageName.trim(), instagramId: instagram ? instagramId : null,
     username, expiresAt: new Date(end * 1000).toISOString(), scopes: required,

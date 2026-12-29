@@ -98,6 +98,8 @@ test('only a confirmed failed finish permits a new login and shows fixed guidanc
     ['scope_mismatch', /read-only request/], ['identity_mismatch', /Page ID/],
     ['provider_rejected', /complete the check with Meta/], ['save_failed', /could not save/],
     ['grant_invalid', /validate this grant/], ['unavailable', /new login later/],
+    ['exchange_invalid', /validate the login exchange/], ['user_expiry', /expiry for the Facebook user/],
+    ['page_expiry', /expiry for the Page credential/], ['read_verified_not_saved', /verified once.*No new connection was saved/],
   ]) {
     respond({ ...failure, reason });
     await assert.rejects(api.finish(attempt), err => err instanceof MetaTerminalError && message.test(err.guidance));

@@ -134,6 +134,7 @@ const facebookCheckHelp = new Map([
   ['grant_expired', 'Meta reported expired Facebook access for Rejoice.'],
   ['read_scope', 'The Facebook grant lacks a required Page read permission.'],
   ['page_scope', 'The Facebook permissions do not confirm the exact Rejoice Page.'],
+  ['page_target_missing', 'Meta did not explicitly confirm Rejoice read access on both the login and the Page credential.'],
   ['user_mismatch', 'Meta did not match the grant to the same Facebook user.'],
   ['page_missing', 'Meta omitted Rejoice from the Page list and did not confirm read access to its exact Page ID.'],
   ['management_missing', 'Meta listed Rejoice without confirming management rights for this login.'],

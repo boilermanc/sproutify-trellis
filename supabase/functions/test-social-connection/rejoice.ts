@@ -13,7 +13,8 @@ const numeric = (v: unknown): v is string => typeof v === "string" && /^[1-9]\d{
 const opaque = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,8192}$/.test(v);
 type Failure = "login_required" | "identity_mismatch" | "check_unavailable" | "source_unavailable"
   | "grant_invalid" | "app_mismatch" | "grant_type" | "expiry_unknown" | "grant_expired"
-  | "read_scope" | "page_scope" | "page_missing" | "management_missing" | "user_mismatch";
+  | "read_scope" | "page_scope" | "page_target_missing" | "page_missing" | "management_missing" | "user_mismatch";
+type Proof = { targetedRead: boolean; multiplePages: boolean; until: number };
 const failed = (reason: Failure) => ({ ok: false as const, reason });
 
 // Only the approved private identity can satisfy a renewed check. A failed
@@ -77,7 +78,7 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
 
   // Meta must allow the saved user grant to inspect the pair. Use the same
   // Graph batch technique as social-oauth to keep tokens out of request URLs.
-  async function inspect(subject: string, type: "USER" | "PAGE", userId: string): Promise<Failure | { targetedRead: boolean; until: number }> {
+  async function inspect(subject: string, type: "USER" | "PAGE", userId: string): Promise<Failure | Proof> {
     const batch = JSON.stringify([{ method: "GET", relative_url: "debug_token?input_token=" + encodeURIComponent(subject) }]);
     const result = await read("", token, new URLSearchParams({ batch }));
     if (!Array.isArray(result) || result.length !== 1 || result[0]?.code !== 200 ||
@@ -94,20 +95,23 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
     if (expiry.some(t => t > 0 && t <= Date.now() / 1000)) return "grant_expired";
     const needed = type === "USER" ? ["pages_show_list", "pages_read_engagement"] : ["pages_read_engagement"];
     if (!Array.isArray(data.scopes) || !needed.every(s => data.scopes.includes(s))) return "read_scope";
-    const granular = data.granular_scopes ?? [];
+    const granular = data.granular_scopes === undefined ? [] : data.granular_scopes;
     if (!Array.isArray(granular)) return "page_scope";
-    let targetedRead = false;
+    let targetedRead = false, multiplePages = false;
     for (const entry of granular) {
-      if (typeof entry?.scope !== "string") return "page_scope";
-      if (entry.target_ids === undefined || (!needed.includes(entry.scope) &&
-          !(type === "PAGE" && entry.scope.startsWith("pages_")))) continue;
+      if (typeof entry?.scope !== "string" || !entry.scope || entry.scope !== entry.scope.trim()) return "page_scope";
+      if (!entry.scope.startsWith("pages_")) continue;
+      const readScope = entry.scope === "pages_show_list" || entry.scope === "pages_read_engagement";
+      if (readScope && entry.target_ids === undefined) continue;
       if (!Array.isArray(entry.target_ids)) return "page_scope";
       const ids = entry.target_ids.map((id: unknown) => Number.isSafeInteger(id) ? String(id) : id);
-      if (!ids.every(numeric) || !ids.includes(rejoicePage) ||
-          (type === "PAGE" && ids.some((id: unknown) => id !== rejoicePage))) return "page_scope";
+      if (!ids.every(numeric) || !ids.includes(rejoicePage) || (!readScope && ids.length !== 1)) return "page_scope";
+      // Meta can aggregate read targets across business Pages. Never select an
+      // ID from the set or allow a broader management target on either grant.
+      if (ids.some((id: string) => id !== rejoicePage)) multiplePages = true;
       if (entry.scope === "pages_read_engagement") targetedRead = true;
     }
-    return { targetedRead, until: Math.min(...expiry.filter(t => t > 0)) };
+    return { targetedRead, multiplePages, until: Math.min(...expiry.filter(t => t > 0)) };
   }
 
   try {
@@ -148,6 +152,7 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
     // A business-owned Page can be omitted from /me/accounts. For this one
     // audited source require explicit read targeting on both proofs. A listed
     // denial above is final. The direct result only establishes read identity.
+    if (userProof.multiplePages && !userProof.targetedRead) return failed("page_target_missing");
     if (!found && !userProof.targetedRead) return failed("page_missing");
     if (userProof.until <= Date.now() / 1000) return failed("grant_expired");
     const page = await read(rejoicePage + "?fields=id,name,access_token", token);
@@ -156,7 +161,8 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
     if (page.tasks !== undefined && !canManage(page.tasks)) return failed("management_missing");
     const pageProof = await inspect(page.access_token, "PAGE", me.id);
     if (typeof pageProof === "string") return failed(pageProof);
-    if (!found && !pageProof.targetedRead) return failed("page_scope");
+    if ((!found || userProof.multiplePages || pageProof.multiplePages) &&
+        (!userProof.targetedRead || !pageProof.targetedRead)) return failed("page_target_missing");
     const owner = await read("me?fields=id,name", page.access_token);
     if (owner.id !== rejoicePage || owner.name !== pageName) return failed("identity_mismatch");
     if (owner.tasks !== undefined && !canManage(owner.tasks)) return failed("management_missing");
