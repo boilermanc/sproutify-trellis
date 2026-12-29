@@ -1,0 +1,24 @@
+name: Facebook publisher checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/facebook-publisher.yml'
+      - 'n8n-blueprints/B4-facebook-publisher-v1.json'
+      - 'tests/facebook-page-token.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  facebook-page-token:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Test Page token resolution offline
+        run: node --test tests/facebook-page-token.test.mjs
