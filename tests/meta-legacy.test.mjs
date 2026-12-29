@@ -385,6 +385,29 @@ test('YouTube still requires the exact scoped channel and matching provider iden
   }
 });
 
+test('TikTok connection checks use only basic fields and keep the branch and open ID checks', async () => {
+  const credentials = { ...facebook, platform: 'tiktok', platform_user_id: '9101', platform_metadata: { open_id: '9101' } };
+  const body = { platform: 'tiktok' };
+  const graph = url => new URL(url).searchParams.get('fields') === 'open_id,display_name'
+    ? { error: { code: 'ok' }, data: { user: { open_id: '9101', display_name: 'Garden' } } }
+    : { error: { code: 'scope_not_authorized' } };
+  const check = fixture('test-social-connection', { credentials, graph });
+  assert.deepEqual(await check.call({ body }), { status: 200, ok: true, username: 'Garden' });
+  assert.equal(check.reads.length, 1);
+  assert.equal(check.reads[0].url, 'https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name');
+  const wrongBranch = fixture('test-social-connection', { credentials: { ...credentials, branch_id: account }, graph });
+  assert.equal((await wrongBranch.call({ body })).ok, false);
+  assert.equal(wrongBranch.reads.length, 0);
+  for (const reply of [
+    { error: { code: 'scope_not_authorized' }, data: { user: { open_id: '9101', display_name: 'Garden' } } },
+    { data: { user: { open_id: 'other', display_name: 'Garden' } } },
+    { data: { user: { display_name: 'Garden' } } },
+  ]) {
+    const denied = fixture('test-social-connection', { credentials, graph: () => reply });
+    assert.equal((await denied.call({ body })).ok, false);
+  }
+});
+
 test('legacy X, LinkedIn and TikTok probes validate the exact account and never return raw metadata', async () => {
   for (const [platform, key, response] of [
     ['x', 'x_user_id', { data: { id: '9101', username: 'owner' } }],

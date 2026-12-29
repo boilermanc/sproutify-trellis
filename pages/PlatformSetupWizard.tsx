@@ -473,51 +473,42 @@ const getTikTokSteps = (supabaseUrl: string): WizardStep[] => [
           </div>
         </div>
         <Callout type="warning">
-          A new TikTok app is <strong>unaudited</strong> by default. Read the next step carefully — unaudited apps
-          have real, hard limits on what they can post before TikTok reviews the app.
+          <strong>TikTok publishing is disabled.</strong> Connecting an account lets you verify its identity and check video metrics.
         </Callout>
       </div>
     ),
   },
   {
     id: 'tiktok-products',
-    title: 'Add Login Kit & Content Posting API',
-    subtitle: 'Enable the products Trellis needs, and know the unaudited limits',
+    title: 'Check TikTok permissions',
+    subtitle: 'Login Kit verifies the account. Display API provides video metrics.',
     content: (
       <div className="space-y-6">
         <Step n={1}>
           From your app's dashboard, add the <strong>"Login Kit"</strong> product — this powers the OAuth popup Trellis uses to connect.
         </Step>
         <Step n={2}>
-          Also add the <strong>"Content Posting API"</strong> product — this is what lets Trellis publish video and photo posts.
+          Add the <strong>Display API</strong> product for read access to public video metrics.
         </Step>
         <Step n={3}>
-          Request the following scopes on the app:
+          Check which permissions the app requests before connecting.
         </Step>
         <div className="pl-12">
           <div className="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
             {[
-              { scope: 'user.info.basic', desc: 'Read basic profile info (open_id, username, avatar)', required: true },
-              { scope: 'video.publish', desc: 'Publish videos directly to the account', required: true },
-              { scope: 'video.upload', desc: 'Upload video/photo content for posting', required: true },
+              { scope: 'user.info.basic', desc: 'Verify the account ID and display name' },
+              { scope: 'video.list', desc: 'Read public video metrics' },
             ].map((perm, i) => (
-              <div key={perm.scope} className={`flex items-center justify-between px-5 py-3.5 ${i > 0 ? 'border-t border-slate-200' : ''}`}>
-                <div className="flex items-center space-x-3">
-                  <code className="text-xs font-mono font-bold text-slate-800 bg-white px-2 py-1 rounded border border-slate-200">{perm.scope}</code>
-                  {perm.required && <span className="text-[8px] font-black uppercase text-rose-500 bg-rose-50 px-2 py-0.5 rounded-full">Required</span>}
-                </div>
-                <span className="text-[10px] text-slate-500 font-bold">{perm.desc}</span>
+              <div key={perm.scope} className={`flex flex-wrap items-center justify-between gap-2 px-4 py-3.5 ${i > 0 ? 'border-t border-slate-200' : ''}`}>
+                <code className="text-xs font-mono font-bold text-slate-800 bg-white px-2 py-1 rounded border border-slate-200">{perm.scope}</code>
+                <span className="text-xs text-slate-600 font-bold">{perm.desc}</span>
               </div>
             ))}
           </div>
         </div>
         <Callout type="warning">
-          <strong>Until this app passes TikTok's Content Posting API audit, every post it makes is forced to
-          "SELF_ONLY" (private) visibility</strong> — it cannot post publicly. On top of that, the TikTok account
-          being posted to must itself be set to private, and only <strong>5 users total can post through the app
-          per 24 hours</strong>. If you try to publish a public post before the audit, TikTok rejects it with a
-          <code className="mx-1 bg-white px-1.5 py-0.5 rounded text-[10px] border border-amber-200">403 unaudited_client_can_only_post_to_private_accounts</code>
-          error. Plan for the audit before you rely on TikTok for real campaigns.
+          <strong>Publishing is disabled.</strong> The current connection also requests <code>video.publish</code> and{' '}
+          <code>video.upload</code>. If you want read-only access, stop before authorizing those permissions.
         </Callout>
       </div>
     ),

@@ -33,10 +33,11 @@ async function probe(cred: Credential) {
     expected = meta?.li_sub ?? cred.platform_user_id;
     name = body?.name;
   } else if (platform === "tiktok") {
-    const body = await providerRead("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,username", token);
+    // The username field requires user.info.profile. Login Kit grants user.info.basic.
+    const body = await providerRead("https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name", token);
     id = body?.data?.user?.open_id;
     expected = meta?.open_id ?? cred.platform_user_id;
-    name = body?.data?.user?.username ?? body?.data?.user?.display_name;
+    name = body?.data?.user?.display_name;
   }
   if (!id || id !== expected || (cred.platform_user_id && cred.platform_user_id !== id)) return null;
   return safeName(name, token);
