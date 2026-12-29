@@ -1,0 +1,38 @@
+name: Trellis migration history
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/migration-history.yml'
+      - 'supabase/migrations/**'
+      - 'tests/migration-history-*.test.mjs'
+      - 'tests/helpers/migration-history.mjs'
+      - 'tests/meta-credentials-local.test.mjs'
+      - 'tests/meta-admin-db.test.mjs'
+      - 'tests/newsletter-*-sql.mjs'
+      - 'constants.ts'
+
+permissions:
+  contents: read
+
+jobs:
+  migration-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Install disposable PostgreSQL outside the application
+        run: |
+          npm install --prefix "$RUNNER_TEMP/trellis-history" --no-save --no-audit --no-fund --ignore-scripts @electric-sql/pglite@0.5.8
+          echo "PGLITE_MODULE=$RUNNER_TEMP/trellis-history/node_modules/@electric-sql/pglite" >> "$GITHUB_ENV"
+      - name: Check applied versions and exercise historical migrations
+        run: node --test --test-concurrency=1 tests/migration-history-*.test.mjs
+      - name: Check Meta and newsletter dependencies
+        run: |
+          npm run test:meta:db
+          node tests/newsletter-resend-sql.mjs "$PGLITE_MODULE/dist/index.js"
+          node tests/newsletter-scheduler-sql.mjs "$PGLITE_MODULE/dist/index.js"

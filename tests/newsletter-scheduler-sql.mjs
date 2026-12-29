@@ -17,7 +17,7 @@ try {
       update public.campaigns set send_status='queued',updated_at=now() where send_status='sending' and last_attempt_at<now()-interval '15 minutes';
       perform private.post_scheduler_worker('campaign-sender');end$$;
     insert into public.campaigns values(1,'sending',now()-interval '20 minutes',now()),(2,'sending',now(),now());`);
-  const sql=fs.readFileSync(new URL('../supabase/migrations/20261116151520_newsletter_scheduler_authorization.sql',import.meta.url),'utf8');
+  const sql=fs.readFileSync(new URL('../supabase/migrations/20261116151934_newsletter_scheduler_authorization.sql',import.meta.url),'utf8');
   await db.exec(sql);await db.exec(sql);
   assert.equal((await db.query('select count(*)::int n from private.requests')).rows[0].n,0);
   assert.equal((await db.query("select send_status from campaigns where id=1")).rows[0].send_status,'sending');

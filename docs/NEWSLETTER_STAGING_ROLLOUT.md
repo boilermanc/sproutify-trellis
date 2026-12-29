@@ -12,6 +12,8 @@ The desired result is a coordinated consent and resend rehearsal with synthetic 
 | LaneWise | `e619b392ac232322a2ce7e72315cdfa88d10ac90` | `supabase/migrations/20261116122459_marketing_email_preference.sql` |
 | Trellis | `1f54bf421284547dd093868fa369d8f84a154499` | `supabase/migrations/20261115145257_newsletter_resend_safety.sql` |
 
+The table lists paths at the baseline commits. The same Trellis SQL now lives at [20261116145138_newsletter_resend_safety.sql](../supabase/migrations/20261116145138_newsletter_resend_safety.sql) under the applied Hub version. Skip it on the Hub.
+
 Push-review provenance: `codex/newsletter-staging-safety` is based on remote main at `5d9a42b8d0759ca0d6b8575853cd119dc95e7290`. The original Trellis newsletter baseline `1f54bf4` was cherry-picked as `ad6d009462bebc323f7ae9d0a391b74e62dc1124`, followed by the staging-safety commit containing this plan. Only these two newsletter commits are added; unrelated unpushed local OneStep commits are excluded. Before rollout, pin the final reviewed branch HEAD/artifact, rather than deploying the original baseline by itself. No production deployment workflow is invoked by pushing this review branch.
 
 Clean detached checkouts with fresh lockfile installs passed all three relevant builds, 110 Node tests, three embedded PostgreSQL suites, and three desktop/mobile browser suites. Trellis's TypeScript and Edge Function checks, Farm's targeted native component typecheck/lint, and LaneWise's full lint also passed. This is local evidence, not staging validation. Farm native device/emulator execution and LaneWise Electron packaging remain untested.
@@ -100,7 +102,7 @@ The source migrations are independent across projects; the order below is delibe
 | 0 | Confirm manifest, stage-only routing, backups and outbound containment | Gates 0–2 signed; all real workers off |
 | 1 | Apply only Farm `20261116122458_marketing_email_preference.sql` | Actual role/RPC/default-off checks below pass |
 | 2 | Apply only LaneWise `20261116122459_marketing_email_preference.sql` | Same checks pass; independent from Farm |
-| 3 | Apply only Trellis `20261115145257_newsletter_resend_safety.sql` | Source/queue RPC grants, index, triggers, shared reporting checks pass |
+| 3 | Apply only Trellis `20261116145138_newsletter_resend_safety.sql` | Source/queue RPC grants, index, triggers, shared reporting checks pass |
 | 4 | Stage Trellis `newsletter-resend` endpoint and its newsletter shared modules | Authenticated preview works against approved staging-only spoke bindings; no delivery consumer active |
 | 5 | Stage the reviewed follow-up worker artifact with the staging dispatch gate intact | POST returns 503 before any privileged client, secret read or outbox claim; even `NEWSLETTER_DISPATCH_ENABLED=true` remains blocked. Test positive authorization/delivery paths in mocks only |
 | 6 | Stage Farm and LaneWise settings UIs against their matching stage schemas | Explicit save/reload, opt-out, wording and account-switch checks pass; no email side effects |

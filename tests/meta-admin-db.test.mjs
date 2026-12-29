@@ -77,10 +77,10 @@ test('Meta administrator controls on a disposable Hub', async t => {
     '20260812175054_add_account_scoped_social_credentials',
     '20260812180340_narrow_account_credential_rpc_permissions',
     '20260812193500_authorize_branch_social_account_policies',
-    '20261225120000_harden_social_credentials',
-    '20261225121000_meta_oauth',
+    '20261229140438_harden_social_credentials',
+    '20261229140439_meta_oauth',
   ]) await exec(await migration(name));
-  const controls = await migration('20261229170000_meta_admin');
+  const controls = await migration('20261229152412_meta_admin');
   await exec(controls);
   await exec(controls);
   for (const [i, [slug]] of pages.entries()) {
