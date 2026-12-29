@@ -26,6 +26,22 @@ In **Reports → YouTube**, use **All sources** beside **Refresh** to select
 filters both the table and totals. A video in both sources counts once.
 Refresh reloads the channel and reads the latest daily Trellis metrics.
 
+For **The Clint Crowe Project**, select **All formats**, **Videos** or
+**Shorts** to update the totals, insights and rows together. Uploads without
+a confirmed format stay in All formats. The comment checkbox narrows only the
+table. Select a comment count to open that upload in YouTube Studio, where
+replies and moderation use your signed-in YouTube account. Trellis stays
+read-only and does not retrieve comment text.
+
+The 7-day insights use the project's own Analytics rows. The view highlight
+compares the leading upload with the median for its format. The retention
+highlight picks the most-viewed upload below its format's median average
+percentage viewed. Each comparison needs at least three uploads of one format
+with that metric. Retention also needs positive views. Missing values and
+unclassified uploads are excluded from these comparisons. The coverage count
+shows how many uploads have reported views. Shorts share uses reported views
+across all selected uploads, including any unclassified uploads.
+
 The report uses the authenticated `youtube-project-feed` function. Branch
 members and administrators can see public uploads with lifetime views, likes
 and comments, plus views, watch time and average percentage viewed for the
@@ -36,7 +52,7 @@ Other Trellis operators see recent public uploads and views. The public
 feed also identifies Shorts missing recent analytics. If one source fails,
 the other stays available. The read-only channel is excluded from publishing.
 
-Run `node --test tests/youtube-*.test.mjs` and `npm run build`. With Vite running
+Run `node --experimental-strip-types --test tests/youtube-*.test.mjs` and `npm run build`. With Vite running
 against fixture Supabase settings, run `node tests/youtube-performance-browser.mjs`
 with `STUDIO_TEST_URL` set to the Vite URL and `PLAYWRIGHT_MODULE` set to the
 installed Playwright module. The test intercepts both data sources locally.

@@ -77,6 +77,12 @@ try {
   }, channel);
   assert.deepEqual(destinations, ['publisher']);
   const source = page.getByRole('combobox', { name: 'YouTube source' });
+  const formats = page.getByRole('group', { name: 'Project format' });
+  const videos = formats.getByRole('button', { name: /^Videos/ });
+  const shorts = formats.getByRole('button', { name: /^Shorts/ });
+  const allFormats = formats.getByRole('button', { name: /^All formats/ });
+  const insights = page.getByRole('region', { name: 'Channel insights' });
+  const comments = page.getByRole('checkbox', { name: /Only list uploads with comments/ });
   const refresh = page.getByRole('button', { name: /Refresh/i });
   const rows = page.locator('tbody tr');
   const row = title => rows.filter({ hasText: title });
@@ -101,7 +107,16 @@ try {
   await total(174);
   await total(163); // Video views, excluding the 11 Short views.
   assert.equal(await rows.count(), 3);
+  await shorts.click();
+  assert.equal(await rows.count(), 1);
+  assert.equal(await row('Behind the scenes').count(), 1);
+  assert.equal(await insights.count(), 0);
+  assert.equal(await comments.count(), 0);
+  await videos.click();
+  assert.equal(await rows.count(), 2);
+  await total(163);
   await source.selectOption('trellis');
+  assert.equal(await formats.count(), 0);
   await total(177);
   assert.equal(await rows.count(), 3);
   await row('Listening room').getByText('Episode', { exact: true }).waitFor();
@@ -153,10 +168,85 @@ try {
   await row('From the archive').getByText('123', { exact: true }).waitFor();
   await row('From the archive').getByText('82.5%', { exact: true }).waitFor();
   await row('On location').getByText('Short', { exact: true }).waitFor();
-  assert.equal(await row('On location').getByRole('link').getAttribute('href'), short);
+  assert.equal(await row('On location').getByRole('link', { name: /Watch/ }).getAttribute('href'), short);
   await total('3 hr');
   await total(56); // Likes
   await total(30); // Comments
+  assert.equal(await allFormats.getAttribute('aria-pressed'), 'true');
+  assert.match(await insights.innerText(), /18.5% of 151 reported views/);
+  assert.equal(await insights.getByText('What’s working').count(), 0);
+  await shorts.click();
+  assert.equal(await rows.count(), 1);
+  await total('30 min');
+  assert.equal(await row('On location').getByRole('link', { name: /YouTube Studio/ }).getAttribute('href'),
+    'https://studio.youtube.com/video/short000001/comments');
+  assert.equal(await row('From the archive').count(), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+  const original = report.videos[1];
+  report.videos.push(
+    { ...original, youtube_video_id: 'short000002', title: 'Greenhouse tour', project_format: 'short', total_views: 381, seven_day_views: 190, seven_day_watch_minutes: 78, latest_retention_pct: 81, comments: 0 },
+    { ...original, youtube_video_id: 'short000003', title: 'Seed starts', project_format: 'short', total_views: 152, seven_day_views: 100, seven_day_watch_minutes: 42, latest_retention_pct: 64, comments: null },
+    { ...original, youtube_video_id: 'other000001', title: 'Format pending', total_views: 9, seven_day_views: null, seven_day_watch_minutes: null, latest_retention_pct: null, comments: null },
+  );
+  await refresh.click();
+  await total(672);
+  assert.equal(await shorts.getAttribute('aria-pressed'), 'true');
+  assert.equal(await rows.count(), 3);
+  await total(318);
+  await total('2.5 hr');
+  assert.match(await insights.innerText(), /Greenhouse tour earned 190 views/);
+  assert.match(await insights.innerText(), /On location averaged 44.0% viewed/);
+  assert.match(await insights.innerText(), /64.0% median across 3 Shorts/);
+  assert.equal(await row('Seed starts').getByRole('link', { name: /YouTube Studio/ }).count(), 0);
+  const mobileComment = await row('On location').getByRole('link', { name: /YouTube Studio/ }).boundingBox();
+  assert.ok(mobileComment && mobileComment.x >= 0 && mobileComment.x + mobileComment.width <= 390);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (process.env.YOUTUBE_PREVIEW_DIR) {
+    await page.screenshot({ path: process.env.YOUTUBE_PREVIEW_DIR + '/shorts-mobile.png', fullPage: true });
+  }
+  await comments.check();
+  assert.equal(await rows.count(), 1);
+  await total(672); // Comment filtering only narrows the table.
+  await videos.click();
+  assert.equal(await comments.isChecked(), false);
+  assert.equal(await rows.count(), 1);
+  assert.equal(await row('From the archive').getByRole('link', { name: /YouTube Studio/ }).getAttribute('href'),
+    'https://studio.youtube.com/video/older000001/comments');
+  await allFormats.click();
+  assert.equal(await rows.count(), 5);
+  await page.getByText(/1 unclassified/i).waitFor();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await source.selectOption('all');
+  await page.getByRole('button', { name: 'Compare videos and Shorts' }).click();
+  assert.equal(await source.inputValue(), 'project');
+  assert.equal(await allFormats.getAttribute('aria-pressed'), 'true');
+  if (process.env.YOUTUBE_PREVIEW_DIR) {
+    await page.screenshot({ path: process.env.YOUTUBE_PREVIEW_DIR + '/channel-insights.png', fullPage: true });
+  }
+  report.videos = [report.videos[0]];
+  await refresh.click();
+  await rows.first().waitFor();
+  await page.getByRole('button', { name: /^Shorts 0/ }).click();
+  await page.getByText('No Shorts', { exact: true }).waitFor();
+  assert.equal(await insights.count(), 0);
+  await videos.click();
+  assert.equal(await rows.count(), 1);
+  report.videos[0].comments = 0;
+  await refresh.click();
+  await comments.check();
+  await page.getByText('No reported comments for this selection.').waitFor();
+  assert.equal(await rows.count(), 0);
+  await comments.uncheck();
+  assert.equal(await rows.count(), 1);
+  // A shared release with missing Analytics must not inherit the daily release's metrics in the project view.
+  report.videos.push({ ...original, youtube_video_id: 'shared00001', title: 'Shared release', project_format: 'video',
+    seven_day_views: null, seven_day_watch_minutes: null, latest_retention_pct: null, comments: null });
+  await refresh.click();
+  await row('Shared release').waitFor();
+  assert.equal(await row('Shared release').getByText('40.0%').count(), 0);
+  assert.equal(await row('Shared release').getByRole('link', { name: /YouTube Studio/ }).count(), 0);
+  assert.match(await insights.innerText(), /1 of 2 uploads/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.deepEqual(errors, []);
 } finally {
