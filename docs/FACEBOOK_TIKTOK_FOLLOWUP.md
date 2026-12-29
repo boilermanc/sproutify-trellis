@@ -21,21 +21,19 @@ merely permitted the string.
 
 ---
 
-## A. Facebook — do this first (~5 minutes)
+## A. Facebook Page publisher
 
-You already imported `B4-facebook-publisher-v1.json`. **Re-import it** — I found a bug in my
-own builder afterwards: the page-token node was missing the Graph API base and would have
-requested a bare page id as a URL. Fixed in commit `2453eed`.
+B4's **Resolve Page Token** node asks n8n for a full text response. The
+**Choose Page Token** node accepts the exchanged Page token under either
+`body` or `data`, preferring `body` when both are available. A missing or malformed
+exchange response falls back to the stored token. The workflow stops when
+neither supplies a usable token.
 
-1. n8n → **Trellis: Facebook Page Publisher (Text, Photo & Multi-Photo)** → delete or overwrite.
-2. Import the current `n8n-blueprints/B4-facebook-publisher-v1.json` from the repo.
-3. **Re-attach credentials — this is the step that bit us twice tonight:**
-   - `Fetch Facebook Credentials` → Header Auth credential (`apikey` = Hub service_role key).
-     n8n links credentials *by name*, so every import arrives dangling. The symptom is n8n's
-     own generic **`Credentials not found`**, thrown before any node logic runs — indistinguishable
-     from a real missing credential.
-   - `Log Marketing Event` → the `Sproutify Trellis` Supabase credential.
-4. **Activate** the workflow.
+Run `node --test tests/facebook-page-token.test.mjs` to exercise the exported
+code offline. The export is inactive. Merging this file does not update n8n.
+For an approved rollout, compare the installed B4 with the export, save the
+current workflow for rollback, preserve the existing credential bindings and
+verify the intended Page. Only run a live publishing test with explicit approval.
 
 ### Then test it
 Creative Studio → any approved Rejoice or ATL job → **Publish** → tick **Facebook** → Confirm.
