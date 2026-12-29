@@ -100,12 +100,26 @@ For release, use the owning ATL repository to apply the migration that adds
 `public.trellis_count_completed_signups(p_start_at, p_end_at)` to the ATL production
 project. Deploy `business-overview-counts` to the Trellis Hub ahead of the
 frontend. The function uses the existing server-only `ATL_SPOKE_SERVICE_KEY`
-and checks the active ATL project binding. For Rejoice, Once Upon A Drawing, and Pera Home,
+and checks the active ATL project binding. For Rejoice and Once Upon A Drawing,
 apply the `trellis_count_completed_signups` migration from the owning repository
 before deploying the Hub function. Each uses its existing encrypted server-side
-spoke credential and an active connection to its own project. Pera Home also
-requires the Trellis branch and brand setup migration and a signup-only spoke
-connection with no profile table mappings.
+spoke credential and an active connection to its own project.
+
+Pera Home runs the count function inside its own project. Apply the reviewed
+Pera Home signup migration and deploy its `trellis-signups` endpoint. Set the
+same dedicated `PERA_HOME_TRELLIS_COUNT_SECRET` in both Edge Function secret
+stores. Generate 32 random bytes once, encoded as exactly 64 lowercase
+hexadecimal characters. For example, capture the output of `openssl rand -hex 32`
+directly into your secret manager without logging it. Keep Pera's database
+credentials in Pera. Deploy the Hub functions
+`business-overview-counts`, `system-health` and `spoke-query` before linking
+the active `pera-home` branch to its existing project URL. The connection must
+have an empty table list and no saved API key. Do not use the customer table
+discovery wizard. Both health and connection tests probe a one-minute signup
+interval without returning the count. Verify that System Health reports Pera
+Home as reachable. If it fails, check the secret format and both deployments.
+Run `node --test tests/pera-home-signups.test.mjs tests/pera-home-spoke-query.test.mjs`.
+
 Before releasing the frontend, compare each response with an aggregate query
 from its source over the same cutoff and verify access with an assigned staff
 account and a user outside the branch. For Rekkrd, compare the distinct account

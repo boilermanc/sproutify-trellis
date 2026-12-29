@@ -1,5 +1,8 @@
 import { isRekkrdConnection, countCollectionRecords } from "../_shared/rekkrd-profile-metrics.mjs";
 import { requireInternalUser } from "../_shared/sweetwater-internal-guard.ts";
+import { checkPeraHomeSignups, isPeraHost } from "../_shared/pera-home.mjs";
+import { ORG_ID, requireTrellisUser } from "../_shared/posthog.ts";
+import { findReportingBranch } from "../_shared/reporting-branch.ts";
 // Trellis: Spoke Query proxy
 // Runs all federated reads against external "spoke" Supabase databases
 // SERVER-SIDE so a spoke's key never has to live in the browser or be
@@ -142,14 +145,37 @@ async function fetchAllRows(client: any, table: string, select: string, orderCol
   return { rows: all, error: null as string | null };
 }
 
+async function testPeraSignups(req: Request, hub: any, conn: any) {
+  const failed = () => json({ success: false, error: "Pera Home signup check unavailable" });
+  try {
+    if (conn.organization_id !== ORG_ID) return failed();
+    const actor = await requireTrellisUser(req);
+    if (actor instanceof Response) return actor;
+    const { data, error } = await hub.from("branches").select("id")
+      .eq("slug", "pera-home").eq("is_active", true).eq("spoke_connection_id", conn.id).maybeSingle();
+    if (error || !data) return failed();
+    const branch = await findReportingBranch(actor, data.id);
+    if (branch?.slug !== "pera-home" || branch.spoke_connection_id !== conn.id) {
+      return json({ success: false, error: "Branch access required" }, 403);
+    }
+    const result = await checkPeraHomeSignups(hub, conn, Deno.env.get("PERA_HOME_TRELLIS_COUNT_SECRET"));
+    return result.status === "ok" ? json({ success: true }) : failed();
+  } catch {
+    return failed();
+  }
+}
+
 // Resolve a saved connection + its decrypted key (RUNTIME ops).
 async function resolveConnection(hub: any, connectionId: string) {
   const { data: conn, error: connErr } = await hub
     .from("spoke_connections")
-    .select("id, name, supabase_url, tables, status")
+    .select("id, name, organization_id, supabase_url, tables, status")
     .eq("id", connectionId)
     .single();
   if (connErr || !conn) return { error: "Connection not found" as string };
+  if (isPeraHost(conn.supabase_url)) {
+    return { error: "Pera Home only supports signup checks", signupOnly: conn };
+  }
 
   const { data: key, error: keyErr } = await hub
     .rpc("get_spoke_connection_key", { p_connection_id: connectionId });
@@ -172,6 +198,9 @@ Deno.serve(async (req: Request) => {
 
   const op = body?.op;
   if (!op) return json({ error: "op is required" }, 400);
+  if (isPeraHost(body.supabase_url)) {
+    return json({ success: false, error: "Use the saved Pera Home signup connection" }, 400);
+  }
 
   try {
     // ── test: SETUP (url+key) OR RUNTIME (connection_id, decrypt) ─────
@@ -183,6 +212,12 @@ Deno.serve(async (req: Request) => {
       if (body.connection_id) {
         const hub = createClient(HUB_URL, SERVICE_KEY);
         const resolved = await resolveConnection(hub, body.connection_id);
+        if ("signupOnly" in resolved) {
+          if (Object.keys(body).some(field => field !== "op" && field !== "connection_id")) {
+            return json({ success: false, error: "Pera Home accepts the connection ID only" }, 400);
+          }
+          return await testPeraSignups(req, hub, resolved.signupOnly);
+        }
         if ("error" in resolved) return json({ success: false, error: resolved.error });
         url = resolved.conn.supabase_url;
         key = resolved.key;

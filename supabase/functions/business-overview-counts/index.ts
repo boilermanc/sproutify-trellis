@@ -3,6 +3,7 @@ import { ORG_ID, adminClient, cors, decryptSecret, requireTrellisUser, rowObject
 import { createBusinessOverviewCountsHandler } from "./handler.mjs";
 import { normalizeRekkrdSignupCount, rekkrdSignupQuery } from "./rekkrd-signups.mjs";
 import { countFrontageSignups } from "./frontage-signups.mjs";
+import { countPeraHomeSignups } from "../_shared/pera-home.mjs";
 import { findReportingBranch } from "../_shared/reporting-branch.ts";
 
 type CountBranch = { id: string; slug: string; spoke_connection_id: string | null };
@@ -10,7 +11,6 @@ type CountBranch = { id: string; slug: string; spoke_connection_id: string | nul
 const atlUrl = "https://povudgtvzggnxwgtjexa.supabase.co";
 const rejoiceUrl = "https://btjttjjmmebwwouuwvmh.supabase.co";
 const onceUponADrawingUrl = "https://cdhymstkzhlxcucbzipr.supabase.co";
-const peraHomeUrl = "https://rzxrsdgqmaxuozuksrlw.supabase.co";
 const rekkrdPosthogHost = "https://us.posthog.com";
 const rekkrdPosthogProject = "605974";
 
@@ -78,7 +78,7 @@ Deno.serve(createBusinessOverviewCountsHandler({
       return countSpokeSignups(branch, onceUponADrawingUrl, startAt, endAt);
     },
     "pera-home"(branch: CountBranch, startAt: string, endAt: string) {
-      return countSpokeSignups(branch, peraHomeUrl, startAt, endAt);
+      return countPeraHomeSignups(adminClient(), ORG_ID, branch, startAt, endAt, Deno.env.get("PERA_HOME_TRELLIS_COUNT_SECRET"));
     },
     frontageiq(_branch: CountBranch, startAt: string, endAt: string) {
       return countFrontageSignups(startAt, endAt, Deno.env.get("FRONTAGEIQ_TRELLIS_COUNT_SECRET"));
