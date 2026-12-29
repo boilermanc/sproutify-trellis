@@ -28,7 +28,7 @@ export default function FrontageLeads() {
       const { data, error } = await supabase.functions.invoke<ReviewPage>('frontageiq-inbound-leads', { body: { offset } });
       if (!live) return;
       if (error?.context?.status === 403) {
-        setError('This inbox requires an active Trellis owner or admin account with the same verified email as a FrontageIQ support admin.');
+        setError('This inbox requires an active Trellis owner or admin account linked to a verified FrontageIQ support admin.');
       } else if (error || !data || !Array.isArray(data.leads) || typeof data.hasMore !== 'boolean') {
         setError('The parcel review feed is unavailable. Check the FrontageIQ support inbox for requests.');
       } else {

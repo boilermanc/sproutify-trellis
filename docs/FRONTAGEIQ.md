@@ -6,7 +6,9 @@
 
 **Audience → Leads → FrontageIQ** reads historical and new parcel review requests from the [FrontageIQ support inbox](https://frontageiq.com/admin/). The source identifies the Parcel Data topic and the review form's complete message header. A manually submitted ticket with the same format also matches. General support questions, accounts, demo activity and private staff notes stay out of Leads. Manage status on FrontageIQ and refresh Leads to see updates.
 
-The signed-in user needs an active Trellis owner or admin role, an active FrontageIQ branch, and a verified email matching a current FrontageIQ support administrator. The backend derives that address from authentication. Only the page offset comes from the browser. Requests return at most 25 records and the frontend distinguishes denial or a failed read from an empty inbox.
+The signed-in user needs an active Trellis owner or admin role and an active FrontageIQ branch. By default their verified email must match a current FrontageIQ support administrator. Only the page offset comes from the browser. Requests return at most 25 records and the frontend distinguishes denial or a failed read from an empty inbox.
+
+One explicitly approved Trellis owner can use a different verified email. Deploy the FrontageIQ function with support for `operatorId` first. In the Trellis server secret store only, set `FRONTAGEIQ_TRELLIS_OWNER_BINDING` to a JSON object with `ownerId` and `ownerEmail` from the approved Trellis Auth account and `operatorId` and `operatorEmail` from the approved FrontageIQ Auth account. Use the Auth UUIDs and verified addresses. Keep the values out of source control and logs. The proxy checks the active owner and the source checks the linked administrator on every page. This grants read access to parcel reviews only. Removing the binding restores the default email check without changing either account.
 
 ### Release and verification
 

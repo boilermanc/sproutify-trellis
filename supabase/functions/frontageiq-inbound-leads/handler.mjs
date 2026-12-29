@@ -25,7 +25,24 @@ function reviewPage(page) {
   return { leads, hasMore: page.hasMore };
 }
 
-export function createFrontageLeadsHandler({ getHub, getSecret, fetchImpl = fetch }) {
+// A link belongs to one verified owner. Other accounts always use their own verified email.
+function sourceOperator(user, role, getOwnerBinding) {
+  const operatorEmail = user.email.toLowerCase();
+  const raw = role === 'owner' && getOwnerBinding?.();
+  if (!raw) return { operatorEmail };
+  const binding = JSON.parse(raw);
+  if (!binding || typeof binding.ownerId !== 'string' || !uuid.test(binding.ownerId)
+    || !emailAddress(binding.ownerEmail) || typeof binding.operatorId !== 'string'
+    || !uuid.test(binding.operatorId) || !emailAddress(binding.operatorEmail)) {
+    throw new Error('Invalid FrontageIQ owner binding');
+  }
+  if (user.id !== binding.ownerId || operatorEmail !== binding.ownerEmail.toLowerCase()) {
+    return { operatorEmail };
+  }
+  return { operatorId: binding.operatorId, operatorEmail: binding.operatorEmail.toLowerCase() };
+}
+
+export function createFrontageLeadsHandler({ getHub, getSecret, getOwnerBinding, fetchImpl = fetch }) {
   return async request => {
     const headers = new Headers({ 'Cache-Control': 'no-store', Vary: 'Origin' });
     const fail = (status, error) => Response.json({ error }, { status, headers });
@@ -50,21 +67,22 @@ export function createFrontageLeadsHandler({ getHub, getSecret, fetchImpl = fetc
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000 || offset % pageSize !== 0
       || Object.keys(body).length !== 1) return fail(400, 'Invalid page.');
 
-    let operatorEmail;
+    let source;
     try {
       const hub = getHub();
       // Resolve the caller's current verified Auth identity, never a profile or client-supplied email.
       const { data, error } = await hub.auth.getUser(token);
       const user = data?.user;
       if (error || !user?.id) return fail(401, 'Sign in to view leads.');
-      if (user.is_anonymous || !user.email_confirmed_at || !emailAddress(user.email)) return denied();
+      if (user.is_anonymous || !user.email_confirmed_at || !emailAddress(user.email) || user.deleted_at
+        || (user.banned_until && !(Date.parse(user.banned_until) <= Date.now()))) return denied();
       const operator = await hub.from('trellis_users').select('role,status').eq('auth_user_id', user.id).maybeSingle();
       if (operator.error) return unavailable();
       if (operator.data?.status !== 'active' || !['owner', 'admin'].includes(operator.data.role)) return denied();
       const branch = await hub.from('branches').select('slug,is_active').eq('slug', 'frontageiq').maybeSingle();
       if (branch.error) return unavailable();
       if (branch.data?.slug !== 'frontageiq' || branch.data.is_active !== true) return denied();
-      operatorEmail = user.email.toLowerCase();
+      source = sourceOperator(user, operator.data.role, getOwnerBinding);
     } catch {
       return unavailable();
     }
@@ -76,7 +94,7 @@ export function createFrontageLeadsHandler({ getHub, getSecret, fetchImpl = fetc
       const response = await fetchImpl(endpoint, {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ offset, operatorEmail }),
+        body: JSON.stringify({ offset, ...source }),
         redirect: 'error',
         signal: AbortSignal.timeout(8_000),
       });

@@ -38,6 +38,7 @@ function fixture(overrides = {}) {
       },
     }),
     getSecret: () => settings.secret,
+    getOwnerBinding: () => settings.binding,
     fetchImpl: async (url, init) => {
       calls.push(['source', url, init]);
       return settings.source();
@@ -73,6 +74,61 @@ test('the verified operator and dedicated credential reach only the fixed source
   assert.deepEqual(JSON.parse(init.body), { offset: 25, operatorEmail: 'admin@example.org' });
   assert.equal(init.redirect, 'error');
   assert.ok(init.signal instanceof AbortSignal);
+});
+
+const link = {
+  ownerId: '11111111-1111-4111-8111-111111111111', ownerEmail: 'owner@example.org',
+  operatorId: '22222222-2222-4222-8222-222222222222', operatorEmail: 'support@example.org',
+};
+const linked = {
+  binding: JSON.stringify(link),
+  user: { ...user, id: link.ownerId, email: 'Owner@example.org' },
+  operator: { ...operator, role: 'owner' },
+};
+
+test('only the pinned active owner can use a different FrontageIQ identity, and revocation takes effect immediately', async () => {
+  const { post, calls } = fixture(linked);
+  const result = await post({ offset: 25 }, { 'x-operator-id': user.id });
+  assert.equal(result.status, 200);
+  assert.deepEqual(JSON.parse(calls.at(-1)[2].body), {
+    offset: 25, operatorId: link.operatorId, operatorEmail: link.operatorEmail,
+  });
+  assert.doesNotMatch(await result.text(), /example.org|operatorId|ownerId/);
+  const revoked = fixture({ ...linked, source: () => new Response(null, { status: 403 }) });
+  assert.equal((await revoked.post()).status, 403);
+  assert.equal((await post({ offset: 0, operatorId: link.operatorId })).status, 400);
+});
+
+test('a role change, different account, changed email or removed binding never delegates access', async () => {
+  for (const options of [
+    { operator }, { binding: undefined },
+    { user: { ...linked.user, email: 'new@example.org' } },
+    { user: { ...linked.user, id: '33333333-3333-4333-8333-333333333333' } },
+  ]) {
+    const settings = { ...linked, ...options };
+    const { post, calls } = fixture(settings);
+    await post();
+    assert.deepEqual(JSON.parse(calls.at(-1)[2].body), {
+      offset: 0, operatorEmail: settings.user.email.toLowerCase(),
+    });
+  }
+});
+
+test('unverified or suspended owners and invalid private configuration never reach the source', async () => {
+  for (const [options, status] of [
+    [{ user: { ...linked.user, email_confirmed_at: null } }, 403],
+    [{ user: { ...linked.user, deleted_at: '2026-01-01' } }, 403],
+    [{ user: { ...linked.user, banned_until: '2999-01-01' } }, 403],
+    [{ operator: { ...linked.operator, status: 'suspended' } }, 403],
+    [{ binding: 'invalid' }, 503],
+    ...Object.keys(link).map(key => [{ binding: JSON.stringify({ ...link, [key]: 'invalid' }) }, 503]),
+  ]) {
+    const { post, calls } = fixture({ ...linked, ...options });
+    const result = await post();
+    assert.equal(result.status, status);
+    assert.ok(!calls.some(([call]) => call === 'source'));
+    assert.doesNotMatch(await result.text(), /example.org|operatorId|ownerId/);
+  }
 });
 
 test('CORS, methods, authentication header and the page-only request contract are enforced before lookup', async () => {

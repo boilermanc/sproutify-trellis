@@ -160,7 +160,7 @@ try {
   for (const code of [403,503]) {
     frontageError = code;
     await page.getByRole('button',{name:'Refresh',exact:true}).click();
-    await page.getByText(code === 403 ? /same verified email/ : /feed is unavailable/).waitFor();
+    await page.getByText(code === 403 ? /linked to a verified FrontageIQ support admin/ : /feed is unavailable/).waitFor();
     assert.equal(await page.getByText(/No parcel review requests|Sam Builder/).count(),0);
   }
   allowed = false;
