@@ -8,7 +8,7 @@ import {
   Plus, Trash2, RotateCcw, Unplug, Clock, Settings2, Youtube
 } from 'lucide-react';
 import { Branch, SocialPlatform, SocialConnectionStatus, BranchSocialAccountsMap } from '../types';
-import { saveAppCredentials, openSocialOAuthPopup, checkConnections, disconnectPlatform, testConnection } from '../services/socialService';
+import { saveAppCredentials, openSocialOAuthPopup, checkConnections, disconnectPlatform, testConnection, canCheckMetaIdentity } from '../services/socialService';
 import MetaConnectionSetup from '../components/MetaConnectionSetup';
 
 // ——— Types ————————————————————————————————————————————————
@@ -22,6 +22,47 @@ const managedMetaPages = new Map([
   ['frontageiq', 'Frontage IQ'], ['247-morning-brief', '24/7 Morning Brief'],
   ['sweetwater-technology', 'Sweetwater Technology'], ['pera', 'Pera'],
 ]);
+
+export function RejoiceIdentityCheck({ allowed, branch, platform, rows }: {
+  allowed: boolean;
+  branch: Pick<Branch, 'id' | 'slug' | 'is_active'>;
+  platform: 'facebook' | 'instagram';
+  rows: SocialConnectionStatus[];
+}) {
+  const [status, setStatus] = useState<'idle' | 'checking' | 'verified' | 'failed'>('idle');
+  const row = rows[0];
+  if (!allowed || !branch.is_active || branch.slug !== 'rejoice' || !branch.id ||
+      rows.length !== 1 || row.platform !== platform || !row.is_connected ||
+      !row.credential_id || row.branch_social_account_id || !/^[1-9]\d{0,29}$/.test(row.platform_user_id ?? '')) return null;
+
+  const label = platform === 'facebook' ? 'Facebook Page' : 'Instagram account';
+  const check = async () => {
+    if (status === 'checking') return;
+    setStatus('checking');
+    try {
+      const result = await testConnection(branch.id, platform);
+      setStatus(result.ok === true ? 'verified' : 'failed');
+    } catch {
+      setStatus('failed');
+    }
+  };
+
+  return (
+    <div className="w-full space-y-2">
+      <button type="button" onClick={check} disabled={status === 'checking'}
+        aria-label={`Check Rejoice ${label} identity`}
+        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-60">
+        {status === 'checking' ? <Loader2 aria-hidden size={16} className="animate-spin" /> : <ShieldCheck aria-hidden size={16} />}
+        {status === 'checking' ? 'Checking…' : 'Check identity'}
+      </button>
+      <p role="status" className={`text-xs font-medium ${status === 'failed' ? 'text-red-700' : status === 'verified' ? 'text-emerald-800' : 'text-slate-600'}`}>
+        {status === 'verified' ? `Rejoice ${label} verified. Publishing access is untested.`
+          : status === 'failed' ? `Could not verify the Rejoice ${label}. Keep Page approvals paused.`
+          : status === 'checking' ? `Checking the saved ${label} with Meta…` : 'Read-only check of the saved account. No posts or permission changes.'}
+      </p>
+    </div>
+  );
+}
 
 interface WizardStep {
   id: string;
@@ -683,6 +724,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
   const [mode, setMode] = useState<'manage' | 'wizard'>('manage');
   const [allConnections, setAllConnections] = useState<Record<string, SocialConnectionStatus[]>>({});
   const [loadingConnections, setLoadingConnections] = useState(false);
+  const [metaCheckAllowed, setMetaCheckAllowed] = useState(false);
   const [disconnectingKey, setDisconnectingKey] = useState<string | null>(null);
   const [testState, setTestState] = useState<Record<string, { loading?: boolean; ok?: boolean; username?: string; error?: string }>>({});
 
@@ -790,6 +832,16 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
   useEffect(() => {
     if (mode === 'manage') loadAllConnections();
   }, [mode, loadAllConnections]);
+
+  const hasRejoice = activeBranches.some(b => b.slug === 'rejoice');
+  useEffect(() => {
+    let current = true;
+    setMetaCheckAllowed(false);
+    if (hasRejoice && mode === 'manage') {
+      void canCheckMetaIdentity().then(allowed => { if (current) setMetaCheckAllowed(allowed); });
+    }
+    return () => { current = false; };
+  }, [hasRejoice, mode]);
 
   const backToManage = () => {
     setSelectedPlatform(null);
@@ -933,7 +985,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                         const legacy = conns.filter(c => c.platform === p);
                         const pageName = managedMetaPages.get(b.slug);
                         return (
-                          <div key={p} className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                          <div key={`${p}:${legacy[0]?.credential_id}:${legacy[0]?.platform_user_id}`} className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
                             <div className={`rounded-lg border border-slate-200 bg-white p-2 ${cfg.color}`}><Icon size={16} /></div>
                             <div className="min-w-0 flex-1 basis-32">
                               <p className="text-sm font-black text-slate-800">{cfg.name}</p>
@@ -943,6 +995,8 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                               </p>)}
                               <p className="text-xs text-slate-600">{pageName ? `Managed Page · ${pageName}` : 'Outside current identity setup'}</p>
                             </div>
+                            {!loadingConnections &&
+                              <RejoiceIdentityCheck allowed={metaCheckAllowed} branch={b} platform={p} rows={legacy} />}
                             {pageName && <button type="button" onClick={() => setupConnection(b.id, p)}
                               aria-label={`${b.name} · ${cfg.name} identity setup`}
                               className="min-h-11 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-emerald-700">

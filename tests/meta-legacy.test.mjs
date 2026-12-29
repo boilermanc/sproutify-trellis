@@ -126,6 +126,36 @@ test('legacy credential reads require a verified actor and an active, authorized
   assert.equal(tester.rpc.length, 0);
 });
 
+test('admin identity checks work independently of the Facebook reporting fields', async () => {
+  for (const role of ['admin', 'owner']) {
+    const f = fixture('test-social-connection', { role });
+    assert.equal((await f.call()).ok, true);
+    assert.equal(f.reads.length, 1);
+    assert.match(f.reads[0].url, /\/me\?fields=id,name$/);
+    assert.equal(f.rpc[0].params.p_branch_id, branch);
+    assert.equal(f.rpc[0].params.p_platform, 'facebook');
+  }
+});
+
+test('the legacy Meta check control requires an explicit administrator result', async () => {
+  for (const [response, expected] of [
+    [{ data: true }, true], [{ data: false }, false], [{ data: 'true' }, false],
+    [{ data: true, error: { message: 'denied' } }, false], [null, false],
+  ]) {
+    const calls = [];
+    const api = load('services/socialService.ts', {
+      '../lib/supabase': { supabase: { rpc: async name => {
+        calls.push(name);
+        if (!response) throw Error('Offline');
+        return response;
+      } } },
+      '../constants': { WEBHOOK_SPECS: {} },
+    });
+    assert.equal(await api.canCheckMetaIdentity(), expected);
+    assert.deepEqual(calls, ['is_trellis_admin']);
+  }
+});
+
 test('assigned reporting staff and the S4 service bearer retain verified read-only insights', async () => {
   for (const bearer of ['fixture-user', 'fixture-worker']) {
     const f = fixture('meta-insights', {

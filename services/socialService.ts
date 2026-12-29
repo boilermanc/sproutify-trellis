@@ -111,6 +111,16 @@ export async function checkConnections(branchId: string): Promise<{
   return { success: true, connections };
 }
 
+// Visibility only. test-social-connection checks staff and branch access again.
+export async function canCheckMetaIdentity(): Promise<boolean> {
+  try {
+    const { data, error } = await supabase.rpc('is_trellis_admin');
+    return !error && data === true;
+  } catch {
+    return false;
+  }
+}
+
 // ─── 2b. testConnection ─────────────────────────────────────────────
 // Calls the test-social-connection Edge Function, which makes one minimal
 // authenticated API call using the branch's stored token. Returns whether the
