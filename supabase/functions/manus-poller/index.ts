@@ -1,3 +1,4 @@
+import { requireScheduledWorkerUser } from "../_shared/scheduled-worker-guard.ts";
 // Trellis: Manus deep-dive poller
 //
 // Cron-invoked worker (via run_manus_poller_tick + pg_cron) that advances
@@ -84,7 +85,9 @@ async function manusGet(path: string, key: string): Promise<{ ok: boolean; statu
   return { ok: resp.ok, status: resp.status, body };
 }
 
-Deno.serve(async () => {
+Deno.serve(async (req: Request) => {
+  const swDenied = await requireScheduledWorkerUser(req);
+  if (swDenied) return swDenied;
   const db = createClient(HUB_URL, SERVICE_KEY);
 
   const { data: secret } = await db

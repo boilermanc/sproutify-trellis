@@ -1,3 +1,4 @@
+import { requireInternalUser } from "../_shared/sweetwater-internal-guard.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -55,6 +56,8 @@ async function requestTranscription(audio: Blob, job: any, apiKey: string, model
 }
 
 Deno.serve(async (request: Request) => {
+  const swDenied = await requireInternalUser(request);
+  if (swDenied) return swDenied;
   if (request.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const authorization = request.headers.get("Authorization") || "";

@@ -1,3 +1,4 @@
+import { requireInternalUser } from "../_shared/sweetwater-internal-guard.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -29,6 +30,8 @@ function distributeRuntime(totalSeconds: number, count: number): number[] {
 }
 
 Deno.serve(async (req) => {
+  const swDenied = await requireInternalUser(req);
+  if (swDenied) return swDenied;
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const auth = req.headers.get("Authorization"); if (!auth) return json({ error: "Authentication required" }, 401);
   const client = createClient(URL, Deno.env.get("SUPABASE_ANON_KEY")!, { global: { headers: { Authorization: auth } } });

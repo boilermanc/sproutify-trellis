@@ -1,3 +1,4 @@
+import { requireInternalUser } from "../_shared/sweetwater-internal-guard.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -30,6 +31,8 @@ async function upload(supabase: any, path: string, bytes: Uint8Array): Promise<s
 }
 
 Deno.serve(async (req: Request) => {
+  const swDenied = await requireInternalUser(req);
+  if (swDenied) return swDenied;
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ ok: true });
   const body = await req.json().catch(() => ({}));
