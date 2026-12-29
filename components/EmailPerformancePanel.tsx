@@ -22,9 +22,9 @@ import { CampaignRecipientsModal } from './CampaignRecipientsModal';
 import { LinkClickSummaryModal } from './LinkClickSummaryModal';
 import { SuppressionListModal } from './SuppressionListModal';
 import EmailEngagementCohorts from './EmailEngagementCohorts';
+import { campaignTotals, emailRate } from '../services/emailEngagementSummary';
 import { BranchInfo, EnrichedProfile } from '../types';
 
-const pct = (num: number, den: number) => (den > 0 ? Math.round((num / den) * 100) : 0);
 const CAMPAIGNS_PER_PAGE = 10;
 const fmtDate = (iso: string | null) => {
   if (!iso) return '—';
@@ -119,21 +119,11 @@ const EmailBranchReport: React.FC<{ branch: BranchInfo | null; profiles: Enriche
     return () => { cancelled = true; };
   }, [branchSlug, branchName]);
 
-  const recent = useMemo(() => (stats ?? [])
-    .filter((row) => row.launched_at && row.campaign_subject)
-    .slice(0, 5)
-    .map((row) => ({ id: row.campaign_id, subject: row.campaign_subject })), [stats]);
-
-  const totals = useMemo(() => {
-    return (stats ?? []).reduce(
-      (acc, r) => {
-        acc.sent += r.sent; acc.delivered += r.delivered; acc.opened += r.opened;
-        acc.clicked += r.clicked; acc.bounced += r.bounced; acc.complained += r.complained;
-        return acc;
-      },
-      { sent: 0, delivered: 0, opened: 0, clicked: 0, bounced: 0, complained: 0 },
-    );
-  }, [stats]);
+  const launches = useMemo(() => (stats ?? []).filter((row) => row.launched_at && row.campaign_subject), [stats]);
+  const totals = useMemo(() => campaignTotals(stats ?? []), [stats]);
+  const suppressedAddresses = useMemo(() => new Set(
+    suppressions?.map((row) => row.email.trim().toLowerCase())
+  ).size, [suppressions]);
 
   const filteredStats = useMemo(() => {
     if (!stats) return [];
@@ -160,12 +150,17 @@ const EmailBranchReport: React.FC<{ branch: BranchInfo | null; profiles: Enriche
   return (
     <>
       {branch ? (
-        <EmailEngagementCohorts campaigns={recent} branchSlug={branch.slug} profiles={profiles} />
+        <EmailEngagementCohorts launches={launches} branch={branch} profiles={profiles} />
       ) : (
         <p className="mb-5 text-xs text-slate-500">Select a branch to see its engagement cohorts.</p>
       )}
 
       <p className="mb-3 text-xs text-slate-500">
+        {suppressions && suppressions.length > suppressedAddresses && (
+          <strong className="text-slate-700">
+            {suppressions.length.toLocaleString()} records cover {suppressedAddresses.toLocaleString()} distinct addresses.{' '}
+          </strong>
+        )}
         {branch
           ? `Suppressions for ${branch.name} include branch opt-outs and global records linked to its campaign sends.`
           : 'All suppression records, including global records without a linked campaign.'}
@@ -182,7 +177,7 @@ const EmailBranchReport: React.FC<{ branch: BranchInfo | null; profiles: Enriche
             className="bg-slate-50 rounded-2xl p-4 text-center hover:bg-slate-100 transition cursor-pointer"
           >
             <p className="text-2xl font-black text-slate-700">{suppressions.length}</p>
-            <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-1 flex items-center justify-center gap-1"><ShieldOff size={11} /> Suppressed</p>
+            <p className="text-[9px] font-black uppercase tracking-widest text-slate-500 mt-1 flex items-center justify-center gap-1"><ShieldOff size={11} /> Suppression records</p>
           </button>
           <button
             type="button"
@@ -229,17 +224,17 @@ const EmailBranchReport: React.FC<{ branch: BranchInfo | null; profiles: Enriche
           <div className="grid sm:grid-cols-3 gap-3 mb-5">
             <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4 text-center">
               <p className="text-[9px] font-black uppercase tracking-widest text-emerald-500 flex items-center justify-center gap-1"><TrendingUp size={11} /> Tracked Open Rate</p>
-              <p className="text-2xl font-black text-emerald-600 mt-1">{pct(totals.opened, totals.delivered || totals.sent)}%</p>
+              <p className="text-2xl font-black text-emerald-600 mt-1">{emailRate(totals.opened, totals.delivered || totals.sent)}</p>
               <p className="text-xs text-slate-500">{totals.opened.toLocaleString()} of {(totals.delivered || totals.sent).toLocaleString()} {totals.delivered ? 'delivered' : 'sent'}</p>
             </div>
             <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-4 text-center">
               <p className="text-[9px] font-black uppercase tracking-widest text-blue-500 flex items-center justify-center gap-1"><MousePointerClick size={11} /> Click Rate</p>
-              <p className="text-2xl font-black text-blue-600 mt-1">{pct(totals.clicked, totals.delivered || totals.sent)}%</p>
+              <p className="text-2xl font-black text-blue-600 mt-1">{emailRate(totals.clicked, totals.delivered || totals.sent)}</p>
               <p className="text-xs text-slate-500">{totals.clicked.toLocaleString()} of {(totals.delivered || totals.sent).toLocaleString()} {totals.delivered ? 'delivered' : 'sent'}</p>
             </div>
             <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-4 text-center">
               <p className="text-[9px] font-black uppercase tracking-widest text-rose-500 flex items-center justify-center gap-1"><AlertTriangle size={11} /> Bounce Rate</p>
-              <p className="text-2xl font-black text-rose-600 mt-1">{pct(totals.bounced, totals.sent || totals.delivered)}%</p>
+              <p className="text-2xl font-black text-rose-600 mt-1">{emailRate(totals.bounced, totals.sent || totals.delivered)}</p>
               <p className="text-xs text-slate-500">{totals.bounced.toLocaleString()} of {(totals.sent || totals.delivered).toLocaleString()} {totals.sent ? 'sent' : 'delivered'}, including temporary bounces</p>
             </div>
           </div>
@@ -286,7 +281,7 @@ const EmailBranchReport: React.FC<{ branch: BranchInfo | null; profiles: Enriche
                     </td>
                     <td className="py-3 px-2 text-right text-xs text-slate-500">{r.sent}</td>
                     <td className="py-3 px-2 text-right text-xs text-slate-500">{r.delivered}</td>
-                    <td className="py-3 px-2 text-right text-xs font-bold text-emerald-600">{r.opened} <span className="text-slate-300 font-normal">({pct(r.opened, r.delivered || r.sent)}%)</span></td>
+                    <td className="py-3 px-2 text-right text-xs font-bold text-emerald-600">{r.opened} <span className="text-slate-400 font-normal">({emailRate(r.opened, r.delivered || r.sent)})</span></td>
                     <td className="py-3 px-2 text-right text-xs font-bold text-blue-600">
                       {r.clicked > 0 ? (
                         <button

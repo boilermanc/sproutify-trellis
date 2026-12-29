@@ -22,19 +22,30 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 ## Email performance
 
 Under **Reports → Email**, choose a branch to filter cohorts, suppressions,
-rates and campaign details together. Cohorts use up to five recent launches.
-The rates cover all campaigns in the selection. Subject search narrows only
-the table. Open and click rates use deliveries, and the bounce rate includes
-temporary and permanent bounces out of all sends.
+rates and campaign details together. The summary compares the latest three
+launches with the previous three, using smaller equal groups when there are
+fewer than six campaigns. Each reminder counts as its own send. Rates use
+the combined counts for each group, so larger campaigns carry more weight.
+The rate cards cover the full selection. Subject search narrows only the table.
+Open and click rates use deliveries. The bounce rate includes temporary,
+permanent and undetermined bounces out of all sends.
+
+Cohorts use up to five recent launches. Click counts exclude unsubscribe links.
+Orders use the selected branch’s order history after both tracked opens. A dash
+means no order history was available. The timing does not establish attribution.
 
 Suppression cards count records for the branch plus global records linked
 to its sends by Resend email ID. **All branches** also includes unattributed
-global records. The report filter never changes which addresses are blocked
+global records. A branch opt-out and a global block can apply to the same
+address, so the report distinguishes records from addresses when they differ.
+The report filter never changes which addresses are blocked
 from receiving mail.
 
 Run `node tests/email-performance-browser.mjs` with `STUDIO_TEST_URL` set to the
 local Vite URL and `PLAYWRIGHT_MODULE` pointing at Playwright's entry file.
-The desktop and mobile checks use simulated delivery data.
+The desktop and mobile checks use simulated recipients. Run
+`node --experimental-strip-types --test tests/email-engagement-summary.test.mjs`
+to verify the comparison windows and rate calculations.
 
 ## Business Overview signup and enrollment counts
 

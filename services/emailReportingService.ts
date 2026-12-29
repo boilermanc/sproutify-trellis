@@ -343,15 +343,20 @@ export async function fetchRecentCampaignEngagement(
         email: string;
         event_type: string;
         occurred_at: string;
+        link_url: string | null;
+        click_link: string | null;
       }>(
         'email_events',
-        'email,event_type,occurred_at',
-        (query) => query.eq('campaign_id', campaignId).in('event_type', ['delivered', 'opened', 'clicked']).abortSignal(signal),
+        'email,event_type,occurred_at,link_url,click_link:metadata->click->>link',
+        (query) => query.eq('campaign_id', campaignId).in('event_type', ['delivered', 'opened', 'clicked'])
+          .order('id').abortSignal(signal),
         'occurred_at',
       );
 
       const byEmail = new Map<string, CampaignEngagementRecipient>();
       for (const row of rows) {
+        // Match campaign_stats_by_id for both current and historical Resend links.
+        if (row.event_type === 'clicked' && /unsubscribe/i.test(row.link_url ?? row.click_link ?? '')) continue;
         const email = (row.email || '').trim().toLowerCase();
         if (!email) continue;
         const recipient = byEmail.get(email) || {
