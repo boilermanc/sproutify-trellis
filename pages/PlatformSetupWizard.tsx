@@ -519,8 +519,8 @@ const getTikTokSteps = (supabaseUrl: string): WizardStep[] => [
           </div>
         </div>
         <Callout type="warning">
-          <strong>Publishing is disabled.</strong> The current connection also requests <code>video.publish</code> and{' '}
-          <code>video.upload</code>. If you want read-only access, stop before authorizing those permissions.
+          <strong>Publishing is disabled.</strong> Approve only the two permissions above.
+          If TikTok asks to upload or publish videos, cancel the connection.
         </Callout>
       </div>
     ),

@@ -12,7 +12,9 @@ The first Home video is `https://www.tiktok.com/@sproutifytheapp/video/769843524
 
 Use Platform Setup to test the **owner** connection. Farm shares Home's credential. Do not reconnect Farm independently or duplicate rotating tokens. The probe compares the expected TikTok `open_id` and returns a display name. Both fields are available with `user.info.basic`. The separate `username` field requires `user.info.profile` and is excluded from the request. See [TikTok Get User Info](https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info).
 
-An identity check alone cannot confirm video access. Verify Display API access with a known public video and a successful metrics refresh. Video metrics require `video.list`. Existing OAuth defaults also request `video.publish` and `video.upload` for compatibility. Stop before granting those permissions if only read access is intended. Publishing remains disabled.
+New TikTok authorizations require exactly `user.info.basic` and `video.list`. Cancel if the consent screen asks to upload or publish. The callback checks the scopes returned by TikTok and requires matching account IDs from the token and profile before saving. Existing grants are unchanged. Publishing remains disabled.
+
+An identity check alone cannot confirm video access. Verify Display API access with a known public video and a successful metrics refresh once the account has a public post.
 
 Sources checked: [Query Videos](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-query), [List Videos](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-list).
 

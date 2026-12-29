@@ -102,8 +102,6 @@ const PLATFORM_CONFIGS: Record<string, PlatformOAuthConfig> = {
     defaultScopes: [
       "user.info.basic",
       "video.list",
-      "video.publish",
-      "video.upload",
     ],
     buildAuthUrl(appId, state, scopes) {
       // TikTok uses client_key, not client_id — the single most common integration bug.
@@ -481,6 +479,31 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      // TikTok lets users deny individual scopes. Only accept a complete read-only
+      // grant, including when a consent window predates the publishing lock.
+      let grantedScopes = config.defaultScopes;
+      if (platform === "tiktok") {
+        const scopes: string[] = typeof tokenData.scope === "string"
+          ? tokenData.scope.split(",").map((scope: string) => scope.trim())
+          : [];
+        if (scopes.length !== config.defaultScopes.length ||
+            !config.defaultScopes.every((scope) => scopes.includes(scope))) {
+          return errorPage(
+            "TikTok Permissions",
+            "Trellis needs only basic profile and public video access. No connection was saved. Start again from Platform Setup."
+          );
+        }
+        // The credential upsert preserves an old refresh token when passed null.
+        // Never pair a new read-only grant with an earlier, potentially wider one.
+        if (typeof tokens.refresh_token !== "string" || !tokens.refresh_token.trim()) {
+          return errorPage(
+            "TikTok Authorization Incomplete",
+            "TikTok did not return a refresh token. No connection was saved. Try again from Platform Setup."
+          );
+        }
+        grantedScopes = scopes;
+      }
+
       // Calculate token expiry
       const tokenExpiresAt = tokens.expires_in
         ? new Date(Date.now() + tokens.expires_in * 1000).toISOString()
@@ -489,13 +512,18 @@ Deno.serve(async (req: Request) => {
       // Fetch platform-specific metadata (username, page info, etc.)
       let platformMetadata: Record<string, any> = {};
       try {
-        platformMetadata = await fetchPlatformMetadata(
-          platform,
-          tokens.access_token,
-          tokenData
-        );
+        platformMetadata = await fetchPlatformMetadata(platform, tokens.access_token);
       } catch {
         // The remaining legacy providers can connect without optional metadata.
+      }
+      if (platform === "tiktok" && (
+        typeof tokenData.open_id !== "string" || !tokenData.open_id.trim() ||
+        tokenData.open_id !== platformMetadata.open_id
+      )) {
+        return errorPage(
+          "TikTok Account Check Failed",
+          "Trellis could not verify the TikTok profile. No connection was saved. Try again from Platform Setup."
+        );
       }
 
       // Store tokens in the vault (upserts on same branch_id+platform row)
@@ -508,7 +536,7 @@ Deno.serve(async (req: Request) => {
           p_refresh_token: tokens.refresh_token || null,
           p_token_expires_at: tokenExpiresAt,
           p_platform_metadata: platformMetadata,
-          p_granted_scopes: config.defaultScopes,
+          p_granted_scopes: grantedScopes,
           p_status: "active",
           // NOTE: do NOT pass p_encryption_key. The deployed function has no
           // such parameter — it derives the key internally via
@@ -562,8 +590,7 @@ Deno.serve(async (req: Request) => {
 
 async function fetchPlatformMetadata(
   platform: string,
-  accessToken: string,
-  tokenData?: Record<string, any>
+  accessToken: string
 ): Promise<Record<string, any>> {
   switch (platform) {
     case "x": {
@@ -605,34 +632,22 @@ async function fetchPlatformMetadata(
     }
 
     case "tiktok": {
-      // open_id is the identifier publishing depends on — TikTok returns it at the
-      // top level of the token response, so grab it before the user-info call
-      // (which can fail independently) so we never lose it.
-      const openId = tokenData?.open_id ?? null;
-      try {
-        const meRes = await fetch(
-          // Keep this lookup within the user.info.basic grant (username needs user.info.profile).
-          "https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,display_name,avatar_url",
-          { headers: { Authorization: `Bearer ${accessToken}` } }
-        );
-        const meData = await meRes.json();
-        const user = meData?.data?.user;
-
-        if (user) {
-          return {
-            open_id: user.open_id || openId,
-            union_id: user.union_id || null,
-            username: user.username || null,
-            display_name: user.display_name || null,
-            avatar_url: user.avatar_url || null,
-            connected_at: new Date().toISOString(),
-          };
-        }
-      } catch { /* optional profile information unavailable */ }
-
-      // User-info call failed or returned no user — a credential without open_id
-      // can't publish, so still persist it from the token response if we have it.
-      return { open_id: openId, connected_at: new Date().toISOString() };
+      const meRes = await fetch(
+        "https://open.tiktokapis.com/v2/user/info/?fields=open_id,union_id,display_name,avatar_url",
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+      if (!meRes.ok) return {};
+      const meData = await meRes.json();
+      const user = meData?.data?.user;
+      if (!user || (meData.error?.code && meData.error.code !== "ok")) return {};
+      return {
+        open_id: user.open_id,
+        union_id: user.union_id || null,
+        username: null, // Clear any legacy username when the vault merges profile fields.
+        display_name: user.display_name || null,
+        avatar_url: user.avatar_url || null,
+        connected_at: new Date().toISOString(),
+      };
     }
 
     default:
