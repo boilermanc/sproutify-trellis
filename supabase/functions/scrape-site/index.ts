@@ -1,3 +1,4 @@
+import { requireInternalUser } from "../_shared/sweetwater-internal-guard.ts";
 // Trellis: Scrape Site
 // Server-side fetch of a public web page (no browser CORS limits) to pull the
 // REAL content a brand extractor needs: title/description, on-page colors,
@@ -69,6 +70,8 @@ function firstMatch(re: RegExp, s: string): string {
 }
 
 Deno.serve(async (req: Request) => {
+  const swDenied = await requireInternalUser(req);
+  if (swDenied) return swDenied;
   if (req.method === "OPTIONS") return new Response(null, { headers: cors });
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 

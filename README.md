@@ -218,6 +218,18 @@ Technology leads when the existing SignalScout membership and MFA check passes
 under that caller's session. Disabled staff and read-only roles cannot use the
 portal as a fallback. No service credential alone authorizes a user request.
 
+The Manus background poller accepts POST requests from the configured scheduler
+or callers accepted by the shared internal guard. The guard recognizes the
+runtime service identity, active Trellis staff, or a caller approved by
+`sw_signalscout_can_access`. Keep the scheduler binding server-side. Campaign
+sending uses its own newsletter authorization.
+
+The same internal guard runs before work starts on Studio albums and planning,
+episode art and assets, track generation, site scraping and transcriptions.
+Handler-specific user and ownership checks still apply. Track dispatch and
+queue continuation use the runtime identity. The Worker access checks workflow
+exercises these entrypoints offline with synthetic requests.
+
 Settings reads provide an exact `updated_at` revision to administrators.
 An absent row has a null revision and supports insert only. A missing revision
 disables editing. Each save sends only changed preferences and explicit replacements
