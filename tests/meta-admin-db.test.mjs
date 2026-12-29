@@ -83,7 +83,7 @@ test('Meta administrator controls on a disposable Hub', async t => {
   const controls = await migration('20261229152412_meta_admin');
   await exec(controls);
   await exec(controls);
-  const reconnect = await migration('20261229200000_rejoice_identity_reconnect');
+  const reconnect = await migration('20261229201344_rejoice_identity_reconnect');
   await exec(reconnect);
   await exec(reconnect);
   for (const [i, [slug]] of pages.entries()) {
