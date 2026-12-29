@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { AI_CONFIGURED } from './aiBackend';
 
 // Client wrapper for the `manus` Edge Function. The Manus API key lives in
 // tenant_secrets and never reaches the browser — every call is proxied
@@ -42,14 +43,26 @@ export interface StartDeepDiveResult {
 
 /** Kick off a Manus deep-dive research task for a lead. Result arrives async. */
 export async function startDeepDive(leadId: string): Promise<StartDeepDiveResult> {
+  const failed = { ok: false, error: 'Could not confirm the deep dive. Check its status before retrying.' };
   try {
     const { data, error } = await supabase.functions.invoke('manus', {
       body: { op: 'research', leadId },
     });
-    if (error) return { ok: false, error: error.message };
-    return { ok: data?.ok === true, error: data?.error, research_id: data?.research_id };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Failed to start deep dive' };
+    if (error) {
+      if (error.context?.status === 401) return { ok: false, error: 'Sign in again to run a deep dive.' };
+      if (error.context?.status === 403) return { ok: false, error: 'Research access is required for this lead.' };
+      return failed;
+    }
+    if (data?.ok === true && !data.error && typeof data.research_id === 'string' && data.research_id) {
+      return { ok: true, research_id: data.research_id };
+    }
+    if (data?.ok === false && data.code === 'MANUS_NOT_CONFIGURED') {
+      return { ok: false, error: 'A Trellis owner or admin must configure Manus in Settings.' };
+    }
+    // Older deployments can send provider diagnostics in a successful HTTP response.
+    return failed;
+  } catch {
+    return failed;
   }
 }
 
@@ -99,13 +112,15 @@ export async function fetchLeadResearch(leadId: string): Promise<LeadResearch[]>
  * verify it before saving; omit it to test the key already stored in the vault.
  */
 export async function testManusConnection(apiKey?: string): Promise<ManusTestResult> {
+  const failure = { ok: false, error: 'Unable to verify the Manus connection.' };
   try {
+    const typed = apiKey?.trim();
     const { data, error } = await supabase.functions.invoke('manus', {
-      body: { op: 'test', apiKey: apiKey?.trim() || undefined },
+      body: typed && typed !== AI_CONFIGURED ? { op: 'test', apiKey: typed } : { op: 'test' },
     });
-    if (error) return { ok: false, error: error.message };
-    return { ok: data?.ok === true, error: data?.error };
-  } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Test failed' };
+    // Older handlers can return raw provider diagnostics. Never render them.
+    return !error && data?.ok === true && !data.error ? { ok: true } : failure;
+  } catch {
+    return failure;
   }
 }

@@ -4,7 +4,6 @@ import { ViewState, User, Brand, Profile, BranchContext, ApiKeyConfig, SpokeConn
 import { Article } from '../src/data/helpContent';
 import { PAGE_INFO } from '../src/data/pageInfo';
 import { CONTENT_STUDIO_VIEWS } from '../services/contentStudioViews';
-import SageChat from './SageChat';
 import ContextAwareHelp from './ContextAwareHelp';
 import PageInfoTooltip from './PageInfoTooltip';
 import {
@@ -13,6 +12,9 @@ import {
   LifeBuoy, BarChart3, BookOpen, GraduationCap, UserCog, Pencil, GitBranch, Layers, Dna,
   ChevronDown, Plug, Wand2, Palette, Video, Menu, X, Music, Clapperboard, Film, Send, MessageCircle, Sparkles, TrendingUp, CalendarClock, LayoutTemplate, Award, UserPlus, BrainCircuit, SearchCheck, Mic2
 } from 'lucide-react';
+
+const SageChat = React.lazy(() => import('./SageChat'));
+const localAutopilot = import.meta.env.DEV && typeof window !== 'undefined' && ['127.0.0.1', 'localhost'].includes(window.location.hostname);
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -63,6 +65,7 @@ const NAV_GROUPS = [
   },
   {
     id: 'content-studio', label: 'Content Studio', defaultOpen: false, items: [
+      ...(localAutopilot ? [{ id: 'autopilot', label: 'Autopilot', icon: Workflow }] : []),
       { id: 'social-hub', label: 'Social Hub', icon: Share2 },
       { id: 'content-intelligence', label: 'Content Intelligence', icon: BrainCircuit },
       { id: 'reddit-growth', label: 'Reddit Ads', icon: MessageCircle },
@@ -100,6 +103,7 @@ const NAV_GROUPS = [
 
 const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, user, brand, profiles = [], onLogout, branchContext, apiKeys, spokeConnections = [], onOpenHelpArticle, onOpenHelpCenter }) => {
   const studioView = CONTENT_STUDIO_VIEWS[activeView];
+  const simulation = localAutopilot && activeView === 'autopilot';
   const singleBranchView = Boolean(studioView?.branchRequired);
   const showBranchPicker = !studioView || studioView.branchRequired;
   const [isBranchPickerOpen, setIsBranchPickerOpen] = useState(false);
@@ -193,7 +197,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
 
         <nav className="custom-scrollbar flex-1 space-y-1 overflow-y-auto px-3 py-4">
           {/* Pinned — always visible, no group header */}
-          {PINNED.map((item) => (
+          {!simulation && PINNED.map((item) => (
             <button
               key={item.id}
               onClick={() => onViewChange(item.id as ViewState)}
@@ -210,6 +214,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
 
           {/* Collapsible groups */}
           {NAV_GROUPS.map((group) => {
+            if (simulation && group.id !== 'content-studio') return null;
             const isOpen = openSections[group.id] || group.id === activeGroupId;
             return (
               <div key={group.id} className="border-t border-white/10 pt-3 first:border-t-0">
@@ -227,10 +232,14 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
 
                 {isOpen && (
                   <div className="mt-1 space-y-0.5">
-                    {group.items.map((item) => (
+                    {group.items.filter(item => !simulation || item.id === 'autopilot').map((item) => (
                       <button
                         key={item.id}
-                        onClick={() => onViewChange(item.id as ViewState)}
+                        onClick={() => {
+                          if (simulation) setIsMobileNavOpen(false);
+                          else if (item.id === 'autopilot') window.open('/?view=autopilot', '_blank', 'noopener');
+                          else onViewChange(item.id as ViewState);
+                        }}
                         className={`group flex min-h-11 w-full items-center gap-3 border-l-2 px-3 py-2.5 text-left text-sm font-medium transition-colors ${
                           activeView === item.id
                           ? 'border-emerald-400 bg-white/10 text-white'
@@ -248,7 +257,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
           })}
         </nav>
 
-        <div className="space-y-1 border-t border-white/15 bg-black/5 p-3">
+        {simulation ? <p className="border-t border-white/15 p-5 text-xs text-white/80">Local workspace<br />Live publishing disabled</p> : <div className="space-y-1 border-t border-white/15 bg-black/5 p-3">
           <button
             onClick={() => onViewChange('help-center')}
             className={`flex min-h-11 w-full items-center gap-3 border-l-2 px-3 py-2 text-sm font-medium transition-colors ${
@@ -297,7 +306,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
               <LogOut size={16} />
             </button>
           </div>
-        </div>
+        </div>}
       </aside>
 
       {/* Main Content */}
@@ -318,7 +327,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
               <PageInfoTooltip title={pageTitle} description={PAGE_INFO[activeView]} />
             )}
           </div>
-          <div className="flex items-center space-x-2 lg:space-x-4 shrink-0">
+          {simulation ? <span className="text-xs font-bold text-emerald-800">Local simulation</span> : <div className="flex items-center space-x-2 lg:space-x-4 shrink-0">
              {/* Profiles has its own single-business picker. Keep the global
                  context visibly at All Branches here so the two controls do
                  not compete or imply that profiles are being merged. */}
@@ -461,7 +470,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
               <span className="w-2 h-2 bg-emerald-500 rounded-full mr-2 animate-pulse"></span>
               {brand.name} Orchestrator v1.2
             </span>
-          </div>
+          </div>}
         </header>
 
         <div className={activeView === 'content-intelligence' ? 'p-2 sm:p-3 lg:p-3' : 'p-3 sm:p-4 lg:p-8'}>
@@ -469,8 +478,12 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
         </div>
 
         {/* Global Overlays */}
-        <ContextAwareHelp activeView={activeView} onOpenArticle={onOpenHelpArticle} onOpenHelpCenter={onOpenHelpCenter} />
-        <SageChat brand={brand} profiles={profiles} apiKeys={apiKeys} spokeConnections={spokeConnections} branchContext={branchContext} />
+        {!simulation && <>
+          <ContextAwareHelp activeView={activeView} onOpenArticle={onOpenHelpArticle} onOpenHelpCenter={onOpenHelpCenter} />
+          <React.Suspense fallback={null}>
+            <SageChat brand={brand} profiles={profiles} apiKeys={apiKeys} spokeConnections={spokeConnections} branchContext={branchContext} />
+          </React.Suspense>
+        </>}
       </main>
     </div>
   );

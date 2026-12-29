@@ -9,9 +9,19 @@ import {
 } from 'lucide-react';
 import { Branch, SocialPlatform, SocialConnectionStatus, BranchSocialAccountsMap } from '../types';
 import { saveAppCredentials, openSocialOAuthPopup, checkConnections, disconnectPlatform, testConnection } from '../services/socialService';
+import MetaConnectionSetup from '../components/MetaConnectionSetup';
 
 // ——— Types ————————————————————————————————————————————————
 type Platform = 'instagram' | 'x' | 'linkedin' | 'facebook' | 'tiktok' | 'youtube';
+const isMeta = (platform: Platform): platform is 'facebook' | 'instagram' =>
+  platform === 'facebook' || platform === 'instagram';
+
+// Visibility only. The server must independently approve the branch, app and
+// exact numeric identities. Pera Home and Sweetwater Urban Farms are separate.
+const managedMetaPages = new Map([
+  ['frontageiq', 'Frontage IQ'], ['247-morning-brief', '24/7 Morning Brief'],
+  ['sweetwater-technology', 'Sweetwater Technology'], ['pera', 'Pera'],
+]);
 
 interface WizardStep {
   id: string;
@@ -27,9 +37,9 @@ interface PlatformConfig {
   color: string;
   bgColor: string;
   borderColor: string;
-  devConsoleUrl: string;
+  devConsoleUrl?: string;
   devConsoleName: string;
-  credentialLabels: { key: string; secret: string };
+  credentialLabels?: { key: string; secret: string };
   steps: WizardStep[];
 }
 
@@ -109,240 +119,6 @@ const ExtLink: React.FC<{ href: string; children: React.ReactNode }> = ({ href, 
   </a>
 );
 
-// ——— Instagram/Meta Steps ——————————————————————————————————
-const getMetaSteps = (supabaseUrl: string): WizardStep[] => [
-  {
-    id: 'meta-account',
-    title: 'Create Meta Developer Account',
-    subtitle: 'Register or log in to the Meta for Developers portal',
-    content: (
-      <div className="space-y-6">
-        <Step n={1}>
-          Go to the <strong>Meta for Developers</strong> portal and log in with your Facebook account.
-          If you don't have a developer account yet, click <strong>"Get Started"</strong> and follow the registration prompts.
-        </Step>
-        <div className="pl-12">
-          <ExtLink href="https://developers.facebook.com/">Open Meta Developer Console</ExtLink>
-        </div>
-        <Step n={2}>
-          Accept the <strong>Meta Platform Terms</strong> and <strong>Developer Policies</strong> when prompted.
-        </Step>
-        <Step n={3}>
-          Verify your account — Meta may ask for a <strong>phone number</strong> or <strong>two-factor authentication</strong> setup.
-        </Step>
-        <Callout type="info">
-          This is the same developer portal used for both <strong>Instagram</strong> and <strong>Facebook</strong> APIs.
-          One Meta app can handle both platforms, so you only need to do this once.
-        </Callout>
-      </div>
-    ),
-  },
-  {
-    id: 'meta-create-app',
-    title: 'Create a New Meta App',
-    subtitle: 'Register your Trellis integration as a Meta App',
-    content: (
-      <div className="space-y-6">
-        <Step n={1}>
-          From the <strong>Meta Developer Dashboard</strong>, click <strong>"Create App"</strong> (top right).
-        </Step>
-        <Step n={2}>
-          Select the <strong>"Business"</strong> app type. This gives you access to both the Instagram Graph API and Facebook Pages API.
-        </Step>
-        <Step n={3}>
-          Fill in the app details:
-        </Step>
-        <div className="pl-12 space-y-3">
-          <div className="bg-slate-50 rounded-xl p-5 border border-slate-200 space-y-3">
-            <div className="flex items-center space-x-3">
-              <span className="text-[9px] font-black text-slate-400 uppercase w-28">App Name:</span>
-              <span className="text-sm font-bold text-slate-800">Sproutify Trellis</span>
-            </div>
-            <div className="flex items-center space-x-3">
-              <span className="text-[9px] font-black text-slate-400 uppercase w-28">Contact Email:</span>
-              <span className="text-sm font-bold text-slate-800">your-admin@sproutify.app</span>
-            </div>
-            <div className="flex items-center space-x-3">
-              <span className="text-[9px] font-black text-slate-400 uppercase w-28">Business:</span>
-              <span className="text-sm font-bold text-slate-800">(Optional — select your Meta Business account if you have one)</span>
-            </div>
-          </div>
-        </div>
-        <Step n={4}>
-          Click <strong>"Create App"</strong>. You'll be taken to the app dashboard.
-        </Step>
-        <Callout type="warning">
-          The app starts in <strong>Development Mode</strong>. This is fine for testing — you can publish it later when ready for production.
-          In Development Mode, only users listed as testers/admins can authorize.
-        </Callout>
-      </div>
-    ),
-  },
-  {
-    id: 'meta-add-products',
-    title: 'Add Instagram & Facebook Products',
-    subtitle: 'Enable the API products your app needs',
-    content: (
-      <div className="space-y-6">
-        <Step n={1}>
-          On your app's dashboard, scroll down to <strong>"Add Products to Your App"</strong>.
-        </Step>
-        <Step n={2}>
-          Find <strong>"Instagram Graph API"</strong> and click <strong>"Set Up"</strong>.
-        </Step>
-        <Step n={3}>
-          Also find <strong>"Facebook Login for Business"</strong> and click <strong>"Set Up"</strong>.
-          This handles the OAuth consent flow that Trellis uses.
-        </Step>
-        <Callout type="tip">
-          Facebook Login for Business is what actually powers the OAuth popup. The Instagram Graph API is the data product.
-          You need <strong>both</strong> added to your app.
-        </Callout>
-        <Step n={4}>
-          In the <strong>Facebook Login &gt; Settings</strong> section, configure:
-        </Step>
-        <div className="pl-12 space-y-3">
-          <div className="bg-slate-50 rounded-xl p-5 border border-slate-200 space-y-3">
-            <div className="flex items-start space-x-3">
-              <span className="text-[9px] font-black text-slate-400 uppercase w-40 pt-0.5">Client OAuth Login:</span>
-              <span className="text-sm font-bold text-emerald-600">Enabled</span>
-            </div>
-            <div className="flex items-start space-x-3">
-              <span className="text-[9px] font-black text-slate-400 uppercase w-40 pt-0.5">Web OAuth Login:</span>
-              <span className="text-sm font-bold text-emerald-600">Enabled</span>
-            </div>
-            <div className="flex items-start space-x-3">
-              <span className="text-[9px] font-black text-slate-400 uppercase w-40 pt-0.5">Force HTTPS:</span>
-              <span className="text-sm font-bold text-emerald-600">Enabled</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    ),
-  },
-  {
-    id: 'meta-redirect-uri',
-    title: 'Configure OAuth Redirect URI',
-    subtitle: 'Tell Meta where to send users after they authorize',
-    content: (
-      <div className="space-y-6">
-        <Step n={1}>
-          In <strong>Facebook Login &gt; Settings</strong>, find the <strong>"Valid OAuth Redirect URIs"</strong> field.
-        </Step>
-        <Step n={2}>
-          Paste the following URI. This is where Meta will send the user back after they grant permissions:
-        </Step>
-        <div className="pl-12">
-          <CopyBlock
-            label="OAuth Redirect URI"
-            value={`${supabaseUrl}/functions/v1/social-oauth/callback`}
-          />
-        </div>
-        <Step n={3}>
-          Click <strong>"Save Changes"</strong> at the bottom of the page.
-        </Step>
-        <Callout type="warning">
-          The redirect URI must <strong>exactly match</strong> what the Edge Function expects.
-          No trailing slash. HTTPS required. If this doesn't match, the OAuth flow will fail with a redirect_uri_mismatch error.
-        </Callout>
-        <Step n={4}>
-          Also add your app's <strong>domain</strong> under <strong>App Settings &gt; Basic &gt; App Domains</strong>:
-        </Step>
-        <div className="pl-12">
-          <CopyBlock
-            label="App Domain"
-            value={supabaseUrl.replace('https://', '')}
-          />
-        </div>
-      </div>
-    ),
-  },
-  {
-    id: 'meta-permissions',
-    title: 'Request Permissions (Scopes)',
-    subtitle: 'Define what data Trellis can access',
-    content: (
-      <div className="space-y-6">
-        <Step n={1}>
-          Go to <strong>Instagram Graph API &gt; Permissions</strong> on the left sidebar.
-        </Step>
-        <Step n={2}>
-          Request the following permissions. These determine what Trellis can read and publish:
-        </Step>
-        <div className="pl-12">
-          <div className="bg-slate-50 rounded-xl border border-slate-200 overflow-hidden">
-            {[
-              { scope: 'instagram_basic', desc: 'Read profile info, followers, media', required: true },
-              { scope: 'instagram_content_publish', desc: 'Publish posts and stories via API', required: true },
-              { scope: 'instagram_manage_comments', desc: 'Read and reply to comments (social listening)', required: true },
-              { scope: 'instagram_manage_insights', desc: 'Read post and account analytics', required: false },
-              { scope: 'pages_show_list', desc: 'List connected Facebook Pages', required: true },
-              { scope: 'pages_read_engagement', desc: 'Read page engagement data', required: false },
-            ].map((perm, i) => (
-              <div key={perm.scope} className={`flex items-center justify-between px-5 py-3.5 ${i > 0 ? 'border-t border-slate-200' : ''}`}>
-                <div className="flex items-center space-x-3">
-                  <code className="text-xs font-mono font-bold text-slate-800 bg-white px-2 py-1 rounded border border-slate-200">{perm.scope}</code>
-                  {perm.required && <span className="text-[8px] font-black uppercase text-rose-500 bg-rose-50 px-2 py-0.5 rounded-full">Required</span>}
-                </div>
-                <span className="text-[10px] text-slate-500 font-bold">{perm.desc}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-        <Callout type="info">
-          In <strong>Development Mode</strong>, you can test with your own accounts immediately.
-          For production (other users), you'll need to submit these permissions for <strong>App Review</strong> by Meta.
-        </Callout>
-      </div>
-    ),
-  },
-  {
-    id: 'meta-testers',
-    title: 'Add Test Users',
-    subtitle: 'Allow team members to authorize during development',
-    content: (
-      <div className="space-y-6">
-        <Step n={1}>
-          Navigate to <strong>App Roles &gt; Roles</strong> in the left sidebar.
-        </Step>
-        <Step n={2}>
-          Click <strong>"Add People"</strong> and add the Instagram accounts that will be testing the OAuth flow.
-          Assign them the <strong>"Tester"</strong> role.
-        </Step>
-        <Step n={3}>
-          Each tester needs to go to <strong>their own</strong> Facebook Settings &gt; Apps and Websites &gt; and <strong>accept the tester invitation</strong>.
-        </Step>
-        <Callout type="tip">
-          This step is commonly missed. If the OAuth flow returns a "user not authorized" error,
-          it's almost always because the tester hasn't accepted the invitation from their Facebook settings.
-        </Callout>
-      </div>
-    ),
-  },
-  {
-    id: 'meta-credentials',
-    title: 'Copy Your Credentials',
-    subtitle: 'Grab the App ID and App Secret from Meta',
-    content: (
-      <div className="space-y-6">
-        <Step n={1}>
-          Go to <strong>App Settings &gt; Basic</strong> in the left sidebar.
-        </Step>
-        <Step n={2}>
-          You'll see your <strong>App ID</strong> displayed at the top. Copy it.
-        </Step>
-        <Step n={3}>
-          Click <strong>"Show"</strong> next to <strong>App Secret</strong>. You'll need to re-enter your Facebook password.
-          Copy the secret.
-        </Step>
-        <Callout type="warning">
-          The App Secret is like a password. <strong>Never</strong> commit it to Git or expose it in frontend code.
-          Trellis stores it encrypted via the <code>upsert_social_credential</code> RPC in Supabase — it never touches the browser.
-        </Callout>
-      </div>
-    ),
-  },
-];
 
 // ——— X (Twitter) Steps —————————————————————————————————————
 const getXSteps = (supabaseUrl: string): WizardStep[] => [
@@ -806,10 +582,8 @@ const getPlatformConfigs = (supabaseUrl: string): Record<Platform, PlatformConfi
     color: 'text-pink-500',
     bgColor: 'bg-gradient-to-br from-pink-50 to-purple-50',
     borderColor: 'border-pink-200',
-    devConsoleUrl: 'https://developers.facebook.com/',
-    devConsoleName: 'Meta Developer Console',
-    credentialLabels: { key: 'Meta App ID', secret: 'Meta App Secret' },
-    steps: getMetaSteps(supabaseUrl),
+    devConsoleName: 'Approved Meta app · linked Instagram account',
+    steps: [],
   },
   x: {
     id: 'x',
@@ -842,10 +616,8 @@ const getPlatformConfigs = (supabaseUrl: string): Record<Platform, PlatformConfi
     color: 'text-blue-500',
     bgColor: 'bg-gradient-to-br from-blue-50 to-indigo-50',
     borderColor: 'border-blue-200',
-    devConsoleUrl: 'https://developers.facebook.com/',
-    devConsoleName: 'Meta Developer Console',
-    credentialLabels: { key: 'Meta App ID', secret: 'Meta App Secret' },
-    steps: getMetaSteps(supabaseUrl), // Same Meta app, different permissions
+    devConsoleName: 'Approved Meta app · managed Page',
+    steps: [],
   },
   tiktok: {
     id: 'tiktok',
@@ -927,7 +699,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
 
   // Persist the App ID / App Secret for this branch+platform (status='pending').
   const handleSaveCredentials = async () => {
-    if (!selectedBranchId || !selectedPlatform) return;
+    if (!selectedBranchId || !selectedPlatform || isMeta(selectedPlatform)) return;
     setIsSaving(true);
     setSaveError(null);
     const result = await saveAppCredentials(
@@ -947,7 +719,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
 
   // Launch the OAuth popup, then verify the branch now has an active connection.
   const handleConnectAccount = () => {
-    if (!selectedBranchId || !selectedPlatform) return;
+    if (!selectedBranchId || !selectedPlatform || isMeta(selectedPlatform)) return;
     if (selectedPlatform === 'youtube' && !selectedSocialAccountId) {
       setConnectError('Choose the exact YouTube channel before connecting.');
       return;
@@ -967,9 +739,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
             && (selectedPlatform !== 'youtube' || c.branch_social_account_id === selectedSocialAccountId)
         );
         if (connected) {
-          // An active row proves only that an OAuth token was stored. Verify the
-          // live publish target too, so Facebook cannot appear connected when
-          // Meta returned a user token but no Page/page_id.
+          // An active row alone cannot prove that an account is usable.
           const live = await testConnection(
             selectedBranchId,
             selectedPlatform as SocialPlatform,
@@ -1067,6 +837,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
   // ("Incomplete Credentials" — token exchange needs the secret), so route into
   // the credential step to collect it first instead of launching a doomed popup.
   const reconnect = (branchId: string, platform: SocialPlatform) => {
+    if (isMeta(platform)) return setupConnection(branchId, platform);
     const conn = allConnections[branchId]?.find(c => c.platform === platform);
     if (conn && conn.has_app_secret === false) {
       addToast?.('Enter this brand’s App Secret before connecting.', 'info');
@@ -1109,7 +880,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
               <span className="text-[10px] font-black text-emerald-700 uppercase tracking-widest">Platform Setup</span>
             </div>
             <h2 className="text-3xl font-black text-slate-800 tracking-tight">Your Social Connections</h2>
-            <p className="text-sm text-slate-500 font-medium mt-1">Each brand connects its own accounts. Set up, reconnect, or remove them here.</p>
+            <p className="text-sm text-slate-500 font-medium mt-1">Manage each brand separately. Meta setup verifies identity only and leaves legacy credentials unchanged.</p>
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -1128,6 +899,9 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
           </div>
         </div>
 
+        {!activeBranches.some(b => b.slug === 'pera') && <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">
+          The Pera Page needs its own verified branch for hellopera.com. Pera Home is a separate product.
+        </p>}
         {activeBranches.length === 0 ? (
           <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 flex items-start space-x-3">
             <AlertTriangle size={16} className="text-amber-500 flex-shrink-0 mt-0.5" />
@@ -1155,6 +929,28 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                     {PLATFORM_ORDER.map((p) => {
                       const cfg = configs[p];
                       const Icon = cfg.icon;
+                      if (isMeta(p)) {
+                        const legacy = conns.filter(c => c.platform === p);
+                        const pageName = managedMetaPages.get(b.slug);
+                        return (
+                          <div key={p} className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                            <div className={`rounded-lg border border-slate-200 bg-white p-2 ${cfg.color}`}><Icon size={16} /></div>
+                            <div className="min-w-0 flex-1 basis-32">
+                              <p className="text-sm font-black text-slate-800">{cfg.name}</p>
+                              {legacy.map((row, index) => <p key={row.credential_id || index} className="break-words text-xs text-slate-600">
+                                Legacy · {row.is_connected ? 'active on file' : 'inactive'}
+                                {row.platform_username && ' · ' + row.platform_username}
+                              </p>)}
+                              <p className="text-xs text-slate-600">{pageName ? `Managed Page · ${pageName}` : 'Outside current identity setup'}</p>
+                            </div>
+                            {pageName && <button type="button" onClick={() => setupConnection(b.id, p)}
+                              aria-label={`${b.name} · ${cfg.name} identity setup`}
+                              className="min-h-11 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-emerald-700">
+                              Review setup
+                            </button>}
+                          </div>
+                        );
+                      }
                       if (p === 'youtube') {
                         const accounts = (branchSocialAccounts[b.id] || []).filter(account => account.platform === 'youtube');
                         const connectedCount = conns.filter(connection =>
@@ -1350,24 +1146,25 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
         <div className="text-center space-y-3">
           <h2 className="text-3xl font-black text-slate-800 tracking-tight">Connect a Social Platform</h2>
           <p className="text-sm text-slate-500 font-medium max-w-lg mx-auto leading-relaxed">
-            Choose a platform to begin the guided setup for <strong>{selectedBranch?.name}</strong>. Each wizard walks
-            you through every step — from creating your developer app to authorizing the live connection.
+            Choose a platform to begin setup for <strong>{selectedBranch?.name}</strong>. Facebook and Instagram use an approved server app for read-only identity verification.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl mx-auto">
           {(Object.values(configs) as PlatformConfig[]).map((cfg) => {
             const Icon = cfg.icon;
-            const isFacebook = cfg.id === 'facebook';
+            const meta = isMeta(cfg.id);
+            const unavailable = meta && !managedMetaPages.has(selectedBranch?.slug || '');
             return (
               <button
                 key={cfg.id}
+                disabled={unavailable}
                 onClick={() => { setSelectedPlatform(cfg.id); resetConnectionState(); }}
                 className={`relative p-8 rounded-[2rem] border-2 text-left transition-all group ${cfg.bgColor} ${cfg.borderColor} hover:shadow-xl hover:scale-[1.02] active:scale-[0.99]`}
               >
-                {isFacebook && (
+                {meta && (
                   <span className="absolute top-4 right-4 text-[8px] font-black uppercase bg-white/70 text-slate-500 px-2 py-1 rounded-full">
-                    Uses your Meta app
+                    Read only
                   </span>
                 )}
                 <div className={`w-14 h-14 rounded-2xl ${cfg.bgColor} border ${cfg.borderColor} flex items-center justify-center mb-5 shadow-sm`}>
@@ -1376,7 +1173,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                 <h3 className="text-lg font-black text-slate-800 mb-1">{cfg.name}</h3>
                 <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{cfg.devConsoleName}</p>
                 <div className="mt-4 flex items-center space-x-2 text-[10px] font-black text-slate-400 uppercase tracking-widest group-hover:text-emerald-600 transition">
-                  <span>Start Setup</span>
+                  <span>{unavailable ? 'Outside current identity setup' : 'Start Setup'}</span>
                   <ArrowRight size={12} />
                 </div>
               </button>
@@ -1388,6 +1185,18 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
   }
 
   // ——— Wizard Flow ————————————————————————————————————————
+  if (isMeta(selectedPlatform)) {
+    if (!selectedBranch || !managedMetaPages.has(selectedBranch.slug)) {
+      return <button type="button" onClick={backToManage}>Brand unavailable. Back to connections</button>;
+    }
+    return <MetaConnectionSetup branch={selectedBranch} platform={selectedPlatform}
+      onBack={backToManage} onComplete={() => {
+        addToast?.(`${selectedBranch.name} identity verified. Publishing remains disabled.`, 'success');
+        backToManage();
+      }} />;
+  }
+  const credentials = config?.credentialLabels;
+  if (!credentials) return null;
   const Icon = config!.icon;
   const steps = config!.steps;
   const isCredentialStep = currentStep >= steps.length;
@@ -1449,7 +1258,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
               <div className="mb-8 pb-6 border-b border-slate-100">
                 <h3 className="text-xl font-black text-slate-800 mb-1">Enter Your Credentials</h3>
                 <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                  Paste the {config!.credentialLabels.key} and {config!.credentialLabels.secret} from {config!.devConsoleName}
+                  Paste the {credentials.key} and {credentials.secret} from {config!.devConsoleName}
                 </p>
               </div>
 
@@ -1489,7 +1298,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                 )}
                 <div>
                   <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-1">
-                    {config!.credentialLabels.key}
+                    {credentials.key}
                   </label>
                   <input
                     type="text"
@@ -1501,7 +1310,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                 </div>
                 <div>
                   <label className="block text-[9px] font-black text-slate-400 uppercase tracking-widest mb-2 ml-1">
-                    {config!.credentialLabels.secret}
+                    {credentials.secret}
                   </label>
                   <div className="relative">
                     <input
@@ -1544,7 +1353,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                 {saveError && (
                   <Callout type="warning">
                     Couldn't save credentials: {saveError}. Double-check the
-                    <strong> {config!.credentialLabels.key}</strong> and <strong>{config!.credentialLabels.secret}</strong> from the {config!.devConsoleName}.
+                    <strong> {credentials.key}</strong> and <strong>{credentials.secret}</strong> from the {config!.devConsoleName}.
                   </Callout>
                 )}
 

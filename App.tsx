@@ -51,13 +51,13 @@ import SetPassword from './pages/SetPassword';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { getProfileByEmail, fetchAllBranches, hubSlugFromSpokeId } from './lib/supabaseService';
 import { useBranchStats } from './hooks/useBranchStats';
-import { fetchSecrets, saveSecrets } from './services/secretsService';
+import { DEFAULT_SECRETS, fetchSecrets, saveSecrets, settingsSnapshot } from './services/secretsService';
 import { fetchSpokeConnections, migrateLocalStorageToSupabase } from './services/spokeConnectionsService';
 import { fetchBranchSocialAccounts, migrateLegacyBranchSocialAccounts } from './services/branchSocialAccountsService';
 import { fetchSocialSignals } from './services/socialService';
 import { fetchEngagementIndex, computeEngagementScore, type EngagementSummary } from './services/emailReportingService';
 import { mapFederatedConsent } from './utils/profileMapper';
-import { ViewState, Profile, MarketingEvent, MarketingTask, User, Brand, Ticket, Toast, ApiKeyConfig, SpokeConnection, SavedConnection, Branch, BranchInfo, BranchContext, BranchSocialAccountsMap, SocialActivity, DraftPost, DeployedCampaign } from './types';
+import { ViewState, Profile, MarketingEvent, MarketingTask, User, Brand, Ticket, Toast, SpokeConnection, SavedConnection, Branch, BranchInfo, BranchContext, BranchSocialAccountsMap, SocialActivity, DraftPost, DeployedCampaign } from './types';
 import { MOCK_EVENTS, MOCK_TASKS, DEFAULT_BRAND, MOCK_TICKETS } from './constants';
 import { AlertCircle, CheckCircle2, Info, X, Loader2 } from 'lucide-react';
 import FeatureErrorBoundary from './components/FeatureErrorBoundary';
@@ -205,20 +205,9 @@ const AppContent: React.FC = () => {
       }
     ];
   });
-  const [apiKeys, setApiKeys] = useState<ApiKeyConfig>({
-    active_llm: 'gemini',
-    gemini_api_key: '',
-    openai_api_key: '',
-    anthropic_api_key: '',
-    xai_api_key: '',
-    n8n_webhooks: { chat: '', workflow: '' },
-    slack_webhook: '',
-    resend_token: '',
-    twilio_sid: '',
-    twilio_token: '',
-    woo_consumer_key: '',
-    woo_consumer_secret: '',
-  });
+  const [settings, setSettings] = useState<ReturnType<typeof settingsSnapshot> & { userId: string }>();
+  const apiKeys = settings && settings.userId === user?.id ? settings.keys : DEFAULT_SECRETS;
+  const settingsRequest = useRef(0);
 
   const [spokeConnections, setSpokeConnections] = useState<SpokeConnection[]>(() => {
     const saved = localStorage.getItem('trellis_spoke_connections');
@@ -455,10 +444,23 @@ const AppContent: React.FC = () => {
     }
   }, [user?.email]);
 
-  // Fetch secrets from Supabase on mount
+  // Discard late reads (including post-save refreshes) after account changes.
+  const loadSettings = useCallback(async (savedRevision?: string | null) => {
+    const request = ++settingsRequest.current;
+    if (!user?.id) { setSettings(undefined); return; }
+    const keys = await fetchSecrets(SPROUTIFY_ORG_ID);
+    if (request !== settingsRequest.current) return;
+    setSettings(previous => ({
+      userId: user.id,
+      ...settingsSnapshot(previous?.userId === user.id ? previous : undefined, keys, savedRevision),
+    }));
+    return keys;
+  }, [user?.id]);
+
   useEffect(() => {
-    fetchSecrets(SPROUTIFY_ORG_ID).then(setApiKeys);
-  }, []);
+    void loadSettings();
+    return () => { settingsRequest.current++; };
+  }, [loadSettings]);
 
   // Fetch spoke connections from Supabase on mount (localStorage is instant cache)
   useEffect(() => {
@@ -675,15 +677,25 @@ const AppContent: React.FC = () => {
       );
       case 'settings': return (
         <Settings
+          key={`${user?.id}-${settings?.epoch ?? 0}`}
           apiKeys={apiKeys}
-          onUpdateApiKeys={async (keys) => {
-            const success = await saveSecrets(SPROUTIFY_ORG_ID, keys);
-            if (success) setApiKeys(await fetchSecrets(SPROUTIFY_ORG_ID));
-            addToast(
-              success ? 'Secrets committed to vault.' : 'Failed to save secrets.',
-              success ? 'success' : 'error'
-            );
-            return success;
+          onReloadApiKeys={async () => { await loadSettings(); }}
+          onUpdateApiKeys={async (update) => {
+            const request = settingsRequest.current;
+            const result = await saveSecrets(SPROUTIFY_ORG_ID, update);
+            if (request !== settingsRequest.current) return false;
+            if (result === 'conflict') return result;
+            if (!result) {
+              addToast('Could not save settings.', 'error');
+              return false;
+            }
+            const refreshed = await loadSettings(result.revision);
+            if (refreshed && refreshed.revision === undefined) {
+              addToast('Saved. Reload settings to check the latest status before saving again.', 'info');
+            } else if (refreshed && refreshed.revision !== result.revision) {
+              addToast('Saved. Another edit arrived. Review the new settings before making changes.', 'info');
+            } else if (refreshed) addToast('Configuration saved.', 'success');
+            return true;
           }}
           spokeConnections={spokeConnections}
           onSpokeConnectionsChange={setSpokeConnections}
@@ -691,6 +703,7 @@ const AppContent: React.FC = () => {
           branchContext={branchContext}
           onOpenArticle={handleOpenHelpArticle}
           initialTab={settingsInitialTab}
+          onOpenPlatformSetup={() => setActiveView('platform-wizard')}
           autoStartConnectionNonce={connectionAutoStart.nonce}
           connectionPrefillName={connectionAutoStart.name}
           onConnectionAutoStartConsumed={() => setConnectionAutoStart(prev => ({ nonce: 0, name: undefined }))}

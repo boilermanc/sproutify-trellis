@@ -12,7 +12,7 @@ import { fetchAllBranches, createBranch, updateBranch, deleteBranch } from '../l
 import { fetchAllBrands } from '../brandRepository';
 import { mergeBranchData, linkConnectionToBranch, unlinkConnectionFromBranch } from '../services/branchLinker';
 import { generateSnapshot, saveSnapshot } from '../services/branchSnapshotService';
-import { checkConnections, disconnectPlatform, openSocialOAuthPopup } from '../services/socialService';
+import { checkConnections, disconnectPlatform, isMetaPlatform, openSocialOAuthPopup } from '../services/socialService';
 import { SOCIAL_PLATFORM_META, getSocialUrl, PLATFORM_ICONS, PLATFORM_COLORS } from '../utils';
 import { upsertSpokeConnection, deleteSpokeConnection } from '../services/spokeConnectionsService';
 import { replaceBranchSocialAccounts } from '../services/branchSocialAccountsService';
@@ -231,6 +231,8 @@ export default function BranchCommandCenter({ branchStats, spokeConnections, onS
   // Helper: update is_connected flags from real credential data
   const updateAccountConnectionFlags = (accounts: SocialAccount[], statuses: SocialConnectionStatus[]): SocialAccount[] => {
     return accounts.map(acc => {
+      // A public Meta handle never proves the branch owns the OAuth grant.
+      if (isMetaPlatform(acc.platform)) return { ...acc, is_connected: false };
       const match = statuses.find(s =>
         s.platform === acc.platform
         && (s.branch_social_account_id ? s.branch_social_account_id === acc.id : acc.platform !== 'youtube')
@@ -395,7 +397,9 @@ export default function BranchCommandCenter({ branchStats, spokeConnections, onS
   const handleRemoveSocialAccount = (index: number) => {
     const account = editedSocialAccounts[index];
     if (!account) return;
-    const warning = account.is_connected || account.status === 'active' || account.status === 'pending'
+    const warning = isMetaPlatform(account.platform)
+      ? `Remove the public profile ${account.handle} from this branch? Manage Meta access in Platform Setup.`
+      : account.is_connected || account.status === 'active' || account.status === 'pending'
       ? `Remove ${account.display_name || account.handle}? Saving will also delete its stored OAuth credential.`
       : `Remove ${account.display_name || account.handle} from this branch?`;
     if (!confirm(warning)) return;
@@ -646,7 +650,7 @@ export default function BranchCommandCenter({ branchStats, spokeConnections, onS
                         <span key={`${acc.platform}-${acc.handle}`} className="inline-flex items-center gap-1 text-[9px] font-bold bg-slate-100 text-slate-600 px-2 py-0.5 rounded">
                           <Icon className={`w-3 h-3 ${PLATFORM_COLORS[acc.platform] || 'text-slate-500'}`} />
                           {acc.handle}
-                          {acc.is_connected && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5" />}
+                          {!isMetaPlatform(acc.platform) && acc.is_connected && <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 ml-0.5" />}
                         </span>
                       );
                     })}
@@ -1126,6 +1130,9 @@ export default function BranchCommandCenter({ branchStats, spokeConnections, onS
                 <h3 className="text-[10px] font-black text-slate-400 mb-4 flex items-center gap-2">
                   <Share2 className="w-4 h-4" /> Social Accounts
                 </h3>
+                <p className="mb-3 text-xs text-slate-600">
+                  Facebook and Instagram handles are public profile links. Manage access in <strong>Setup &amp; Admin → Platform Setup</strong>.
+                </p>
 
                 {/* Connection check loading */}
                 {isCheckingConnection && (
@@ -1149,10 +1156,12 @@ export default function BranchCommandCenter({ branchStats, spokeConnections, onS
                             type="text"
                             value={acc.handle}
                             onChange={(e) => handleUpdateSocialHandle(idx, e.target.value)}
-                            className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-sm text-slate-800 font-bold text-sm focus:outline-none focus:border-emerald-500"
+                            className="min-w-0 flex-1 px-3 py-2 bg-white border border-slate-200 rounded-sm text-slate-800 font-bold text-sm focus:outline-none focus:border-emerald-500"
                           />
                           {/* Connection status button */}
-                          {acc.is_connected ? (
+                          {isMetaPlatform(acc.platform) ? (
+                            <span className="text-xs font-semibold text-slate-600">Profile only</span>
+                          ) : acc.is_connected ? (
                             <button
                               onClick={() => handleDisconnectSocialPlatform(acc)}
                               disabled={disconnectingPlatform === (acc.id || acc.platform)}

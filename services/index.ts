@@ -48,7 +48,6 @@ export { fetchSecrets, saveSecrets } from './secretsService';
 
 // Social Services
 export {
-  saveCredential,
   saveAppCredentials,
   openSocialOAuthPopup,
   checkConnections,

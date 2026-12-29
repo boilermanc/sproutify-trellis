@@ -431,8 +431,10 @@ export interface N8nWebhooks {
 }
 
 export interface ApiKeyConfig {
+  /** Missing for read-only or unavailable settings. Null means no saved row yet. */
+  revision?: string | null;
   active_llm: LlmProvider;
-  /** Server configuration markers; plaintext is accepted only in the Settings save form. */
+  /** Saved credentials and webhook URLs are represented by status markers only. */
   gemini_api_key: string;
   openai_api_key: string;
   anthropic_api_key: string;
@@ -445,11 +447,21 @@ export interface ApiKeyConfig {
   resend_from_address: string;
   twilio_sid: string;
   twilio_token: string;
-  meta_app_id?: string;
-  meta_app_secret?: string;
   manus_api_key?: string;
   manus_model?: string;
 }
+
+export type CredentialField = Exclude<keyof ApiKeyConfig,
+  'active_llm' | 'resend_from_address' | 'manus_model' | 'revision' | 'n8n_webhooks'
+> | 'n8n_webhook_chat' | 'n8n_webhook_workflow';
+
+export interface SettingsUpdate {
+  expectedRevision: string | null;
+  changes: Partial<Pick<ApiKeyConfig, 'active_llm' | 'resend_from_address' | 'manus_model'>>;
+  replacements: Partial<Record<CredentialField, string>>;
+}
+
+export type SettingsSaveResult = boolean | 'conflict';
 
 export type TicketStatus = 'open' | 'pending' | 'resolved' | 'closed';
 export type TicketPriority = 'low' | 'medium' | 'high' | 'urgent';
@@ -688,7 +700,7 @@ export interface MarketingTask {
   audit_log?: AuditLogEntry[];
 }
 
-export type ViewState = 'project-rooms' | 'sweetwater-leads' | 'dashboard' | 'profiles' | 'leads' | 'prospecting' | 'segments' | 'intelligence' | 'branches' | 'automations' | 'tasks' | 'email-preview' | 'dev-tools' | 'campaign-builder' | 'campaigns' | 'social-hub' | 'content-intelligence' | 'brand-intelligence' | 'settings' | 'support-hub' | 'reports' | 'knowledge-base' | 'help-center' | 'team' | 'user-profile' | 'platform-wizard' | 'marketing-wizard' | 'marketing-brands' | 'reddit-growth' | 'video-ad-lab' | 'media-generation' | 'motion-posts' | 'promo-studio' | 'trellis-studio' | 'studio-albums' | 'trellis-episodes' | 'clip-studio' | 'transcriptions' | 'ad-performance' | 'post-scheduler' | 'card-studio' | 'post-performance';
+export type ViewState = 'autopilot' | 'project-rooms' | 'sweetwater-leads' | 'dashboard' | 'profiles' | 'leads' | 'prospecting' | 'segments' | 'intelligence' | 'branches' | 'automations' | 'tasks' | 'email-preview' | 'dev-tools' | 'campaign-builder' | 'campaigns' | 'social-hub' | 'content-intelligence' | 'brand-intelligence' | 'settings' | 'support-hub' | 'reports' | 'knowledge-base' | 'help-center' | 'team' | 'user-profile' | 'platform-wizard' | 'marketing-wizard' | 'marketing-brands' | 'reddit-growth' | 'video-ad-lab' | 'media-generation' | 'motion-posts' | 'promo-studio' | 'trellis-studio' | 'studio-albums' | 'trellis-episodes' | 'clip-studio' | 'transcriptions' | 'ad-performance' | 'post-scheduler' | 'card-studio' | 'post-performance';
 
 export interface TranscriptionSegment {
   id?: string;

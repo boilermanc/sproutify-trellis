@@ -5,14 +5,16 @@ import test from 'node:test';
 const oauth = await readFile(new URL('../supabase/functions/social-oauth/index.ts', import.meta.url), 'utf8');
 const wizard = await readFile(new URL('../pages/PlatformSetupWizard.tsx', import.meta.url), 'utf8');
 
-test('Facebook OAuth rejects Graph errors and an empty Page grant before storing an active credential', () => {
-  assert.match(oauth, /if \(!pagesRes\.ok \|\| pagesData\.error\)/);
-  assert.match(oauth, /Facebook returned no Pages/);
-  assert.match(oauth, /platform === "facebook" && !platformMetadata\.page_id/);
-
-  const validation = oauth.indexOf('platform === "facebook" && !platformMetadata.page_id');
-  const upsert = oauth.indexOf('"upsert_social_credential"', validation);
-  assert.ok(validation >= 0 && upsert > validation, 'Facebook Page validation must happen before the credential upsert');
+test('Meta uses the authenticated identity handler and cannot reach the legacy credential upsert', () => {
+  assert.match(oauth, /await handleMetaRequest\(req,/);
+  assert.match(oauth, /await requireTrellisUser\(request, \["owner", "admin"\]\)/);
+  assert.doesNotMatch(oauth, /^\s*(facebook|instagram):\s*\{/m);
+  assert.equal(oauth.match(/!Object\.hasOwn\(PLATFORM_CONFIGS, platform\)/g)?.length, 2);
+  const guard = oauth.indexOf('if (meta) return meta');
+  const upsert = oauth.indexOf('"upsert_social_credential"');
+  assert.ok(guard >= 0, 'Meta handler must return its response');
+  assert.ok(upsert >= 0, 'Legacy OAuth must retain the credential upsert');
+  assert.ok(guard < upsert, 'Meta must return before the legacy credential upsert');
 });
 
 test('the setup wizard live-tests an active credential before reporting success', () => {
