@@ -8,7 +8,9 @@ const graph = "https://graph.facebook.com/v24.0/";
 const management = new Set(["MANAGE", "PROFILE_PLUS_MANAGE", "PROFILE_PLUS_FULL_CONTROL"]);
 const numeric = (v: unknown): v is string => typeof v === "string" && /^[1-9]\d{0,29}$/.test(v);
 const opaque = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,8192}$/.test(v);
-type Failure = "login_required" | "identity_mismatch" | "access_unconfirmed" | "check_unavailable";
+type Failure = "login_required" | "identity_mismatch" | "check_unavailable" | "source_unavailable"
+  | "grant_invalid" | "app_mismatch" | "grant_type" | "expiry_unknown" | "grant_expired"
+  | "read_scope" | "page_scope" | "page_missing" | "management_missing" | "user_mismatch";
 const failed = (reason: Failure) => ({ ok: false as const, reason });
 
 // Only the administrator probe uses this path. Do not promote a user token to
@@ -29,7 +31,7 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
     .is("shared_credential_id", null).is("branch_social_account_id", null);
   // If the row has a dedicated Page credential, a failed direct check is final.
   const row = await source.is("legacy_page_token_encrypted", null).maybeSingle();
-  if (row.error || row.data?.id !== cred.credential_id) return failed("access_unconfirmed");
+  if (row.error || row.data?.id !== cred.credential_id) return failed("source_unavailable");
 
   const token = cred.access_token;
   const signal = AbortSignal.timeout(20000);
@@ -50,38 +52,42 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
 
   // Meta must allow the saved user grant to inspect the pair. Use the same
   // Graph batch technique as social-oauth to keep tokens out of request URLs.
-  async function inspect(subject: string, type: "USER" | "PAGE") {
+  async function inspect(subject: string, type: "USER" | "PAGE", userId: string): Promise<Failure | null> {
     const batch = JSON.stringify([{ method: "GET", relative_url: "debug_token?input_token=" + encodeURIComponent(subject) }]);
     const result = await read("", token, new URLSearchParams({ batch }));
     if (!Array.isArray(result) || result.length !== 1 || result[0]?.code !== 200 ||
         typeof result[0].body !== "string") throw new Error("unavailable");
     const proof = JSON.parse(result[0].body);
     const data = proof?.data;
-    if (proof?.error || data?.error || data?.is_valid !== true || data.type !== type || data.app_id !== appId ||
-        !numeric(data.user_id) || (type === "PAGE" && data.profile_id !== rejoicePage)) return null;
+    if (proof?.error || data?.error || data?.is_valid !== true) return "grant_invalid";
+    if (data.app_id !== appId) return "app_mismatch";
+    if (data.type !== type) return "grant_type";
+    if (!numeric(data.user_id) || data.user_id !== userId) return "user_mismatch";
+    if (type === "PAGE" && data.profile_id !== rejoicePage) return "identity_mismatch";
     const expiry = [data.expires_at, data.data_access_expires_at];
-    if (!expiry.some(t => t > 0) || !expiry.every(t => Number.isSafeInteger(t) &&
-        (t === 0 || t > Date.now() / 1000))) return null;
+    if (!expiry.every(t => Number.isSafeInteger(t) && t >= 0) || !expiry.some(t => t > 0)) return "expiry_unknown";
+    if (expiry.some(t => t > 0 && t <= Date.now() / 1000)) return "grant_expired";
     const needed = type === "USER" ? ["pages_show_list", "pages_read_engagement"] : ["pages_read_engagement"];
-    if (!Array.isArray(data.scopes) || !needed.every(s => data.scopes.includes(s))) return null;
+    if (!Array.isArray(data.scopes) || !needed.every(s => data.scopes.includes(s))) return "read_scope";
     const granular = data.granular_scopes ?? [];
-    if (!Array.isArray(granular)) return null;
+    if (!Array.isArray(granular)) return "page_scope";
     for (const entry of granular) {
-      if (typeof entry?.scope !== "string") return null;
+      if (typeof entry?.scope !== "string") return "page_scope";
       if (entry.target_ids === undefined || (!needed.includes(entry.scope) &&
           !(type === "PAGE" && entry.scope.startsWith("pages_")))) continue;
-      if (!Array.isArray(entry.target_ids)) return null;
+      if (!Array.isArray(entry.target_ids)) return "page_scope";
       const ids = entry.target_ids.map((id: unknown) => Number.isSafeInteger(id) ? String(id) : id);
       if (!ids.every(numeric) || !ids.includes(rejoicePage) ||
-          (type === "PAGE" && ids.some((id: unknown) => id !== rejoicePage))) return null;
+          (type === "PAGE" && ids.some((id: unknown) => id !== rejoicePage))) return "page_scope";
     }
-    return data.user_id;
+    return null;
   }
 
   try {
     const me = await read("me?fields=id", token);
     if (!numeric(me.id) || me.id === rejoicePage) return failed("identity_mismatch");
-    if (await inspect(token, "USER") !== me.id) return failed("access_unconfirmed");
+    const userIssue = await inspect(token, "USER", me.id);
+    if (userIssue) return failed(userIssue);
     // Follow only cursors on the fixed endpoint. Never request tokens for
     // other Pages or use a paging URL supplied by the provider.
     let found = false, after = "";
@@ -93,8 +99,9 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
       for (const page of list.data) {
         if (!numeric(page?.id)) return failed("identity_mismatch");
         if (page.id !== rejoicePage) continue;
-        if (found || !Array.isArray(page.tasks) ||
-            !page.tasks.some((task: string) => management.has(task))) return failed("access_unconfirmed");
+        if (found) return failed("identity_mismatch");
+        if (!Array.isArray(page.tasks) ||
+            !page.tasks.some((task: string) => management.has(task))) return failed("management_missing");
         found = true;
       }
       if (!list.paging?.next) break;
@@ -102,11 +109,12 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
       if (!opaque(after) || cursors.has(after) || cursors.size >= 19) return failed("check_unavailable");
       cursors.add(after);
     } while (true);
-    if (!found) return failed("access_unconfirmed");
+    if (!found) return failed("page_missing");
     const page = await read(rejoicePage + "?fields=id,name,access_token", token);
     if (page.id !== rejoicePage || page.name !== pageName || !opaque(page.access_token) ||
         page.access_token === token) return failed("identity_mismatch");
-    if (await inspect(page.access_token, "PAGE") !== me.id) return failed("identity_mismatch");
+    const pageIssue = await inspect(page.access_token, "PAGE", me.id);
+    if (pageIssue) return failed(pageIssue);
     const owner = await read("me?fields=id,name", page.access_token);
     if (owner.id !== rejoicePage || owner.name !== pageName) return failed("identity_mismatch");
     return { ok: true as const, username: pageName };

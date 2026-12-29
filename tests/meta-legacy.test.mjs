@@ -243,8 +243,39 @@ test('legacy Facebook verification stops on any uncertain proof without leaking 
     assert.equal(result.ok, false);
     if (options.denied === true) assert.equal(result.reason, 'login_required');
     else if (options.failNetwork || options.denied === 'page') assert.equal(result.reason, 'check_unavailable');
-    else assert.match(result.reason, /^(identity_mismatch|access_unconfirmed|check_unavailable)$/);
+    else assert.match(result.reason, /^(identity_mismatch|check_unavailable|grant_invalid|app_mismatch|grant_type|user_mismatch|expiry_unknown|grant_expired|read_scope|page_scope|page_missing|management_missing)$/);
     assert.deepEqual(Object.keys(result).sort(), ['ok','reason','status']);
+  }
+});
+
+test('failed checks distinguish a missing Page from an invalid proof or missing management rights', async () => {
+  for (const [options, reason] of [
+    [{ row: { is_valid: false } }, 'source_unavailable'],
+    [{ grant: { is_valid: false } }, 'grant_invalid'],
+    [{ grant: { app_id: '1' } }, 'app_mismatch'],
+    [{ grant: { type: 'PAGE' } }, 'grant_type'],
+    [{ grant: { expires_at: 10 } }, 'grant_expired'],
+    [{ grant: { data_access_expires_at: 0 } }, 'expiry_unknown'],
+    [{ grant: { data_access_expires_at: null } }, 'expiry_unknown'],
+    [{ grant: { user_id: '302' } }, 'user_mismatch'],
+    [{ grant: { scopes: [] } }, 'read_scope'],
+    [{ grant: { granular_scopes: [{ scope: 'pages_show_list', target_ids: ['1'] }] } }, 'page_scope'],
+    [{ list: { data: [] } }, 'page_missing'],
+    [{ list: { data: [{ id: '887035347819963', tasks: ['CREATE_CONTENT'] }] } }, 'management_missing'],
+    [{ page: { profile_id: '222' } }, 'identity_mismatch'],
+  ]) {
+    const f = legacyUser(options);
+    const result = await f.call();
+    assert.deepEqual(result, { status: 200, ok: false, reason });
+    assert.ok(!f.reads.some(r => r.init.headers.Authorization === 'Bearer fixture-resolved-page'));
+    const api = load('services/socialService.ts', {
+      '../lib/supabase': { supabase: { functions: { invoke: async () => ({ data: result }) } } },
+      '../constants': { WEBHOOK_SPECS: {} },
+    });
+    const display = await api.testConnection(branch, 'facebook');
+    assert.equal(display.ok, false);
+    assert.ok(display.guidance);
+    assert.doesNotMatch(display.guidance, /fixture-|887035347819963|access_token/);
   }
 });
 
