@@ -67,7 +67,7 @@ test('verification binds both the callback result and a fresh, unexpired grant t
   }
 });
 
-test('Platform Setup only offers the four intended identities and never initializes a live client in the fixture', async t => {
+async function offlineServer(t, hub = 'throw Error("Unexpected Hub initialization");') {
   const server = await createServer({
     configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true }, esbuild: { jsx: 'automatic' },
@@ -75,11 +75,65 @@ test('Platform Setup only offers the four intended identities and never initiali
       name: 'offline-social', enforce: 'pre',
       load(id) {
         if (id.endsWith('/services/socialService.ts')) return 'export const checkConnections = () => { throw Error("Unexpected live lookup"); };';
-        if (id.endsWith('/lib/supabase.ts')) return 'throw Error("Unexpected Hub initialization");';
+        if (id.endsWith('/lib/supabase.ts')) return hub;
       },
     }],
   });
   t.after(() => server.close());
+  return server;
+}
+
+test('only a confirmed failed finish permits a new login and shows fixed guidance', async t => {
+  const server = await offlineServer(t, 'export const supabase = { functions: {} };');
+  const { supabase } = await server.ssrLoadModule('/lib/supabase.ts');
+  const { metaConnectionService: api, MetaTerminalError, MetaPendingError } =
+    await server.ssrLoadModule('/services/metaConnectionService.ts');
+  const attempt = { ...facebook, attemptId: 'synthetic' };
+  const failure = { success: false, terminal: true, reason: 'page_missing' };
+  const respond = (body, status = 400) => {
+    supabase.functions.invoke = () => ({ error: { context: Response.json(body, { status }) } });
+  };
+  for (const [reason, message] of [
+    ['page_missing', /approved Page/], ['management_missing', /full access/],
+    ['scope_mismatch', /read-only request/], ['identity_mismatch', /Page ID/],
+    ['provider_rejected', /complete the check with Meta/], ['save_failed', /could not save/],
+    ['grant_invalid', /validate this grant/], ['unavailable', /new login later/],
+  ]) {
+    respond({ ...failure, reason });
+    await assert.rejects(api.finish(attempt), err => err instanceof MetaTerminalError && message.test(err.guidance));
+  }
+  respond({ success: false, pending: true }, 409);
+  await assert.rejects(api.finish(attempt), MetaPendingError);
+  const ambiguous = err => !(err instanceof MetaTerminalError) && !err.guidance && !err.message.includes('private-marker');
+  for (const patch of [
+    { terminal: false }, { terminal: 'true' }, { success: true }, { reason: '__proto__' },
+    { reason: 'private-marker' }, { error: 'private-marker' }, { pending: false },
+  ]) {
+    respond({ ...failure, ...patch });
+    await assert.rejects(api.finish(attempt), ambiguous);
+  }
+  respond(failure);
+  await assert.rejects(api.options(facebook), ambiguous);
+  await assert.rejects(api.cancel(attempt), ambiguous);
+  respond(failure, 200);
+  await assert.rejects(api.finish(attempt), ambiguous);
+  supabase.functions.invoke = () => ({ data: failure });
+  await assert.rejects(api.finish(attempt), ambiguous);
+  supabase.functions.invoke = () => ({ error: { context: new Response('private-marker', { status: 502 }) } });
+  await assert.rejects(api.finish(attempt), ambiguous);
+});
+
+test('Platform Setup only offers the four intended identities and never initializes a live client in the fixture', async t => {
+  const server = await offlineServer(t);
+  await t.test('Page approval starts unchecked and requires full access to this exact Page', async () => {
+    const { MetaAdminConfirmation } = await server.ssrLoadModule('/components/MetaAdminControls.tsx');
+    const status = { state: 'ready', pageName: 'Fixture Page', pageId: '910001' };
+    const form = renderToStaticMarkup(createElement(MetaAdminConfirmation, { status, disabled: false }));
+    assert.match(form, /both Rejoice connections.*Meta Business Suite.*full access.*exact name and ID.*Fixture Page \(910001\)/);
+    assert.match(form, /<input type="checkbox"/);
+    assert.doesNotMatch(form, /<input[^>]*checked/);
+    assert.match(form, /<button[^>]*disabled[^>]*>Approve Page/);
+  });
   const { default: Wizard, RejoiceIdentityCheck } = await server.ssrLoadModule('/pages/PlatformSetupWizard.tsx');
   const source = { id: 'source', slug: 'rejoice', is_active: true };
   const row = { credential_id: 'row', platform: 'facebook', is_connected: true, platform_user_id: '887035347819963' };

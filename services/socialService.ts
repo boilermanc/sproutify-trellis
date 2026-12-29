@@ -135,7 +135,7 @@ const facebookCheckHelp = new Map([
   ['read_scope', 'The Facebook grant lacks a required Page read permission.'],
   ['page_scope', 'The Facebook permissions do not confirm the exact Rejoice Page.'],
   ['user_mismatch', 'Meta did not match the grant to the same Facebook user.'],
-  ['page_missing', 'Meta omitted Rejoice from the Pages available to this login.'],
+  ['page_missing', 'Meta omitted Rejoice from the Page list and did not confirm read access to its exact Page ID.'],
   ['management_missing', 'Meta listed Rejoice without confirming management rights for this login.'],
   ['identity_mismatch', 'The Facebook identity check did not match the expected Rejoice account.'],
   ['check_unavailable', 'The Rejoice Facebook check is unavailable. Try again later.'],
@@ -144,7 +144,7 @@ export async function testConnection(
   branchId: string,
   platform: SocialPlatform,
   branchSocialAccountId?: string,
-): Promise<{ ok: boolean; username?: string; error?: string; guidance?: string }> {
+): Promise<{ ok: boolean; username?: string; error?: string; guidance?: string; proof?: 'direct_page' }> {
   if (!branchId || !platform) {
     return { ok: false, error: 'Branch and platform are required' };
   }
@@ -160,6 +160,7 @@ export async function testConnection(
   return {
     ok: true,
     username: typeof data.username === 'string' ? data.username : undefined,
+    ...(platform === 'facebook' && data.proof === 'direct_page' && { proof: 'direct_page' as const }),
   };
 }
 

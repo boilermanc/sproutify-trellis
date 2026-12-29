@@ -6,6 +6,9 @@ export const rejoicePage = "887035347819963";
 const pageName = "Rejoice, the app";
 const graph = "https://graph.facebook.com/v24.0/";
 const management = new Set(["MANAGE", "PROFILE_PLUS_MANAGE", "PROFILE_PLUS_FULL_CONTROL"]);
+const validTasks = (tasks: unknown): tasks is string[] =>
+  Array.isArray(tasks) && tasks.every(task => typeof task === "string" && task.trim());
+const canManage = (tasks: unknown) => validTasks(tasks) && tasks.some(task => management.has(task));
 const numeric = (v: unknown): v is string => typeof v === "string" && /^[1-9]\d{0,29}$/.test(v);
 const opaque = (v: unknown): v is string => typeof v === "string" && /^[\x21-\x7e]{1,8192}$/.test(v);
 type Failure = "login_required" | "identity_mismatch" | "check_unavailable" | "source_unavailable"
@@ -74,14 +77,14 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
 
   // Meta must allow the saved user grant to inspect the pair. Use the same
   // Graph batch technique as social-oauth to keep tokens out of request URLs.
-  async function inspect(subject: string, type: "USER" | "PAGE", userId: string): Promise<Failure | null> {
+  async function inspect(subject: string, type: "USER" | "PAGE", userId: string): Promise<Failure | { targetedRead: boolean; until: number }> {
     const batch = JSON.stringify([{ method: "GET", relative_url: "debug_token?input_token=" + encodeURIComponent(subject) }]);
     const result = await read("", token, new URLSearchParams({ batch }));
     if (!Array.isArray(result) || result.length !== 1 || result[0]?.code !== 200 ||
         typeof result[0].body !== "string") throw new Error("unavailable");
     const proof = JSON.parse(result[0].body);
     const data = proof?.data;
-    if (proof?.error || data?.error || data?.is_valid !== true) return "grant_invalid";
+    if (proof?.error || proof?.errors || data?.error || data?.errors || data?.is_valid !== true) return "grant_invalid";
     if (data.app_id !== appId) return "app_mismatch";
     if (data.type !== type) return "grant_type";
     if (!numeric(data.user_id) || data.user_id !== userId) return "user_mismatch";
@@ -93,6 +96,7 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
     if (!Array.isArray(data.scopes) || !needed.every(s => data.scopes.includes(s))) return "read_scope";
     const granular = data.granular_scopes ?? [];
     if (!Array.isArray(granular)) return "page_scope";
+    let targetedRead = false;
     for (const entry of granular) {
       if (typeof entry?.scope !== "string") return "page_scope";
       if (entry.target_ids === undefined || (!needed.includes(entry.scope) &&
@@ -101,15 +105,16 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
       const ids = entry.target_ids.map((id: unknown) => Number.isSafeInteger(id) ? String(id) : id);
       if (!ids.every(numeric) || !ids.includes(rejoicePage) ||
           (type === "PAGE" && ids.some((id: unknown) => id !== rejoicePage))) return "page_scope";
+      if (entry.scope === "pages_read_engagement") targetedRead = true;
     }
-    return null;
+    return { targetedRead, until: Math.min(...expiry.filter(t => t > 0)) };
   }
 
   try {
     const me = await read("me?fields=id", token);
     if (!numeric(me.id) || me.id === rejoicePage) return failed("identity_mismatch");
-    const userIssue = await inspect(token, "USER", me.id);
-    if (userIssue) return failed(userIssue);
+    const userProof = await inspect(token, "USER", me.id);
+    if (typeof userProof === "string") return failed(userProof);
     // Follow only cursors on the fixed endpoint. Never request tokens for
     // other Pages or use a paging URL supplied by the provider.
     let found = false, after = "";
@@ -120,26 +125,43 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
       if (!Array.isArray(list.data)) return failed("check_unavailable");
       for (const page of list.data) {
         if (!numeric(page?.id)) return failed("identity_mismatch");
-        if (page.id !== rejoicePage) continue;
+        if (page.id !== rejoicePage) {
+          if (!validTasks(page.tasks)) return failed("check_unavailable");
+          continue;
+        }
         if (found) return failed("identity_mismatch");
-        if (!Array.isArray(page.tasks) ||
-            !page.tasks.some((task: string) => management.has(task))) return failed("management_missing");
+        if (!canManage(page.tasks)) return failed("management_missing");
         found = true;
       }
-      if (!list.paging?.next) break;
+      if (list.paging !== undefined && (!list.paging || typeof list.paging !== "object" ||
+          Array.isArray(list.paging))) return failed("check_unavailable");
+      const cursor = list.paging?.cursors;
+      if (cursor !== undefined && (!cursor || typeof cursor !== "object" || Array.isArray(cursor) ||
+          (cursor.after !== undefined && !opaque(cursor.after)) ||
+          (cursor.before !== undefined && !opaque(cursor.before)))) return failed("check_unavailable");
+      if (list.paging?.next === undefined) break;
+      if (!opaque(list.paging.next)) return failed("check_unavailable");
       after = list.paging.cursors?.after;
       if (!opaque(after) || cursors.has(after) || cursors.size >= 19) return failed("check_unavailable");
       cursors.add(after);
     } while (true);
-    if (!found) return failed("page_missing");
+    // A business-owned Page can be omitted from /me/accounts. For this one
+    // audited source require explicit read targeting on both proofs. A listed
+    // denial above is final. The direct result only establishes read identity.
+    if (!found && !userProof.targetedRead) return failed("page_missing");
+    if (userProof.until <= Date.now() / 1000) return failed("grant_expired");
     const page = await read(rejoicePage + "?fields=id,name,access_token", token);
     if (page.id !== rejoicePage || page.name !== pageName || !opaque(page.access_token) ||
         page.access_token === token) return failed("identity_mismatch");
-    const pageIssue = await inspect(page.access_token, "PAGE", me.id);
-    if (pageIssue) return failed(pageIssue);
+    if (page.tasks !== undefined && !canManage(page.tasks)) return failed("management_missing");
+    const pageProof = await inspect(page.access_token, "PAGE", me.id);
+    if (typeof pageProof === "string") return failed(pageProof);
+    if (!found && !pageProof.targetedRead) return failed("page_scope");
     const owner = await read("me?fields=id,name", page.access_token);
     if (owner.id !== rejoicePage || owner.name !== pageName) return failed("identity_mismatch");
-    return { ok: true as const, username: pageName };
+    if (owner.tasks !== undefined && !canManage(owner.tasks)) return failed("management_missing");
+    if (Math.min(userProof.until, pageProof.until) <= Date.now() / 1000) return failed("grant_expired");
+    return { ok: true as const, username: pageName, ...(!found && { proof: "direct_page" }) };
   } catch (e) {
     return failed(e instanceof Error && e.message === "login_required" ? "login_required" : "check_unavailable");
   }

@@ -110,7 +110,7 @@ function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
       </div>}
       {(status.state === 'ready' || (status.state === 'staged' && status.canRotate)) &&
         <Fragment key={refresh}>
-          <Confirmation status={status} disabled={busy} onConfirm={save} />
+          <MetaAdminConfirmation status={status} disabled={busy} onConfirm={save} />
         </Fragment>}
       <p className="text-xs leading-5 text-slate-600">
         Facebook login requests read access to the Page list and engagement only. Instagram requires a separately verified, linked professional account.
@@ -119,7 +119,7 @@ function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
   </section>;
 }
 
-function Confirmation({ status, disabled, onConfirm }: { status: MetaAdminStatus; disabled: boolean; onConfirm: () => void }) {
+export function MetaAdminConfirmation({ status, disabled, onConfirm }: { status: MetaAdminStatus; disabled: boolean; onConfirm: () => void }) {
   const [typed, setTyped] = useState('');
   const [checked, setChecked] = useState(false);
   const rotate = status.state === 'staged';
@@ -139,7 +139,7 @@ function Confirmation({ status, disabled, onConfirm }: { status: MetaAdminStatus
         onChange={event => setChecked(event.target.checked)} />
       <span>{rotate
         ? 'I have approval for this change and verified the staged replacement with Meta for the Rejoice app.'
-        : 'I verified both Rejoice connections and confirmed the Page name and ID in Meta Business Suite.'}</span>
+        : `I verified both Rejoice connections. In Meta Business Suite, I confirmed I have full access to this Page and matched its exact name and ID to ${status.pageName} (${status.pageId}).`}</span>
     </label>
     <label className="block break-words font-semibold">Type {expected} to confirm
       <input type="text" className="mt-1 block min-h-11 w-full rounded-xl border border-slate-300 px-3 text-base font-normal"

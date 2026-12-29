@@ -149,7 +149,7 @@ test('admin identity checks work independently of the Facebook reporting fields'
 });
 
 // Public target identifiers with synthetic actors, Page lists and grant proofs.
-function legacyUser({ row = {}, grant = {}, page = {}, list, owner = {}, slug = 'rejoice',
+function legacyUser({ row = {}, grant = {}, page = {}, list, direct = {}, owner = {}, slug = 'rejoice',
   denied, failNetwork, credentials = {}, role } = {}) {
   const id = '887035347819963', app_id = '2339658906483600', name = 'Rejoice, the app';
   const primary = 'fixture-provider', resolved = 'fixture-resolved-page';
@@ -177,10 +177,10 @@ function legacyUser({ row = {}, grant = {}, page = {}, list, owner = {}, slug = 
       }
       if (url.endsWith('/me?fields=id')) return { id: '301' };
       if (url.includes('/me/accounts?')) {
-        if (!url.includes('&after=')) return { data: [{ id: '222' }], paging: { next: 'https://untrusted.invalid/', cursors: { after: 'second' } } };
+        if (!url.includes('&after=')) return { data: [{ id: '222', tasks: ['ANALYZE'] }], paging: { next: 'https://untrusted.invalid/', cursors: { after: 'second' } } };
         return list ?? { data: [{ id, tasks: ['PROFILE_PLUS_FULL_CONTROL'] }] };
       }
-      if (url.endsWith('/' + id + '?fields=id,name,access_token')) return { id, name, access_token: resolved };
+      if (url.endsWith('/' + id + '?fields=id,name,access_token')) return { id, name, access_token: resolved, ...direct };
       if (url.endsWith('/me?fields=id,name') && auth === 'Bearer ' + resolved) return { id, name, ...owner };
       return { error: { message: resolved } };
     },
@@ -205,6 +205,98 @@ test('Rejoice accepts an existing developer USER grant only after Page and manag
       assert.equal(batch[0].method, 'GET');
       assert.match(batch[0].relative_url, /^debug_token\?input_token=fixture-/);
     }
+  }
+});
+
+test('an omitted business Page requires independent direct proof and never saves the transient grant', async () => {
+  const id = '887035347819963';
+  const scopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts', 'instagram_basic'];
+  for (const grants of [
+    {},
+    // Broader existing permissions may be inspected by this read-only probe.
+    // The separate OAuth suite rejects broad Page grants for storage.
+    { grant: { scopes, granular_scopes: [{ scope: 'pages_read_engagement', target_ids: ['222', id] }] },
+      page: { scopes, granular_scopes: [{ scope: 'pages_read_engagement', target_ids: [Number(id)] }] } },
+  ]) {
+    const f = legacyUser({ ...grants, list: { data: [{ id: '333', tasks: ['MANAGE'] }] } });
+    assert.deepEqual(await f.call(), { status: 200, ok: true, username: 'Rejoice, the app', proof: 'direct_page' });
+    assert.deepEqual(f.rpc.map(r => r.name), ['get_social_credential', 'get_rejoice_identity']);
+    assert.deepEqual(f.reads.filter(r => r.url.includes('/me/accounts?')).map(r => new URL(r.url).searchParams.get('after')),
+      [null, 'second']);
+    const lookups = f.reads.filter(r => r.url.includes('access_token'));
+    assert.deepEqual(lookups.map(r => r.url), ['https://graph.facebook.com/v24.0/' + id + '?fields=id,name,access_token']);
+    assert.ok(f.reads.indexOf(lookups[0]) > f.reads.findLastIndex(r => r.url.includes('/me/accounts?')));
+    assert.equal(lookups[0].init.headers.Authorization, 'Bearer fixture-provider');
+    assert.equal(f.reads.at(-1).url, 'https://graph.facebook.com/v24.0/me?fields=id,name');
+    assert.equal(f.reads.at(-1).init.headers.Authorization, 'Bearer fixture-resolved-page');
+    for (const { url, init } of f.reads) {
+      assert.equal(new URL(url).origin, 'https://graph.facebook.com');
+      assert.doesNotMatch(url, /fixture-|untrusted|input_token|access_token=/);
+      if (init.method === 'POST') {
+        const batch = JSON.parse(init.body.get('batch'));
+        assert.equal(batch.length, 1);
+        assert.equal(batch[0].method, 'GET');
+        assert.match(batch[0].relative_url, /^debug_token\?input_token=fixture-/);
+      } else assert.equal(init.method ?? 'GET', 'GET');
+    }
+  }
+});
+
+test('no direct lookup follows missing USER targeting, refused management, bad paging or conflicting identity', async () => {
+  const id = '887035347819963';
+  const managed = { id, tasks: ['MANAGE'] };
+  for (const [patch, reason] of [
+    ...[undefined, [], [{ scope: 'pages_read_engagement' }], [{ scope: 'pages_show_list', target_ids: [id] }]]
+      .map(granular_scopes => [{ grant: { granular_scopes } }, 'page_missing']),
+    [{ grant: { granular_scopes: [{ scope: 'pages_read_engagement', target_ids: ['222'] }] } }, 'page_scope'],
+    [{ list: { data: [managed, managed] } }, 'identity_mismatch'],
+    [{ list: { data: [{ id: '222' }] } }, 'check_unavailable'],
+    [{ grant: { errors: [{ message: 'fixture' }] } }, 'grant_invalid'],
+    [{ list: { data: [{ id: 'bad' }] } }, 'identity_mismatch'],
+    ...[undefined, [], ['CREATE_CONTENT']].map(tasks => [{ list: { data: [{ id, tasks }] } }, 'management_missing']),
+    [{ list: { data: null } }, 'check_unavailable'],
+    ...[null, [], { next: false }, { next: '' }, { cursors: { after: false } }, { cursors: { before: '' } }]
+      .map(paging => [{ list: { data: [], paging } }, 'check_unavailable']),
+    [{ list: { data: [], paging: { next: 'invalid' } } }, 'check_unavailable'],
+    [{ list: { data: [], paging: { next: 'loop', cursors: { after: 'second' } } } }, 'check_unavailable'],
+    [{ slug: 'pera' }, 'identity_mismatch'],
+    [{ row: { branch_id: account } }, 'source_unavailable'],
+  ]) {
+    const f = legacyUser({ list: { data: [] }, ...patch });
+    assert.deepEqual(await f.call(), { status: 200, ok: false, reason });
+    assert.equal(f.reads.some(r => r.url.includes('access_token')), false);
+  }
+});
+
+test('the directly resolved Page must match its target, app, user, expiry, granular read scope and own profile', async () => {
+  const id = '887035347819963';
+  for (const [patch, reason] of [
+    ...[{ id: '222' }, { name: 'Other Page' }, { access_token: null }, { access_token: 'fixture-provider' }]
+      .map(direct => [{ direct }, 'identity_mismatch']),
+    ...[undefined, [], [{ scope: 'pages_read_engagement' }], [{ scope: 'pages_show_list', target_ids: [id] }],
+      [{ scope: 'pages_read_engagement', target_ids: ['222'] }], [{ scope: 'pages_read_engagement', target_ids: [id, '222'] }]]
+      .map(granular_scopes => [{ page: { granular_scopes } }, 'page_scope']),
+    [{ page: { type: 'USER' } }, 'grant_type'],
+    [{ page: { app_id: '1' } }, 'app_mismatch'],
+    [{ page: { user_id: '302' } }, 'user_mismatch'],
+    [{ page: { profile_id: '222' } }, 'identity_mismatch'],
+    [{ page: { data_access_expires_at: 1 } }, 'grant_expired'],
+    [{ page: { is_valid: false } }, 'grant_invalid'],
+    [{ owner: { id: '222' } }, 'identity_mismatch'],
+    [{ owner: { name: 'Other Page' } }, 'identity_mismatch'],
+  ]) {
+    const f = legacyUser({ list: { data: [] }, ...patch });
+    assert.deepEqual(await f.call(), { status: 200, ok: false, reason });
+    assert.equal(f.reads.filter(r => r.url.includes('access_token')).length, 1);
+    assert.equal(f.reads.some(r => r.init.headers.Authorization === 'Bearer fixture-resolved-page'), !!patch.owner);
+  }
+});
+
+test('direct Rejoice proof never overrides explicit denial from either Page lookup', async () => {
+  for (const patch of [{ direct: { tasks: ['ANALYZE'] } }, { owner: { tasks: ['CREATE_CONTENT'] } },
+    { direct: { tasks: ['MANAGE', null] } }, { owner: { tasks: [] } }]) {
+    const f = legacyUser({ list: { data: [] }, ...patch });
+    assert.deepEqual(await f.call(), { status: 200, ok: false, reason: 'management_missing' });
   }
 });
 
@@ -265,7 +357,7 @@ test('legacy Facebook verification stops on any uncertain proof without leaking 
     { grant: { type: 'PAGE' } }, { grant: { user_id: '302' } }, { grant: { app_id: '1' } },
     { grant: { is_valid: false } }, { grant: { expires_at: 100 } }, { grant: { scopes: ['pages_show_list'] } },
     { grant: { granular_scopes: [{ scope: 'pages_show_list', target_ids: ['222'] }] } },
-    { list: { data: [managed, managed] } }, { list: { data: [] } },
+    { list: { data: [managed, managed] } }, { list: { data: [] }, grant: { granular_scopes: [] } },
     { list: { data: [{ ...managed, tasks: ['CREATE_CONTENT'] }] } },
     { list: { data: [managed], paging: { next: 'loop', cursors: { after: 'second' } } } },
     { page: { profile_id: '222' } }, { page: { user_id: '302' } }, { page: { type: 'USER' } },
@@ -296,7 +388,7 @@ test('failed checks distinguish a missing Page from an invalid proof or missing 
     [{ grant: { user_id: '302' } }, 'user_mismatch'],
     [{ grant: { scopes: [] } }, 'read_scope'],
     [{ grant: { granular_scopes: [{ scope: 'pages_show_list', target_ids: ['1'] }] } }, 'page_scope'],
-    [{ list: { data: [] } }, 'page_missing'],
+    [{ list: { data: [] }, grant: { granular_scopes: [] } }, 'page_missing'],
     [{ list: { data: [{ id: '887035347819963', tasks: ['CREATE_CONTENT'] }] } }, 'management_missing'],
     [{ page: { profile_id: '222' } }, 'identity_mismatch'],
   ]) {

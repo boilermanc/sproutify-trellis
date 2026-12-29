@@ -4,13 +4,27 @@ const numeric = value => typeof value === 'string' && /^[1-9]\d{0,29}$/.test(val
 const opaque = value => typeof value === 'string' && /^[\x21-\x7e]+$/.test(value);
 // Meta publishes both classic and new Page Experience task names.
 const management = new Set(['MANAGE', 'PROFILE_PLUS_MANAGE', 'PROFILE_PLUS_FULL_CONTROL']);
+const validTasks = tasks => Array.isArray(tasks) && tasks.every(task => typeof task === 'string' && task.trim());
+const canManage = tasks => validTasks(tasks) && tasks.some(task => management.has(task));
+
+// Public identity pins from docs/META_CONNECTIONS.md. Only the server's
+// audited business approval can extend the source Page's direct check.
+const rejoicePage = '887035347819963';
+const directPages = new Map([
+  [rejoicePage, 'Rejoice, the app'],
+  ['1616428924879090', 'Frontage IQ'],
+  ['1518246971375845', '24/7 Morning Brief'],
+  ['1451431684722407', 'Sweetwater Technology'],
+  ['1508039525731255', 'Pera'],
+]);
+
 function requireGrant(condition, code) {
   if (!condition) throw new Error(code);
 }
 
 function checkProof(data, { appId, pageId, instagramId, scopes }, type, now) {
   const page = type === 'PAGE';
-  requireGrant(data?.is_valid === true && !data.error && data.app_id === appId &&
+  requireGrant(data?.is_valid === true && !data.error && !data.errors && data.app_id === appId &&
     data.type === type && numeric(data.user_id) && (!page || data.profile_id === pageId), 'META_TOKEN_MISMATCH');
   const expiry = [data.expires_at, data.data_access_expires_at];
   requireGrant(expiry.every(t => Number.isSafeInteger(t) && (t === 0 || t > now)) &&
@@ -23,6 +37,7 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now) {
     (!page || data.scopes.every(allowed)), 'META_SCOPE_MISMATCH');
   const granular = data.granular_scopes ?? [];
   requireGrant(Array.isArray(granular), 'META_SCOPE_MISMATCH');
+  let targetedRead = false;
   for (const permission of granular) {
     requireGrant(typeof permission?.scope === 'string' && (!page || allowed(permission.scope)), 'META_SCOPE_MISMATCH');
     if (!scopes.includes(permission.scope) || permission.target_ids === undefined) continue;
@@ -31,8 +46,9 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now) {
     const ids = permission.target_ids.map(id => Number.isSafeInteger(id) ? String(id) : id);
     requireGrant(ids.every(numeric) && ids.includes(target) && (!page || ids.every(id => id === target)),
       'META_SCOPE_MISMATCH');
+    if (permission.scope === 'pages_read_engagement') targetedRead = true;
   }
-  return Math.min(...expiry.filter(t => t > 0));
+  return { userId: data.user_id, expiry: Math.min(...expiry.filter(t => t > 0)), targetedRead };
 }
 
 export async function verifyMetaGrant(input, fetchImpl = fetch) {
@@ -59,7 +75,7 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
       const response = await fetchImpl(url.href, { ...options, redirect: 'error', cache: 'no-store', signal });
       if (!response.ok) throw new Error();
       const result = await response.json();
-      if (!result || result.error) throw new Error();
+      if (!result || result.error || result.errors) throw new Error();
       return result;
     } catch {
       // Never log or propagate provider diagnostics, URLs or request bodies.
@@ -79,9 +95,8 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
       typeof row.body === 'string', 'META_PROVIDER_REJECTED');
     let proof;
     try { proof = JSON.parse(row.body); } catch { throw new Error('META_PROVIDER_REJECTED'); }
-    requireGrant(proof && !proof.error, 'META_PROVIDER_REJECTED');
-    const expiry = checkProof(proof.data, input, type, Date.now() / 1000);
-    return { userId: proof.data.user_id, expiry };
+    requireGrant(proof && !proof.error && !proof.errors, 'META_PROVIDER_REJECTED');
+    return checkProof(proof.data, input, type, Date.now() / 1000);
   }
 
   const start = Math.floor(Date.now() / 1000);
@@ -105,28 +120,50 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
     requireGrant(Array.isArray(list.data), 'META_INVALID_PAGES');
     for (const row of list.data) {
       requireGrant(numeric(row?.id), 'META_INVALID_PAGES');
-      if (row.id !== pageId) continue;
+      if (row.id !== pageId) {
+        requireGrant(typeof row.name === 'string' && row.name.trim() && validTasks(row.tasks), 'META_INVALID_PAGES');
+        continue;
+      }
       requireGrant(!match && isTarget(row), 'META_PAGE_MISMATCH');
-      requireGrant(Array.isArray(row.tasks) && row.tasks.some(task => management.has(task)), 'META_PAGE_ACCESS_REQUIRED');
+      requireGrant(canManage(row.tasks), 'META_PAGE_ACCESS_REQUIRED');
       match = row;
     }
-    if (!list.paging?.next) break;
-    after = list.paging.cursors?.after;
-    requireGrant(opaque(after) && !cursors.has(after) && cursors.size < 19, 'META_INVALID_PAGES');
+    if (list.paging === undefined) break;
+    const paging = list.paging;
+    requireGrant(paging && typeof paging === 'object' && !Array.isArray(paging), 'META_INVALID_PAGES');
+    if (paging.cursors !== undefined) {
+      const cursor = paging.cursors;
+      requireGrant(cursor && typeof cursor === 'object' && !Array.isArray(cursor) &&
+        (cursor.after === undefined || opaque(cursor.after)) &&
+        (cursor.before === undefined || opaque(cursor.before)), 'META_INVALID_PAGES');
+    }
+    if (paging.next === undefined) break;
+    after = paging.cursors?.after;
+    requireGrant(opaque(paging.next) && opaque(after) && !cursors.has(after) && cursors.size < 19, 'META_INVALID_PAGES');
     cursors.add(after);
   } while (true);
-  requireGrant(match, 'META_PAGE_MISMATCH');
+
+  // A business-owned Page can be absent from an otherwise complete list.
+  // Never treat a listed mismatch, task denial or failed scan as absence.
+  if (!match) {
+    requireGrant(!instagram && appId === '2339658906483600' && directPages.get(pageId) === pageName &&
+      (pageId === rejoicePage || input.businessVerified === true) && login.targetedRead, 'META_PAGE_MISSING');
+    requireGrant(Math.min(start + exchange.expires_in, login.expiry) > Date.now() / 1000, 'META_EXPIRED');
+  }
 
   const page = await request(pageId, {
     fields: 'id,name,access_token' + (instagram ? ',instagram_business_account' : ''),
   }, user);
   requireGrant(isTarget(page) && opaque(page.access_token) &&
     page.access_token !== user, 'META_PAGE_MISMATCH');
+  if (!match && page.tasks !== undefined) requireGrant(canManage(page.tasks), 'META_PAGE_ACCESS_REQUIRED');
   const pageToken = page.access_token;
   const grant = await inspect(pageToken, 'PAGE');
   requireGrant(grant.userId === login.userId, 'META_TOKEN_MISMATCH');
+  if (!match) requireGrant(grant.targetedRead, 'META_SCOPE_MISMATCH');
   const owner = await request('me', { fields: 'id,name' }, pageToken);
   requireGrant(isTarget(owner), 'META_PAGE_MISMATCH');
+  if (!match && owner.tasks !== undefined) requireGrant(canManage(owner.tasks), 'META_PAGE_ACCESS_REQUIRED');
 
   let username = '';
   if (instagram) {
