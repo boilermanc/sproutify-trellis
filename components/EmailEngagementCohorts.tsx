@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Download, Loader2, MousePointerClick, RefreshCw, ShoppingBag, Users, X } from 'lucide-react';
-import { BranchInfo, EnrichedProfile } from '../types';
+import { Download, Loader2, MousePointerClick, ShoppingBag, Users, X } from 'lucide-react';
+import { EnrichedProfile } from '../types';
 import {
   CampaignEngagementRecipient,
   fetchRecentCampaignEngagement,
-  RecentCampaignPerformance,
 } from '../services/emailReportingService';
 
+type CohortCampaign = { id: string; subject: string };
+
 interface Props {
-  branches: BranchInfo[];
+  branchSlug: string;
+  campaigns: CohortCampaign[];
   profiles: EnrichedProfile[];
 }
 
@@ -52,39 +54,26 @@ const downloadCohort = (cohort: Cohort, branchSlug: string) => {
   URL.revokeObjectURL(url);
 };
 
-const EmailEngagementCohorts: React.FC<Props> = ({ branches, profiles }) => {
-  const activeBranches = useMemo(() => branches.filter((branch) => branch.is_active), [branches]);
-  const defaultBranch = useMemo(() => {
-    return activeBranches.find((branch) => /atl.*urban.*farm/i.test(`${branch.slug} ${branch.name}`))?.slug
-      || activeBranches[0]?.slug
-      || '';
-  }, [activeBranches]);
-  const [branchSlug, setBranchSlug] = useState(defaultBranch);
-  const [campaigns, setCampaigns] = useState<RecentCampaignPerformance[]>([]);
+const EmailEngagementCohorts: React.FC<Props> = ({ branchSlug, campaigns, profiles }) => {
   const [recipientsByCampaign, setRecipientsByCampaign] = useState<Record<string, CampaignEngagementRecipient[]>>({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(campaigns.length >= 2);
   const [error, setError] = useState<string | null>(null);
   const [selectedCohort, setSelectedCohort] = useState<Cohort | null>(null);
 
   useEffect(() => {
-    if (!branchSlug && defaultBranch) setBranchSlug(defaultBranch);
-  }, [branchSlug, defaultBranch]);
-
-  const load = async () => {
-    if (!branchSlug) return;
-    setLoading(true);
-    setError(null);
-    const result = await fetchRecentCampaignEngagement(branchSlug, 5);
-    setCampaigns(result.campaigns);
-    setRecipientsByCampaign(result.recipientsByCampaign);
-    setError(result.error);
-    setLoading(false);
-  };
-
-  useEffect(() => { load(); }, [branchSlug]);
+    if (campaigns.length < 2) return;
+    const controller = new AbortController();
+    fetchRecentCampaignEngagement(campaigns.map((campaign) => campaign.id), controller.signal).then((result) => {
+      if (controller.signal.aborted) return;
+      setRecipientsByCampaign(result.recipientsByCampaign);
+      setError(result.error);
+      setLoading(false);
+    });
+    return () => controller.abort();
+  }, [campaigns]);
 
   const cohorts = useMemo<Cohort[]>(() => {
-    if (campaigns.length === 0) return [];
+    if (campaigns.length < 2 || loading || error) return [];
 
     const profileByEmail = new Map<string, EnrichedProfile>();
     for (const profile of profiles) {
@@ -104,7 +93,7 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branches, profiles }) => {
       );
     }
 
-    const personFor = (email: string, campaignSet: RecentCampaignPerformance[]): CohortPerson => {
+    const personFor = (email: string, campaignSet: CohortCampaign[]): CohortPerson => {
       const profile = profileByEmail.get(email);
       let campaignsOpened = 0;
       let campaignsClicked = 0;
@@ -129,7 +118,7 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branches, profiles }) => {
     };
 
     const frequency = (
-      campaignSet: RecentCampaignPerformance[],
+      campaignSet: CohortCampaign[],
       event: 'deliveredAt' | 'firstOpenedAt' | 'firstClickedAt',
     ) => {
       const counts = new Map<string, number>();
@@ -181,7 +170,7 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branches, profiles }) => {
       tone: 'rose',
     };
     return [both, twoOfThree, threeOfFive, clicked, ordered];
-  }, [campaigns, recipientsByCampaign, profiles]);
+  }, [campaigns, recipientsByCampaign, profiles, loading, error]);
 
   const toneClasses: Record<Cohort['tone'], string> = {
     emerald: 'border-emerald-100 bg-emerald-50/60 text-emerald-700',
@@ -192,34 +181,19 @@ const EmailEngagementCohorts: React.FC<Props> = ({ branches, profiles }) => {
   };
 
   return (
-    <div className="mb-6 border border-slate-200 bg-white p-6">
-      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <Users size={17} className="text-emerald-600" /> Engagement cohorts
-          </h3>
-          <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">
-            Repeat opens, high-intent clicks, and post-open purchasing
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <select
-            value={branchSlug}
-            onChange={(event) => setBranchSlug(event.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-emerald-400"
-            aria-label="Engagement cohort branch"
-          >
-            {activeBranches.map((branch) => <option key={branch.id} value={branch.slug}>{branch.name}</option>)}
-          </select>
-          <button type="button" onClick={load} disabled={loading || !branchSlug} className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 disabled:opacity-40" aria-label="Refresh engagement cohorts">
-            {loading ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
-          </button>
-        </div>
+    <div className="mb-6 border border-slate-200 bg-white p-4 sm:p-6">
+      <div className="mb-5">
+        <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+          <Users size={17} className="text-emerald-600" /> Engagement cohorts
+        </h3>
+        <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+          Repeat opens, high-intent clicks, and post-open purchasing
+        </p>
       </div>
 
       {error ? (
         <div className="rounded-2xl border border-rose-100 bg-rose-50 p-4 text-xs font-bold text-rose-700">Couldn’t load engagement cohorts. {error}</div>
-      ) : loading && campaigns.length === 0 ? (
+      ) : loading ? (
         <div className="flex items-center justify-center gap-2 py-10 text-xs font-bold text-slate-400"><Loader2 size={16} className="animate-spin" /> Loading recipient engagement…</div>
       ) : campaigns.length < 2 ? (
         <div className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">At least two tracked campaigns are required for repeat-engagement reporting.</div>

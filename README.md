@@ -19,6 +19,23 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 3. Run the app:
    `npm run dev`
 
+## Email performance
+
+Under **Reports → Email**, choose a branch to filter cohorts, suppressions,
+rates and campaign details together. Cohorts use up to five recent launches.
+The rates cover all campaigns in the selection. Subject search narrows only
+the table. Open and click rates use deliveries, and the bounce rate includes
+temporary and permanent bounces out of all sends.
+
+Suppression cards count records for the branch plus global records linked
+to its sends by Resend email ID. **All branches** also includes unattributed
+global records. The report filter never changes which addresses are blocked
+from receiving mail.
+
+Run `node tests/email-performance-browser.mjs` with `STUDIO_TEST_URL` set to the
+local Vite URL and `PLAYWRIGHT_MODULE` pointing at Playwright's entry file.
+The desktop and mobile checks use simulated delivery data.
+
 ## Business Overview signup and enrollment counts
 
 For FrontageIQ, see [signup counts, GA4, PostHog and brand setup](docs/FRONTAGEIQ.md).
