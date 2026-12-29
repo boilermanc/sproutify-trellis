@@ -57,7 +57,7 @@ import { fetchBranchSocialAccounts, migrateLegacyBranchSocialAccounts } from './
 import { fetchSocialSignals } from './services/socialService';
 import { fetchEngagementIndex, computeEngagementScore, type EngagementSummary } from './services/emailReportingService';
 import { mapFederatedConsent } from './utils/profileMapper';
-import { ViewState, Profile, MarketingEvent, MarketingTask, User, Brand, Ticket, Toast, SpokeConnection, SavedConnection, Branch, BranchInfo, BranchContext, BranchSocialAccountsMap, SocialActivity, DraftPost, DeployedCampaign } from './types';
+import { ViewState, Profile, MarketingEvent, MarketingTask, User, Brand, Ticket, Toast, SpokeConnection, SavedConnection, Branch, BranchContext, BranchSocialAccountsMap, SocialActivity, DraftPost, DeployedCampaign } from './types';
 import { MOCK_EVENTS, MOCK_TASKS, DEFAULT_BRAND, MOCK_TICKETS } from './constants';
 import { AlertCircle, CheckCircle2, Info, X, Loader2 } from 'lucide-react';
 import FeatureErrorBoundary from './components/FeatureErrorBoundary';
@@ -121,7 +121,7 @@ const AppContent: React.FC = () => {
   const [testEmail, setTestEmail] = useState<string | null>(null);
   const [currentBrand, setCurrentBrand] = useState<Brand>(DEFAULT_BRAND);
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const [allBranches, setAllBranches] = useState<BranchInfo[]>([]);
+  const [allBranches, setAllBranches] = useState<Branch[]>([]);
   const [activeBranchSlugs, setActiveBranchSlugs] = useState<string[]>([]);
   const [studioScope, setStudioScope] = useState<{ view: ViewState; slug: string }>({ view: 'dashboard', slug: '' });
   const studioDirty = useRef(false);
@@ -260,19 +260,27 @@ const AppContent: React.FC = () => {
   // Shared branch stats hook — single source of truth for all federated data
   // The local cache is display-only until the authenticated Hub read replaces
   // it. Otherwise stale connection IDs can reach spoke-query during auth boot.
-  const branchStats = useBranchStats(spokeConnectionsReady ? spokeConnections : []);
+  const branchStats = useBranchStats(spokeConnections, spokeConnectionsReady);
 
   // Branch records from Supabase — needed to resolve connectionId → branch slug
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [branchesLoading, setBranchesLoading] = useState(true);
+  const [branchesFailed, setBranchesFailed] = useState(false);
+  const activeRegistry = useRef<Branch[]>([]);
+  const registryRequest = useRef(0);
 
   // Keep the branch registry and the global branch picker on one refresh path.
   // BranchCommandCenter calls this after mutations so downstream modules (Brand
   // DNA, Campaign Builder, etc.) see a newly-created branch without a page reload.
   const refreshBranches = useCallback(async () => {
+    const request = ++registryRequest.current;
     const branchData = await fetchAllBranches();
+    if (request !== registryRequest.current) return;
     const activeBranches = branchData.filter(branch => branch.is_active);
     const activeSlugs = activeBranches.map(branch => branch.slug);
 
+    activeRegistry.current = activeBranches;
+    setBranchesFailed(false);
     setBranches(branchData);
     setSpokeConnections(currentConnections =>
       currentConnections.length > 0
@@ -295,9 +303,19 @@ const AppContent: React.FC = () => {
     });
   }, []);
 
-  useEffect(() => {
-    refreshBranches().catch(err => console.error('Failed to load branches:', err));
+  const loadRegistry = useCallback(() => {
+    setBranchesLoading(true);
+    const pending = refreshBranches();
+    const request = registryRequest.current;
+    pending.catch(() => { if (request === registryRequest.current) setBranchesFailed(true); })
+      .finally(() => { if (request === registryRequest.current) setBranchesLoading(false); });
   }, [refreshBranches]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    loadRegistry();
+    return () => { registryRequest.current++; activeRegistry.current = []; };
+  }, [loadRegistry, user?.id]);
 
   const branchContext: BranchContext = {
     allBranches,
@@ -475,17 +493,17 @@ const AppContent: React.FC = () => {
       await migrateLocalStorageToSupabase(SPROUTIFY_ORG_ID);
       const connections = await fetchSpokeConnections(SPROUTIFY_ORG_ID);
       if (!cancelled) {
-        // A denied/empty direct read must not erase the safe branch-registry
-        // fallback populated by refreshBranches for a fresh localhost origin.
-        setSpokeConnections(currentConnections =>
-          connections.length > 0 ? connections : currentConnections
-        );
+        // Never promote the local display cache to authenticated connection IDs.
+        setSpokeConnections(connections.length > 0 ? connections : connectionsFromBranchRegistry(activeRegistry.current));
         setSpokeConnectionsReady(true);
       }
     };
     loadConnections().catch(error => {
       console.error('[spokeConnections] Failed to hydrate authenticated connections:', error);
-      if (!cancelled) setSpokeConnectionsReady(true);
+      if (!cancelled) {
+        setSpokeConnections(connectionsFromBranchRegistry(activeRegistry.current));
+        setSpokeConnectionsReady(true);
+      }
     });
 
     return () => { cancelled = true; };
@@ -598,7 +616,6 @@ const AppContent: React.FC = () => {
 
   const renderView = () => {
     switch (activeView) {
-      case 'dashboard': return <Dashboard onViewChange={(view) => { if (view === 'campaign-builder') setCampaignDraftId(null); setActiveView(view); }} onOpenCampaignDraft={(id) => { setCampaignDraftId(id); setActiveView('campaign-builder'); }} events={events} tasks={tasks} profiles={profiles} brand={currentBrand} spokeConnections={spokeConnections} onSpokeConnectionsChange={setSpokeConnections} savedConnections={savedConnections} onToggleFavorite={handleToggleFavorite} branchStats={branchStats} branches={branches} branchContext={branchContext} scheduledPosts={scheduledPosts} setScheduledPosts={setScheduledPosts} onOpenArticle={handleOpenHelpArticle} />;
       case 'profiles': return <Profiles onTestFlow={setTestEmail} events={events} spokeConnections={spokeConnections} branchStats={branchStats} branchContext={branchContext} onOpenArticle={handleOpenHelpArticle} />;
       case 'leads': return <Leads branchContext={branchContext} addToast={addToast} onInquiryDirtyChange={onInquiryDirtyChange} />;
       case 'sweetwater-leads': return <SweetwaterLeads onDirtyChange={onInquiryDirtyChange} />;
@@ -710,14 +727,41 @@ const AppContent: React.FC = () => {
           onConnectionAutoStartConsumed={() => setConnectionAutoStart(prev => ({ nonce: 0, name: undefined }))}
         />
       );
-      default: return <Dashboard onViewChange={(view) => { if (view === 'campaign-builder') setCampaignDraftId(null); setActiveView(view); }} onOpenCampaignDraft={(id) => { setCampaignDraftId(id); setActiveView('campaign-builder'); }} events={events} tasks={tasks} profiles={profiles} brand={currentBrand} spokeConnections={spokeConnections} onSpokeConnectionsChange={setSpokeConnections} savedConnections={savedConnections} onToggleFavorite={handleToggleFavorite} branchStats={branchStats} branchContext={branchContext} scheduledPosts={scheduledPosts} setScheduledPosts={setScheduledPosts} onOpenArticle={handleOpenHelpArticle} />;
+      case 'dashboard':
+      default:
+        if (branchesLoading || !spokeConnectionsReady) {
+          return (
+            <div role="status" className="flex min-h-48 items-center justify-center gap-3 text-sm font-semibold text-slate-700">
+              <Loader2 size={24} aria-hidden="true" className="motion-safe:animate-spin text-emerald-600" />
+              Loading dashboard…
+            </div>
+          );
+        }
+        if (branchesFailed) {
+          return (
+            <div role="alert" className="flex min-h-48 items-center justify-center gap-3 text-sm font-semibold">
+              Could not load dashboard branches.
+              <button type="button" onClick={loadRegistry} className="p-2 text-emerald-700 underline">Retry</button>
+            </div>
+          );
+        }
+        return (
+          <Dashboard
+            onViewChange={view => { if (view === 'campaign-builder') setCampaignDraftId(null); setActiveView(view); }}
+            onOpenCampaignDraft={id => { setCampaignDraftId(id); setActiveView('campaign-builder'); }}
+            events={events} brand={currentBrand}
+            spokeConnections={spokeConnections} onSpokeConnectionsChange={setSpokeConnections}
+            branchStats={branchStats} branches={allBranches} branchContext={branchContext}
+          />
+        );
     }
   };
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-trellis-canvas">
-        <Loader2 className="w-8 h-8 animate-spin text-emerald-600" />
+      <div role="status" className="flex min-h-screen items-center justify-center gap-3 bg-trellis-canvas text-sm font-semibold">
+        <Loader2 aria-hidden="true" className="h-7 w-7 motion-safe:animate-spin text-emerald-600" />
+        Loading Trellis…
       </div>
     );
   }

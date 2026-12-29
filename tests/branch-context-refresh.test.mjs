@@ -23,7 +23,7 @@ test('fresh localhost sessions recover safe spoke ids from the branch registry',
   assert.match(app, /tables: RUNTIME_TABLE_GATES/);
   assert.match(app, /status: 'active'/);
   assert.match(app, /setSpokeConnections\(currentConnections =>\s*\n\s*currentConnections\.length > 0\s*\n\s*\? currentConnections\s*\n\s*: connectionsFromBranchRegistry\(activeBranches\)/);
-  assert.match(app, /connections\.length > 0 \? connections : currentConnections/);
+  assert.match(app, /connections\.length > 0 \? connections : connectionsFromBranchRegistry\(activeRegistry\.current\)/);
 });
 
 test('Branch Command Center refreshes shared consumers after branch mutations', async () => {

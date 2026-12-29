@@ -108,6 +108,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
   const showBranchPicker = !studioView || studioView.branchRequired;
   const [isBranchPickerOpen, setIsBranchPickerOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [sageOpen, setSageOpen] = useState(false);
   const branchPickerRef = useRef<HTMLDivElement>(null);
 
   // Close dropdown when clicking outside
@@ -448,6 +449,16 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
              ) : null}
 
              <button
+               type="button"
+               aria-label="Open Sage"
+               aria-expanded={sageOpen}
+               onClick={() => setSageOpen(true)}
+               className="flex h-11 w-11 items-center justify-center text-violet-600 hover:bg-violet-50 sm:hidden"
+             >
+               <Sparkles size={22} aria-hidden="true" />
+             </button>
+
+             <button
                onClick={() => onViewChange('support-hub')}
                className={`group relative hidden min-h-11 min-w-11 border transition-colors sm:block ${activeView === 'support-hub' ? 'border-indigo-200 bg-indigo-50 text-indigo-700' : 'border-transparent text-slate-500 hover:border-trellis-line hover:bg-trellis-subtle hover:text-indigo-700'}`}
                title="Support Hub"
@@ -481,7 +492,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
         {!simulation && <>
           <ContextAwareHelp activeView={activeView} onOpenArticle={onOpenHelpArticle} onOpenHelpCenter={onOpenHelpCenter} />
           <React.Suspense fallback={null}>
-            <SageChat brand={brand} profiles={profiles} apiKeys={apiKeys} spokeConnections={spokeConnections} branchContext={branchContext} />
+            <SageChat isOpen={sageOpen} setIsOpen={setSageOpen} brand={brand} profiles={profiles} apiKeys={apiKeys} spokeConnections={spokeConnections} branchContext={branchContext} />
           </React.Suspense>
         </>}
       </main>

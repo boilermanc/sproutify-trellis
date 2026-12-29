@@ -4,8 +4,7 @@ import { SpokeConnection } from '../types';
 const LS_KEY = 'trellis_spoke_connections';
 
 // ─── Fetch ──────────────────────────────────────────────────────────
-// Load spoke connections from Hub Supabase. Falls back to localStorage
-// cache if the query fails (e.g. offline, table not yet created).
+// Cached IDs are display-only. App falls back to the active branch registry.
 export async function fetchSpokeConnections(
   organizationId: string,
 ): Promise<SpokeConnection[]> {
@@ -18,10 +17,7 @@ export async function fetchSpokeConnections(
     .eq('organization_id', organizationId)
     .order('created_at', { ascending: true });
 
-  if (error) {
-    console.warn('[spokeConnections] Supabase fetch failed, using localStorage:', error.message);
-    return loadFromLocalStorage();
-  }
+  if (error) throw error;
 
   const connections: SpokeConnection[] = (data || []).map(row => ({
     id: row.id,

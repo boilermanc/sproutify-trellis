@@ -25,7 +25,10 @@ export function businessWindowBounds(window, now = Date.now()) {
   const current = zonedParts(now);
   const startDate = new Date(Date.UTC(current.year, current.month - 1, current.day - (days - 1)));
   const start = zonedMidnight(startDate.getUTCFullYear(), startDate.getUTCMonth() + 1, startDate.getUTCDate());
-  return { start, end: now, days };
+  // The upcoming window always covers the rest of today and the next six
+  // New York dates, even when the historical report spans thirty days.
+  const endingBefore = zonedMidnight(current.year, current.month, current.day + 7);
+  return { start, end: now, days, endingBefore };
 }
 
 export function formatBusinessRange(window, now = new Date()) {

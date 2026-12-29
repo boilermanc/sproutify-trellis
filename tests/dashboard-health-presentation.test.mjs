@@ -5,7 +5,10 @@ import test from 'node:test';
 const source = readFileSync(new URL('../components/dashboard/ControlRoom.tsx', import.meta.url), 'utf8');
 
 test('a failed check cannot turn the entire health panel red', () => {
-  assert.match(source, /id="system-health" className="bg-white border border-slate-200/);
+  const panel = source.match(/<div id="system-health"[^>]*>/)?.[0] ?? '';
+  assert.match(panel, /tabIndex=\{-1\}/);
+  assert.match(panel, /aria-label="System health"/);
+  assert.match(panel, /className="[^"]*\bbg-white border border-slate-200\b/);
   assert.match(source, /SYSTEM_STYLE\[s.status\].className/);
   assert.match(source, /ok: \{ label: 'Check passed', className: 'bg-emerald-50 border-emerald-200/);
   assert.match(source, /down: \{ label: 'Needs repair', className: 'bg-red-50 border-red-200/);

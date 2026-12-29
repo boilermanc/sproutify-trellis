@@ -6,7 +6,7 @@ import {
 import { Article } from '../src/data/helpContent';
 import { supabase } from '../lib/supabase';
 import { getPublishedPosts, PublishedPost, fetchRecentEvents } from '../lib/supabaseService';
-import { fetchAllSpokesOrders, NormalizedOrder, testSpokeConnectionById } from '../spokeConnector';
+import { fetchAllSpokesOrders, FetchAllSpokesOrdersResult, NormalizedOrder, testSpokeConnectionById } from '../spokeConnector';
 import { upsertSpokeConnection } from '../services/spokeConnectionsService';
 import { fetchScheduledPosts } from '../services/scheduledPostService';
 import { getVideoAdJobs } from '../services/videoAdService';
@@ -51,7 +51,7 @@ interface DashboardProps {
   // re-tested connection back into App state so the stale item actually clears.
   onSpokeConnectionsChange?: (conns: SpokeConnection[]) => void;
   branchStats: BranchStatsResult;
-  branches?: Branch[];
+  branches: Branch[];
   branchContext?: BranchContext;
   onOpenArticle?: (article: Article) => void;
   // Still passed by App.tsx for the old page; unused here and kept optional so
@@ -72,6 +72,7 @@ const TABS: { id: DashboardTab; label: string }[] = [
 ];
 
 const WINDOW_KEY = 'trellis_dashboard_window';
+const EMPTY_ORDERS: NormalizedOrder[] = [];
 
 function initialTab(): DashboardTab {
   const t = new URLSearchParams(window.location.search).get('tab');
@@ -85,7 +86,7 @@ function initialWindow(): TimeWindow {
 const SPROUTIFY_ORG_ID = '00000000-0000-0000-0000-000000000001';
 
 const Dashboard: React.FC<DashboardProps> = ({
-  onViewChange, onOpenCampaignDraft, spokeConnections, onSpokeConnectionsChange, branchStats, branches = [], branchContext,
+  onViewChange, onOpenCampaignDraft, spokeConnections, onSpokeConnectionsChange, branchStats, branches, branchContext,
 }) => {
   const [tab, setTab] = useState<DashboardTab>(initialTab);
   const [timeWindow, setTimeWindow] = useState<TimeWindow>(initialWindow);
@@ -94,7 +95,10 @@ const Dashboard: React.FC<DashboardProps> = ({
 
   // Raw data. Each slice is fetched independently so one slow spoke cannot
   // block the page — a failed fetch degrades its own card, never the whole view.
-  const [orders, setOrders] = useState<NormalizedOrder[]>([]);
+  const [orderResult, setOrderResult] = useState<FetchAllSpokesOrdersResult | null>(null);
+  const orders = orderResult?.orders ?? EMPTY_ORDERS;
+  const loadSequence = useRef(0);
+  const [tabLoading, setTabLoading] = useState(false);
   const [publishedPosts, setPublishedPosts] = useState<PublishedPost[]>([]);
   const [emailEvents, setEmailEvents] = useState<EmailEventRow[]>([]);
   const [dbScheduled, setDbScheduled] = useState<ScheduledPost[]>([]);
@@ -102,12 +106,13 @@ const Dashboard: React.FC<DashboardProps> = ({
   const [metaInsights, setMetaInsights] = useState<Record<string, MetaInsights>>({});
   const [health, setHealth] = useState<SystemHealthReport | null>(null);
   const [healthLoading, setHealthLoading] = useState(true);
+  const [healthRequested, setHealthRequested] = useState(false);
   const webhooks = useMemo(() => health?.webhooks ?? [], [health]);
   const [whatWorked, setWhatWorked] = useState<WhatWorked | null>(null);
   const [snoozed, setSnoozed] = useState<Record<string, string>>({});
   const [recentEvents, setRecentEvents] = useState<MarketingEvent[]>([]);
   const [openLeadCounts, setOpenLeadCounts] = useState<Record<string, number>>({});
-  const [businessRefreshKey, setBusinessRefreshKey] = useState(0);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [team, setTeam] = useState<TrellisUser[]>([]);
   const [actionStates, setActionStates] = useState<Record<string, WeeklyActionState>>({});
@@ -128,67 +133,50 @@ const Dashboard: React.FC<DashboardProps> = ({
     localStorage.setItem(WINDOW_KEY, next);
   }, []);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (refresh = false) => {
+    const request = ++loadSequence.current;
     // 60 days of email events so a 30d window still has a prior 30d to compare.
     const since = new Date(Date.now() - 60 * 86400000).toISOString();
 
     const settle = <T,>(p: Promise<T>, label: string, fallback: T): Promise<T> =>
       p.catch(err => { console.error(`[dashboard] ${label} failed:`, err); return fallback; });
 
+    // A fast count response must not pair the new cutoff with old orders.
+    setOrderResult(null);
+    // Release the buyer card as soon as orders settle, even during email pagination.
+    const ordersReady = settle(fetchAllSpokesOrders(spokeConnections, { refresh }), 'orders', { orders: [], errors: [], completeConnectionIds: [] })
+      .then(result => { if (request === loadSequence.current) setOrderResult(result); });
     const [
-      ordersRes, postsRes, emailRes, schedRes, jobsRes, workedRes, snoozeRes, eventsRes, leadCountsRes,
+      postsRes, emailRes, schedRes, jobsRes, snoozeRes, eventsRes, leadCountsRes,
     ] = await Promise.all([
-      // fetchAllSpokesOrders returns { orders, errors } — a per-spoke failure is
-      // reported rather than thrown, so unwrap and log instead of silently
-      // treating a partial fetch as a complete one.
-      settle(
-        fetchAllSpokesOrders(spokeConnections).then(res => {
-          if (res.errors?.length) console.error('[dashboard] some spokes failed:', res.errors);
-          return res.orders || [];
-        }),
-'orders', [] as NormalizedOrder[],
-      ),
       settle(getPublishedPosts(), 'published posts', [] as PublishedPost[]),
       settle(
         fetchDashboardEmailEvents(supabase, since, new Date().toISOString()),
-'email events', [] as EmailEventRow[],
+        'email events', [] as EmailEventRow[],
       ),
       settle(fetchScheduledPosts(), 'scheduled posts', [] as ScheduledPost[]),
       settle(getVideoAdJobs(undefined, 100), 'creative jobs', [] as VideoAdJob[]),
-      settle(getWhatWorked(timeWindow), 'post performance', null as WhatWorked | null),
       settle(fetchSnoozes(), 'snoozes', {} as Record<string, string>),
       settle(fetchRecentEvents(50), 'recent events', [] as MarketingEvent[]),
       settle(fetchOpenLeadCountsByBranch(branches.map(branch => branch.id)), 'open lead counts', {} as Record<string, number>),
+      ordersReady,
     ]);
 
-    setOrders(ordersRes);
+    if (request !== loadSequence.current) return;
     setPublishedPosts(postsRes);
     setEmailEvents(emailRes);
     setDbScheduled(schedRes);
     setVideoAdJobs(jobsRes);
-    setWhatWorked(workedRes);
     setSnoozed(snoozeRes);
     setRecentEvents(eventsRes);
     setOpenLeadCounts(leadCountsRes);
-
-    // Meta insights are per-branch, keyed by branch UUID (how the meta-insights
-    // function stores credentials). One branch failing must not lose the rest.
-    const insightPairs = await Promise.all(
-      branches.map(async b => {
-        try { return [b.id, await fetchBrandInsights(b.id)] as const; }
-        catch { return [b.id, null] as const; }
-      }),
-    );
-    const map: Record<string, MetaInsights> = {};
-    for (const [id, ins] of insightPairs) if (ins) map[id] = ins as MetaInsights;
-    setMetaInsights(map);
-  }, [spokeConnections, branches, timeWindow]);
+  }, [spokeConnections, branches]);
 
   useEffect(() => {
     let cancelled = false;
     setIsLoading(true);
     loadAll().finally(() => { if (!cancelled) setIsLoading(false); });
-    return () => { cancelled = true; };
+    return () => { cancelled = true; loadSequence.current++; };
   }, [loadAll]);
 
   useEffect(() => {
@@ -235,9 +223,9 @@ const Dashboard: React.FC<DashboardProps> = ({
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
+    setRefreshKey(value => value + 1);
     try {
-      await Promise.all([loadAll(), loadWebhookHealth(true), branchStats.refresh?.()]);
-      setBusinessRefreshKey(value => value + 1);
+      await Promise.all([loadAll(true), loadWebhookHealth(true), branchStats.refresh?.()]);
     } finally {
       setIsRefreshing(false);
     }
@@ -294,7 +282,9 @@ const Dashboard: React.FC<DashboardProps> = ({
       if (persist) await upsertSpokeConnection(SPROUTIFY_ORG_ID, persist);
       if (result.success) {
         // Re-tested clean → pull fresh federated data, then mark the card done.
-        await Promise.all([loadAll(), branchStats.refresh?.(), loadWebhookHealth(true)]);
+        // Updating the connection list already reloads orders and profiles.
+        await loadWebhookHealth(true);
+        setRefreshKey(value => value + 1);
         setOutcomes(prev => ({ ...prev, [item.key]: { item, status: 'success', message: 'Connection re-tested just now', at: nowIso } }));
       } else {
         setOutcomes(prev => ({ ...prev, [item.key]: { item, status: 'error', message: result.error || 'Sync failed — check the connection.', at: nowIso } }));
@@ -305,7 +295,7 @@ const Dashboard: React.FC<DashboardProps> = ({
     } finally {
       setSyncingConnIds(prev => prev.filter(id => id !== connectionId));
     }
-  }, [spokeConnections, onSpokeConnectionsChange, loadAll, branchStats, handleRefresh, dismissOutcome, loadWebhookHealth]);
+  }, [spokeConnections, onSpokeConnectionsChange, handleRefresh, dismissOutcome, loadWebhookHealth]);
 
   const selectBranch = useCallback((slug: string) => {
     branchContext?.setActiveBranchSlugs([slug]);
@@ -320,6 +310,27 @@ const Dashboard: React.FC<DashboardProps> = ({
     () => (isAllBranches || !activeSlugs ? branches : branches.filter(b => activeSlugs.includes(b.slug))),
     [branches, activeSlugs, isAllBranches],
   );
+
+  // Only the Branch Board displays followers. Standup alone needs post performance.
+  useEffect(() => {
+    if (tab !== 'board') return;
+    let cancelled = false;
+    setTabLoading(true);
+    Promise.all(scopedBranches.map(async branch => [branch.id, await fetchBrandInsights(branch.id)] as const))
+      .then(entries => { if (!cancelled) setMetaInsights(Object.fromEntries(entries)); })
+      .finally(() => { if (!cancelled) setTabLoading(false); });
+    return () => { cancelled = true; };
+  }, [tab, scopedBranches, refreshKey]);
+
+  useEffect(() => {
+    if (tab !== 'standup') return;
+    let cancelled = false;
+    setTabLoading(true);
+    getWhatWorked(timeWindow)
+      .then(result => { if (!cancelled) setWhatWorked(result); })
+      .finally(() => { if (!cancelled) setTabLoading(false); });
+    return () => { cancelled = true; };
+  }, [tab, timeWindow, refreshKey]);
 
   const totals = useMemo(
     () => computeWindowTotals(orders, branchStats.enrichedProfiles || [], publishedPosts, emailEvents, timeWindow),
@@ -411,6 +422,16 @@ const Dashboard: React.FC<DashboardProps> = ({
   );
 
   const degradedCount = useMemo(() => systems.filter(s => s.status !== 'ok' && s.status !== 'optional').length, [systems]);
+  const showHealth = () => {
+    setHealthRequested(true);
+    selectTab('control');
+    window.requestAnimationFrame(() => {
+      const section = document.getElementById('system-health');
+      section?.focus({ preventScroll: true });
+      section?.scrollIntoView({ block: 'start' });
+    });
+  };
+  const loadingDashboard = isLoading || branchStats.isLoading || (tab === 'control' ? actionsLoading : tabLoading);
 
   const badgeFor = (id: DashboardTab) =>
     id === 'control' ? timeline.length : id === 'standup' ? queue.length : branchCards.length;
@@ -474,30 +495,31 @@ const Dashboard: React.FC<DashboardProps> = ({
             </div>
 
             <button
-              onClick={() => selectTab('control')}
-              title={degradedCount ? 'Jump to system health' : 'Required health checks passed'}
+              onClick={showHealth}
+              disabled={healthLoading}
+              title={healthLoading ? 'Checking health…' : 'Show system health'}
               className={`flex items-center gap-2 px-3 py-[7px] rounded-sm text-[12px] font-bold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E698F] focus-visible:ring-offset-2 ${
-                degradedCount
+                healthLoading ? 'border-slate-200 bg-slate-50 text-slate-600' : degradedCount
                   ? 'bg-[#FEF2F2] border-[#FECACA] text-[#B91C1C]'
                   : 'bg-[#ECFDF5] border-[#A7F3D0] text-[#047857]'
               }`}
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${degradedCount ? 'bg-[#EF4444]' : 'bg-[#10B981]'}`} />
-              <span className="sm:hidden">{healthLoading ? 'Checking…' : degradedCount ? `${degradedCount} issues` : 'Healthy'}</span>
+              <span className={`w-1.5 h-1.5 rounded-full ${healthLoading ? 'bg-slate-400' : degradedCount ? 'bg-[#EF4444]' : 'bg-[#10B981]'}`} />
+              <span className="sm:hidden">{healthLoading ? 'Checking…' : degradedCount === 1 ? '1 issue' : degradedCount ? `${degradedCount} issues` : 'Healthy'}</span>
               <span className="hidden sm:inline">
                 {healthLoading ? 'Checking health…' : degradedCount
-                  ? `${degradedCount} health item${degradedCount === 1 ? '' : 's'} need attention`
+                  ? `${degradedCount} health ${degradedCount === 1 ? 'item needs' : 'items need'} attention`
                   : 'Required checks passed'}
               </span>
             </button>
 
             <button
               onClick={handleRefresh}
-              disabled={isRefreshing}
+              disabled={isRefreshing || loadingDashboard}
               aria-label="Refresh dashboard"
               className="p-2 rounded-sm border border-[#E5E7EB] text-[#6B7280] hover:text-[#374151] hover:border-[#CBD5E1] transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E698F] focus-visible:ring-offset-2"
             >
-              {isRefreshing ? <Loader2 size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+              {isRefreshing ? <Loader2 size={15} className="motion-safe:animate-spin" /> : <RefreshCw size={15} />}
             </button>
           </div>
         </div>
@@ -518,15 +540,21 @@ const Dashboard: React.FC<DashboardProps> = ({
       )}
 
       <div className="px-3 py-3 sm:px-5 sm:py-5 lg:px-7">
+        {tab !== 'control' && (loadingDashboard || isRefreshing) && (
+          <div role="status" className="mb-4 flex items-center gap-2 text-sm font-semibold text-slate-700">
+            <Loader2 size={20} aria-hidden="true" className="motion-safe:animate-spin text-emerald-600" />
+            {isRefreshing ? 'Refreshing dashboard…' : 'Loading dashboard…'}
+          </div>
+        )}
         {tab === 'control' && (
           <BusinessOverview
-            branches={branches}
-            branchContext={branchContext}
-            spokeConnections={spokeConnections}
-            orders={orders}
-            profiles={branchStats.enrichedProfiles || []}
+            branches={scopedBranches}
+            orderResult={orderResult}
+            profiles={branchStats.isLoading ? null : branchStats.enrichedProfiles}
+            dashboardLoading={loadingDashboard}
+            refreshing={isRefreshing}
             window={timeWindow}
-            refreshKey={businessRefreshKey}
+            refreshKey={refreshKey}
             onResult={setBusinessOverviewResult}
             weeklyActions={(
               <WeeklyActions
@@ -535,7 +563,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                 scopeLabel={isAllBranches ? 'All brands' : scopedBranches.map(branch => branch.name).join(', ')}
                 refreshedAt={businessOverviewResult?.refreshedAt || actionsRefreshedAt}
                 budgetMinutes={DEFAULT_WEEKLY_ACTION_BUDGET}
-                isLoading={isLoading || actionsLoading}
+                isLoading={loadingDashboard || (!businessOverviewResult && scopedBranches.length > 0)}
                 onOpen={openWeeklyAction}
                 onComplete={action => updateWeeklyAction(action, 'completed')}
                 onDismiss={action => updateWeeklyAction(action, 'dismissed')}
@@ -549,13 +577,14 @@ const Dashboard: React.FC<DashboardProps> = ({
         {tab === 'control' && (
           <ControlRoom
             healthLoading={healthLoading}
+            healthRequested={healthRequested}
             branchCards={branchCards}
             timeline={timeline}
             systems={systems}
             queue={queue}
             totals={totals}
             window={timeWindow}
-            isLoading={isLoading}
+            isLoading={isLoading || !orderResult}
             onViewChange={onViewChange}
             onSelectBranch={selectBranch}
             onSeeAllQueue={goToStandup}
@@ -589,7 +618,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             branchCards={branchCards}
             systems={systems}
             whatWorked={whatWorked}
-            isLoading={isLoading}
+            isLoading={isLoading || !orderResult}
             onViewChange={onViewChange}
             onSnooze={handleSnooze}
             onInlineSync={handleInlineSync}
@@ -606,7 +635,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             totals={totals}
             window={timeWindow}
             systems={systems}
-            isLoading={isLoading}
+            isLoading={isLoading || !orderResult}
             onViewChange={onViewChange}
             onSelectBranch={selectBranch}
             onWorkTheList={goToStandup}

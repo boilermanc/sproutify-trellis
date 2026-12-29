@@ -11,10 +11,13 @@ type CountBranch = { id: string; slug: string; spoke_connection_id: string | nul
 const atlUrl = "https://povudgtvzggnxwgtjexa.supabase.co";
 const rejoiceUrl = "https://btjttjjmmebwwouuwvmh.supabase.co";
 const onceUponADrawingUrl = "https://cdhymstkzhlxcucbzipr.supabase.co";
-const rekkrdPosthogHost = "https://us.posthog.com";
+const posthogHost = "https://us.posthog.com";
 const rekkrdPosthogProject = "605974";
+const homePosthogProject = "614240";
+const homeUrl = "https://xzckfyipgrgpwnydddev.supabase.co";
+const rekkrdUrl = "https://cvqqiuhloefvaaacwxkg.supabase.co";
 
-async function countSpokeSignups(branch: CountBranch, spokeUrl: string, startAt: string, endAt: string) {
+async function reportingSpoke(branch: CountBranch, spokeUrl: string) {
   if (!branch.spoke_connection_id) return null;
   const hub = adminClient();
   const { data: connection, error: connectionError } = await hub.from("spoke_connections")
@@ -29,9 +32,14 @@ async function countSpokeSignups(branch: CountBranch, spokeUrl: string, startAt:
   if (keyError) throw keyError;
   if (typeof serviceKey !== "string" || !serviceKey) return null;
 
-  const spoke = createClient(spokeUrl, serviceKey, {
+  return createClient(spokeUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+}
+
+async function countSpokeSignups(branch: CountBranch, spokeUrl: string, startAt: string, endAt: string) {
+  const spoke = await reportingSpoke(branch, spokeUrl);
+  if (!spoke) return null;
   const { data, error } = await spoke.rpc("trellis_count_completed_signups", {
     p_start_at: startAt, p_end_at: endAt,
   }).abortSignal(AbortSignal.timeout(10_000));
@@ -39,10 +47,54 @@ async function countSpokeSignups(branch: CountBranch, spokeUrl: string, startAt:
   return data;
 }
 
+async function countBilling(branch: CountBranch, url: string, start: string, end: string, endingBefore: string) {
+  const spoke = await reportingSpoke(branch, url);
+  if (!spoke) return null;
+  const { data, error } = await spoke.rpc("trellis_business_billing", {
+    p_start_at: start, p_end_at: end, p_ending_before: endingBefore,
+  }).abortSignal(AbortSignal.timeout(10_000));
+  if (error) throw error;
+  return data;
+}
+
+async function posthogKey(branch: CountBranch, project: string) {
+  const { data, error } = await adminClient().from("posthog_connections")
+    .select("api_key_ciphertext").eq("organization_id", ORG_ID).eq("branch_id", branch.id)
+    .eq("status", "active").eq("host_url", posthogHost).eq("project_id", project).maybeSingle();
+  if (error) throw error;
+  return data ? decryptSecret(data.api_key_ciphertext) : null;
+}
+
+// Home's verified payment ledger can be empty during a provider outage.
+// Require the same recent worker readiness signal used by Reports.
+async function homePaymentReady(branch: CountBranch, start: string) {
+  const key = await posthogKey(branch, homePosthogProject);
+  if (!key) return false;
+  const coverage = await runPosthogQuery(posthogHost, homePosthogProject, key,
+    `SELECT properties.tracking_started_at, properties.payment_tracking_ready FROM events
+     WHERE event = 'home analytics synced' AND distinct_id = 'home-analytics-worker'
+       AND timestamp >= now() - INTERVAL 24 HOUR AND timestamp <= now()
+     ORDER BY timestamp DESC LIMIT 1`, "Trellis Home payment coverage", AbortSignal.timeout(6_000));
+  const [since, ready] = coverage.results?.[0] || [];
+  return ready === true && typeof since === "string" && Date.parse(since) <= Date.parse(start);
+}
+
 Deno.serve(createBusinessOverviewCountsHandler({
   cors,
   authorize: requireTrellisUser,
   findBranch: findReportingBranch,
+  billingBySlug: {
+    async "sproutify-home"(branch: CountBranch, start: string, end: string, endingBefore: string) {
+      const [counts, ready] = await Promise.all([
+        countBilling(branch, homeUrl, start, end, endingBefore),
+        homePaymentReady(branch, start).catch(() => false),
+      ]);
+      return counts && { ...counts, paying: ready ? counts.paying : null };
+    },
+    rekkrd(branch: CountBranch, start: string, end: string, endingBefore: string) {
+      return countBilling(branch, rekkrdUrl, start, end, endingBefore);
+    },
+  },
   countBySlug: {
     async atlurbanfarms(branch: CountBranch, startAt: string, endAt: string) {
       const serviceKey = Deno.env.get("ATL_SPOKE_SERVICE_KEY");
@@ -84,16 +136,10 @@ Deno.serve(createBusinessOverviewCountsHandler({
       return countFrontageSignups(startAt, endAt, Deno.env.get("FRONTAGEIQ_TRELLIS_COUNT_SECRET"));
     },
     async rekkrd(branch: CountBranch, startAt: string, endAt: string) {
-      const { data: connection, error } = await adminClient().from("posthog_connections")
-        .select("api_key_ciphertext").eq("organization_id", ORG_ID).eq("branch_id", branch.id)
-        .eq("status", "active").eq("host_url", rekkrdPosthogHost).eq("project_id", rekkrdPosthogProject)
-        .maybeSingle();
-      if (error) throw error;
-      if (!connection) return null;
-
-      const apiKey = await decryptSecret(connection.api_key_ciphertext);
+      const apiKey = await posthogKey(branch, rekkrdPosthogProject);
+      if (!apiKey) return null;
       const result = await runPosthogQuery(
-        rekkrdPosthogHost, rekkrdPosthogProject, apiKey,
+        posthogHost, rekkrdPosthogProject, apiKey,
         rekkrdSignupQuery(startAt, endAt), "Trellis Rekkrd completed signups",
         AbortSignal.timeout(10_000),
       );

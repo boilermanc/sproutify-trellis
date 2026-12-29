@@ -155,6 +155,74 @@ const rejoiceId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6097';
 const onceUponADrawingId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6098';
 const peraHomeId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6099';
 const frontageIQId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6100';
+const homeId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6101';
+const billingRequest = (ids, window = '7d') => new Request('https://fixture.invalid/counts', {
+  method: 'POST', body: JSON.stringify({ branch_ids: ids, window, include_billing: true }),
+});
+
+test('all eight overview sources fit in one request with independent signup and billing counts', async () => {
+  const sources = {
+    [branchId]: 'atlurbanfarms', [rekkrdId]: 'rekkrd', [sweetwaterId]: 'sweetwater-technology',
+    [rejoiceId]: 'rejoice', [onceUponADrawingId]: 'once-upon-a-drawing', [peraHomeId]: 'pera-home',
+    [frontageIQId]: 'frontageiq', [homeId]: 'sproutify-home',
+  };
+  const homeBilling = { paying: 0, expired: 2, ending: 3 };
+  const rekkrdBilling = { paying: 1, expired: 0, ending: 1 };
+  const handler = countHandler({
+    findBranch: async (_, id) => ({ slug: sources[id] }),
+    billingBySlug: { 'sproutify-home': async () => homeBilling, rekkrd: async () => rekkrdBilling },
+  });
+  const response = await handler(billingRequest(Object.keys(sources)));
+  assert.equal(response.status, 200);
+  const { counts, billing } = await response.json();
+  assert.deepEqual(counts, {
+    [branchId]: 2, [rekkrdId]: 0, [sweetwaterId]: 0, [rejoiceId]: 0,
+    [onceUponADrawingId]: 0, [peraHomeId]: 0, [frontageIQId]: 0, [homeId]: null,
+  });
+  assert.deepEqual(billing[homeId], homeBilling);
+  assert.deepEqual(billing[rekkrdId], rekkrdBilling);
+});
+
+test('billing returns authorized counts only, shares a cutoff, and keeps a seven-date horizon over DST', async () => {
+  const asOf = '2026-10-30T17:08:00.000Z';
+  const calls = [];
+  const handler = countHandler({
+    now: () => Date.parse(asOf),
+    findBranch: async (_, id) => id === homeId ? { slug: 'sproutify-home' } : id === rekkrdId ? { slug: 'rekkrd' } : null,
+    countRekkrd: async () => { throw Error('signup outage'); },
+    billingBySlug: {
+      'sproutify-home': async (branch, ...bounds) => {
+        calls.push([branch.slug, ...bounds]);
+        return { paying: null, expired: 0, ending: 3, extra: 'never returned' };
+      },
+      rekkrd: async (branch, ...bounds) => {
+        calls.push([branch.slug, ...bounds]);
+        return { paying: 2, expired: -1, ending: '5' };
+      },
+    },
+  });
+  for (const [window, start] of [['7d', '2026-10-24T04:00:00.000Z'], ['30d', '2026-10-01T04:00:00.000Z']]) {
+    calls.length = 0;
+    const result = await (await handler(billingRequest([homeId, rekkrdId, homeId, unassignedId], window))).json();
+    assert.deepEqual(result.billing, {
+      [homeId]: { paying: null, expired: 0, ending: 3 },
+      [rekkrdId]: { paying: 2, expired: null, ending: null },
+      [unassignedId]: null,
+    });
+    assert.equal(result.counts[rekkrdId], null);
+    assert.deepEqual(calls, ['sproutify-home', 'rekkrd'].map(slug => [slug, start, asOf, '2026-11-06T05:00:00.000Z']));
+  }
+});
+
+test('a billing failure leaves the signup count intact and never leaks diagnostics', async () => {
+  const handler = countHandler({
+    findBranch: async () => ({ slug: 'rekkrd' }),
+    billingBySlug: { rekkrd: async () => { throw Error('provider detail'); } },
+  });
+  assert.deepEqual(await (await handler(billingRequest([rekkrdId]))).json(), {
+    counts: { [rekkrdId]: 0 }, billing: { [rekkrdId]: null }, refreshed_at: cutoff,
+  });
+});
 const batchedRequest = (ids, window) => new Request('https://fixture.invalid/counts', {
   method: 'POST', body: JSON.stringify({ branch_ids: ids, window }),
 });

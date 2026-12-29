@@ -18,6 +18,6 @@ test('dashboard review links honor the explicitly selected header branch', () =>
   assert.match(creativeStudio, /job\.branch === reviewQueueBranch/);
   assert.match(creativeStudio, /reviewQueueBranch === selectedBranchSlug/);
   assert.match(creativeStudio, /setTrackedJobId\(target\.id\)/);
-  assert.match(creativeStudio, /getVideoAdJobs\(selectedBranchSlug, 100\)/);
+  assert.match(creativeStudio, /getVideoAdJobs\(selectedBranchSlug, 100, true\)/);
   assert.match(postScheduler, /b\.slug === selectedBranchSlug/);
 });

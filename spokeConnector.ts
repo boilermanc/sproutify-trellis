@@ -30,6 +30,10 @@ async function spokeFetch(
   });
   if (error) throw new Error(error.message || 'spoke-query request failed');
   if (data?.error) throw new Error(data.error);
+  if (tableType === 'orders' && (data?.connection_id !== connectionId ||
+    !Array.isArray(data.tables) || !Array.isArray(data.errors))) {
+    throw new Error('Invalid order response');
+  }
   return { tables: data?.tables || [], errors: data?.errors || [] };
 }
 
@@ -437,35 +441,41 @@ export async function fetchAllSpokesProfiles(
 }
 
 // Orders fetching - supports multiple order tables (e.g., 'orders' + 'legacy_orders')
-export const fetchSpokeOrders = async (
-  connection: SpokeConnection
-): Promise<NormalizedOrder[]> => {
+async function readSpokeOrders(connection: SpokeConnection) {
   // Find ALL enabled order tables (could be 'orders', 'legacy_orders', etc.)
   const orderTableConfigs = connection.tables.filter(
     t => t.table_type === 'orders' && t.enabled
   );
 
-  if (orderTableConfigs.length === 0) return [];
-
   const allOrders: NormalizedOrder[] = [];
-
-  // Server-side read — returns raw rows per configured order table.
-  let fetchedTables: SpokeFetchTable[] = [];
-  try {
-    ({ tables: fetchedTables } = await spokeFetch(connection.id, 'orders'));
-  } catch (err) {
-    console.error(`Error fetching orders from ${connection.name}:`, err);
-    return [];
+  if (!orderTableConfigs.length) return { orders: allOrders, complete: false, failed: false };
+  const { tables, errors } = await spokeFetch(connection.id, 'orders');
+  // Branch registry fallbacks use a blank table name to ask the gateway
+  // which tables exist. A branch with no order source has no measured zero.
+  const expected = orderTableConfigs.map(table => table.table_name).filter(Boolean);
+  if (!expected.length && !tables.length && !errors.length) {
+    return { orders: allOrders, complete: false, failed: false };
   }
 
-  for (const tableConfig of fetchedTables) {
+  const received = new Set<string>();
+  let failed = errors.length > 0;
+  for (const tableConfig of tables) {
     try {
-      const data = tableConfig.rows;
-      if (!data || data.length === 0) continue;
-
-      // Normalize the data
-      const mapping = tableConfig.field_mapping;
-      const normalized = data.map((row: any) => ({
+      const { table_name, rows: data, field_mapping: mapping } = tableConfig;
+      if (typeof table_name !== 'string' || !table_name.trim() || received.has(table_name) ||
+          !Array.isArray(data) || !mapping || typeof mapping !== 'object' || Array.isArray(mapping)) {
+        failed = true;
+        continue;
+      }
+      const columns = Object.values(mapping).filter(column => typeof column === 'string' && column.trim());
+      if (!columns.length) {
+        failed = true;
+        continue;
+      }
+      const rows = data.filter(row => row && typeof row === 'object' && !Array.isArray(row)
+        && columns.some(column => Object.hasOwn(row, column)));
+      if (rows.length !== data.length) failed = true;
+      const normalized = rows.map((row: any) => ({
         id: row[mapping.id] || '',
         order_number: row[mapping.order_number],
         customer_id: row[mapping.customer_id],
@@ -500,48 +510,72 @@ export const fetchSpokeOrders = async (
       }));
 
       allOrders.push(...normalized);
-    } catch (err) {
-      console.error(`Error fetching orders from ${tableConfig.table_name}:`, err);
+      received.add(table_name);
+    } catch {
+      failed = true;
     }
   }
 
-  return allOrders;
+  if (expected.some(name => !received.has(name))) failed = true;
+  return { orders: allOrders, complete: !failed, failed };
+}
+
+export const fetchSpokeOrders = async (connection: SpokeConnection): Promise<NormalizedOrder[]> => {
+  try {
+    return (await readSpokeOrders(connection)).orders;
+  } catch {
+    return [];
+  }
 };
 
 export interface FetchAllSpokesOrdersResult {
   orders: NormalizedOrder[];
   errors: string[];
+  completeConnectionIds: string[];
 }
 
 const allOrdersCache = new Map<string, { expiresAt: number; promise: Promise<FetchAllSpokesOrdersResult> }>();
 
 export const fetchAllSpokesOrders = async (
-  connections: SpokeConnection[]
+  connections: SpokeConnection[],
+  options: { refresh?: boolean } = {},
 ): Promise<FetchAllSpokesOrdersResult> => {
   const activeConnections = connections.filter(c =>
     c.status === 'active' &&
     c.tables.some(t => t.table_type === 'orders' && t.enabled)
   );
 
-  const cacheKey = activeConnections.map(connection => `${connection.id}:${connection.last_tested_at || connection.created_at}`).sort().join('|');
+  const cacheKey = activeConnections.map(connection => {
+    const tables = connection.tables.filter(t => t.enabled && t.table_type === 'orders').map(t => t.table_name).sort();
+    return JSON.stringify([connection.id, connection.last_tested_at || connection.created_at, tables]);
+  }).sort().join('|');
   const cached = allOrdersCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+  if (!options.refresh && cached && cached.expiresAt > Date.now()) return cached.promise;
 
   const promise = (async () => {
-    const results = await Promise.allSettled(activeConnections.map(conn => fetchSpokeOrders(conn)));
+    const results = await Promise.allSettled(activeConnections.map(readSpokeOrders));
 
     const orders: NormalizedOrder[] = [];
     const errors: string[] = [];
+    const completeConnectionIds: string[] = [];
 
     results.forEach((result, index) => {
-      if (result.status === 'fulfilled') orders.push(...result.value);
-      else errors.push(`${activeConnections[index].name}: ${result.reason}`);
+      const connection = activeConnections[index];
+      if (result.status === 'fulfilled') {
+        orders.push(...result.value.orders);
+        if (result.value.complete) completeConnectionIds.push(connection.id);
+        if (!result.value.failed) return;
+      }
+      errors.push(`${connection.name}: Order history could not be fully loaded.`);
     });
 
-    return { orders, errors };
+    return { orders, errors, completeConnectionIds };
   })();
   allOrdersCache.set(cacheKey, { expiresAt: Date.now() + 60_000, promise });
-  promise.catch(() => allOrdersCache.delete(cacheKey));
+  const invalidate = () => {
+    if (allOrdersCache.get(cacheKey)?.promise === promise) allOrdersCache.delete(cacheKey);
+  };
+  promise.then(result => { if (result.errors.length) invalidate(); }, invalidate);
   return promise;
 };
 
