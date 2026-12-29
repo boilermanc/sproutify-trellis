@@ -195,9 +195,10 @@ try {
   peraLinked = true;
   branches.find(branch => branch.slug === 'pera-home').spoke_connection_id = 'pera';
   // Exercise the full eight-branch count request after linking Pera Home.
+  const longBranchName = 'Once Upon A Drawing Illustration and Publishing Studio';
   branches.push(
     { id: 'frontageiq', slug: 'frontageiq', name: 'FrontageIQ', is_active: true },
-    { id: 'once-upon-a-drawing', slug: 'once-upon-a-drawing', name: 'Once Upon A Drawing', is_active: true },
+    { id: 'once-upon-a-drawing', slug: 'once-upon-a-drawing', name: longBranchName, is_active: true },
   );
   await page.reload();
   await card(/source error.*first-time buyers/i).getByText('—').waitFor();
@@ -225,6 +226,22 @@ try {
   await card(/refresh dashboard/i).click();
   await page.getByRole('status').filter({ hasText: 'Could not refresh business data' }).waitFor();
   await card(/source error.*new paying customers/i).getByText('—').waitFor();
+
+  // Single-branch views show the selected name instead of a branch count.
+  await page.setViewportSize({ width: 320, height: 720 });
+  await card(/^open navigation$/i).click();
+  await card(/^content studio$/i).click();
+  await card(/^motion posts$/i).click();
+  const picker = page.locator('#studio-branch-picker');
+  await picker.click();
+  await page.locator('main > header').getByText(longBranchName, { exact: true }).click();
+  const label = picker.locator('span:visible');
+  assert.equal(await label.innerText(), longBranchName);
+  assert.ok(await label.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === 'ellipsis'));
+  const sageBounds = await mobileSage.boundingBox();
+  assert.ok(sageBounds && sageBounds.width >= 44 && sageBounds.x >= 0 && sageBounds.x + sageBounds.width <= 320);
+  await mobileSage.click();
+  await card(/^close sage$/i).click();
   assert.deepEqual(errors, []);
   console.log('Dashboard startup, independent reads, scope, refresh, failures, accessibility and mobile layout passed.');
 } finally {

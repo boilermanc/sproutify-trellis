@@ -52,7 +52,7 @@ import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { getProfileByEmail, fetchAllBranches, hubSlugFromSpokeId } from './lib/supabaseService';
 import { useBranchStats } from './hooks/useBranchStats';
 import { DEFAULT_SECRETS, fetchSecrets, saveSecrets, settingsSnapshot } from './services/secretsService';
-import { fetchSpokeConnections, migrateLocalStorageToSupabase } from './services/spokeConnectionsService';
+import { cacheSpokeConnections, fetchSpokeConnections, migrateLocalStorageToSupabase } from './services/spokeConnectionsService';
 import { fetchBranchSocialAccounts, migrateLegacyBranchSocialAccounts } from './services/branchSocialAccountsService';
 import { fetchSocialSignals } from './services/socialService';
 import { fetchEngagementIndex, computeEngagementScore, type EngagementSummary } from './services/emailReportingService';
@@ -274,41 +274,48 @@ const AppContent: React.FC = () => {
   // DNA, Campaign Builder, etc.) see a newly-created branch without a page reload.
   const refreshBranches = useCallback(async () => {
     const request = ++registryRequest.current;
-    const branchData = await fetchAllBranches();
-    if (request !== registryRequest.current) return;
-    const activeBranches = branchData.filter(branch => branch.is_active);
-    const activeSlugs = activeBranches.map(branch => branch.slug);
-
-    activeRegistry.current = activeBranches;
+    setBranchesLoading(true);
     setBranchesFailed(false);
-    setBranches(branchData);
-    setSpokeConnections(currentConnections =>
-      currentConnections.length > 0
-        ? currentConnections
-        : connectionsFromBranchRegistry(activeBranches)
-    );
-    setAllBranches(previousBranches => {
-      setActiveBranchSlugs(previousSelection => {
-        const previousSlugs = previousBranches.map(branch => branch.slug);
-        const previouslySelectedAll = previousSelection.length === previousSlugs.length
-          && previousSlugs.every(slug => previousSelection.includes(slug));
+    try {
+      const branchData = await fetchAllBranches();
+      if (request !== registryRequest.current) return;
+      const activeBranches = branchData.filter(branch => branch.is_active);
+      const activeSlugs = activeBranches.map(branch => branch.slug);
 
-        // The initial load and an existing "All branches" scope should include
-        // newly-created branches. A deliberate partial scope stays partial.
-        return previousBranches.length === 0 || previouslySelectedAll
-          ? activeSlugs
-          : previousSelection.filter(slug => activeSlugs.includes(slug));
+      activeRegistry.current = activeBranches;
+      setBranches(branchData);
+      setSpokeConnections(currentConnections =>
+        currentConnections.length > 0
+          ? currentConnections
+          : connectionsFromBranchRegistry(activeBranches)
+      );
+      setAllBranches(previousBranches => {
+        setActiveBranchSlugs(previousSelection => {
+          const previousSlugs = previousBranches.map(branch => branch.slug);
+          const previouslySelectedAll = previousSelection.length === previousSlugs.length
+            && previousSlugs.every(slug => previousSelection.includes(slug));
+
+          // The initial load and an existing "All branches" scope should include
+          // newly-created branches. A deliberate partial scope stays partial.
+          return previousBranches.length === 0 || previouslySelectedAll
+            ? activeSlugs
+            : previousSelection.filter(slug => activeSlugs.includes(slug));
+        });
+        return activeBranches;
       });
-      return activeBranches;
-    });
+    } catch (error) {
+      if (request !== registryRequest.current) return;
+      setBranchesFailed(true);
+      throw error;
+    } finally {
+      // A mutation can supersede the initial load or a dashboard retry.
+      if (request === registryRequest.current) setBranchesLoading(false);
+    }
   }, []);
 
   const loadRegistry = useCallback(() => {
-    setBranchesLoading(true);
-    const pending = refreshBranches();
-    const request = registryRequest.current;
-    pending.catch(() => { if (request === registryRequest.current) setBranchesFailed(true); })
-      .finally(() => { if (request === registryRequest.current) setBranchesLoading(false); });
+    // Branch mutations handle rejection at the call site. Dashboard offers Retry.
+    void refreshBranches().catch(() => {});
   }, [refreshBranches]);
 
   useEffect(() => {
@@ -548,8 +555,10 @@ const AppContent: React.FC = () => {
   }, [events, tasks, tickets, savedConnections]);
 
   useEffect(() => {
-    localStorage.setItem('trellis_spoke_connections', JSON.stringify(spokeConnections));
-  }, [spokeConnections]);
+    // Registry placeholders permit runtime reads only. Keep the display cache intact.
+    if (!spokeConnectionsReady || spokeConnections.some(connection => !connection.supabase_url?.trim())) return;
+    cacheSpokeConnections(spokeConnections);
+  }, [spokeConnections, spokeConnectionsReady]);
 
   useEffect(() => {
     localStorage.setItem('trellis_branch_social_accounts', JSON.stringify(branchSocialAccounts));

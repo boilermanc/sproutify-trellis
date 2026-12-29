@@ -1,7 +1,7 @@
 import { Branch, EnrichedProfile } from '../types';
 import { supabase } from '../lib/supabase';
 import type { FetchAllSpokesOrdersResult } from '../spokeConnector';
-import { computeFirstTimeBuyers, computeProfileRegistrations, formatBusinessRange, verifiedRegistrationTotals } from './businessOverviewContract.mjs';
+import { buyerIdentity, computeFirstTimeBuyers, computeProfileRegistrations, formatBusinessRange, isPaidOrder, verifiedRegistrationTotals } from './businessOverviewContract.mjs';
 import { TimeWindow } from '../components/dashboard/types';
 
 export type BusinessMetricState = 'available' | 'partial' | 'unconnected' | 'not_applicable' | 'error' | 'loading';
@@ -215,6 +215,15 @@ export function buildBusinessOverview(input: {
     if (!orderResult) return { ...detail, value: null, state: 'loading', reason: 'Loading orders…', refreshedAt: null };
     if (!orderResult.completeConnectionIds.includes(connectionId)) return {
       ...detail, value: null, state: 'error', reason: 'Could not load the full order history. Refresh to retry.', refreshedAt: null,
+    };
+    // A successful table read can still lack the fields needed to identify a first purchase.
+    const unusable = orderResult.orders.some(order => {
+      if (order._spoke_id !== connectionId) return false;
+      if (!isPaidOrder(order)) return !String(order.status ?? '').trim();
+      return !buyerIdentity(order) || !Number.isFinite(Date.parse(order.paid_at || order.created_at || ''));
+    });
+    if (unusable) return {
+      ...detail, value: null, state: 'error', reason: 'Some ATL orders lack a payment status, buyer identity or valid purchase date. Check the order mappings.', refreshedAt: null,
     };
     return {
       ...detail, value: computeFirstTimeBuyers(orderResult.orders, connectionId, input.window, reportTime.getTime()), state: 'partial',

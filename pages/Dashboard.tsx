@@ -7,7 +7,7 @@ import { Article } from '../src/data/helpContent';
 import { supabase } from '../lib/supabase';
 import { getPublishedPosts, PublishedPost, fetchRecentEvents } from '../lib/supabaseService';
 import { fetchAllSpokesOrders, FetchAllSpokesOrdersResult, NormalizedOrder, testSpokeConnectionById } from '../spokeConnector';
-import { upsertSpokeConnection } from '../services/spokeConnectionsService';
+import { saveSpokeTestResult } from '../services/spokeConnectionsService';
 import { fetchScheduledPosts } from '../services/scheduledPostService';
 import { getVideoAdJobs } from '../services/videoAdService';
 import { fetchBrandInsights, MetaInsights } from '../services/metaInsightsService';
@@ -277,9 +277,11 @@ const Dashboard: React.FC<DashboardProps> = ({
             : { ...c, status: 'error' as const, last_error: result.error, last_tested_at: nowIso }
           : c,
       );
-      onSpokeConnectionsChange?.(updated);
       const persist = updated.find(c => c.id === connectionId);
-      if (persist) await upsertSpokeConnection(SPROUTIFY_ORG_ID, persist);
+      if (!persist || !await saveSpokeTestResult(SPROUTIFY_ORG_ID, persist)) {
+        throw new Error('Could not save the connection check. Refresh and retry.');
+      }
+      onSpokeConnectionsChange?.(updated);
       if (result.success) {
         // Re-tested clean → pull fresh federated data, then mark the card done.
         // Updating the connection list already reloads orders and profiles.

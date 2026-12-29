@@ -2,7 +2,10 @@ import test from 'node:test';
 import { createBusinessOverviewCountsHandler } from '../supabase/functions/business-overview-counts/handler.mjs';
 import { normalizeRekkrdSignupCount, rekkrdSignupQuery } from '../supabase/functions/business-overview-counts/rekkrd-signups.mjs';
 import assert from 'node:assert/strict';
-import { businessWindowBounds, buyerIdentity, computeFirstTimeBuyers, computeProfileRegistrations, isPaidOrder, verifiedRegistrationTotals } from '../services/businessOverviewContract.mjs';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import * as contract from '../services/businessOverviewContract.mjs';
+const { businessWindowBounds, buyerIdentity, computeFirstTimeBuyers, computeProfileRegistrations, isPaidOrder, verifiedRegistrationTotals } = contract;
 
 test('requires paid evidence and rejects terminal unpaid states', () => {
   assert.equal(isPaidOrder({ paid_at: '2026-09-19T12:00:00Z', status: 'pending' }), false);
@@ -26,6 +29,39 @@ test('counts a buyer only when their first paid order lands in the window', () =
     { id: 'other', _spoke_id: 'other', guest_email: 'other@example.com', status: 'paid', paid_at: '2026-09-18T12:00:00Z' },
   ];
   assert.equal(computeFirstTimeBuyers(orders, 'atl', '7d', now), 1);
+});
+
+test('ATL buyer estimates require usable order history and preserve measured zeros', () => {
+  // Exercise the local summary without initializing a live Supabase client.
+  const source = readFileSync(new URL('../services/businessOverviewService.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const service = {};
+  new Function('exports', 'require', outputText)(service, name =>
+    name === './businessOverviewContract.mjs' ? contract : {});
+  const buyers = orders => service.buildBusinessOverview({
+    branches: [{ id: 'a', name: 'ATL', slug: 'atlurbanfarms', spoke_connection_id: 'atl' }],
+    counts: { details: [], asOf: '2026-09-20T16:00:00Z' },
+    orderResult: { orders, completeConnectionIds: ['atl'], errors: [] },
+    profiles: [], window: '7d',
+  }).metrics.find(metric => metric.key === 'buyers');
+  const atl = { id: 'order', _spoke_id: 'atl' };
+  const paid = { ...atl, customer_id: 'customer', paid_at: '2026-09-18T12:00:00Z' };
+  for (const rows of [
+    [atl], [{ ...atl, paid_at: paid.paid_at }], [{ ...paid, paid_at: 'invalid', status: 'paid' }],
+    [{ ...atl, customer_id: 'customer', created_at: paid.paid_at }],
+    [paid, { ...atl, id: 'legacy', _source_table: 'legacy_orders' }],
+  ]) {
+    const metric = buyers(rows);
+    assert.equal(metric.value, null);
+    assert.equal(metric.state, 'error');
+    assert.equal(metric.details[0].refreshedAt, null);
+  }
+  assert.equal(buyers([]).value, 0);
+  assert.equal(buyers([{ ...atl, status: 'pending' }]).value, 0);
+  assert.equal(buyers([{ ...paid, paid_at: '2026-08-01T12:00:00Z' }]).value, 0);
+  assert.equal(buyers([paid, { ...atl, _spoke_id: 'other' }]).value, 1);
 });
 
 test('uses a half-open New York calendar interval', () => {
