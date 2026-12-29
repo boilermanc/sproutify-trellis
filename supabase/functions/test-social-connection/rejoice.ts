@@ -1,4 +1,4 @@
-import { adminClient, isUuid, type Credential } from "../_shared/social-read.ts";
+import { adminClient, isUuid, providerRead, type Credential } from "../_shared/social-read.ts";
 
 // Public identifiers. The caller cannot choose a different app, Page or token.
 const appId = "2339658906483600";
@@ -12,6 +12,28 @@ type Failure = "login_required" | "identity_mismatch" | "check_unavailable" | "s
   | "grant_invalid" | "app_mismatch" | "grant_type" | "expiry_unknown" | "grant_expired"
   | "read_scope" | "page_scope" | "page_missing" | "management_missing" | "user_mismatch";
 const failed = (reason: Failure) => ({ ok: false as const, reason });
+
+// Only the approved private identity can satisfy a renewed check. A failed
+// renewal must not produce a green result from an older publishing credential.
+export async function checkRenewedRejoice(cred: Credential) {
+  if (cred.platform !== "facebook" || cred.platform_user_id !== rejoicePage ||
+      cred.platform_metadata?.page_id !== rejoicePage || cred.branch_social_account_id != null ||
+      (cred.expected_external_account_id != null && cred.expected_external_account_id !== rejoicePage)) {
+    return failed("identity_mismatch");
+  }
+  const { data, error } = await adminClient().rpc("get_rejoice_identity", { p_branch_id: cred.branch_id });
+  if (error) return failed("source_unavailable");
+  if (data?.state === "absent") return null;
+  if (data?.state === "expired") return failed("grant_expired");
+  if (data?.state === "revoked") return failed("login_required");
+  if (data?.state !== "active" || data.page_id !== rejoicePage || !opaque(data.access_token)) {
+    return failed("source_unavailable");
+  }
+  const page = await providerRead(graph + "me?fields=id,name", data.access_token);
+  if (!page) return failed("check_unavailable");
+  return page.id === rejoicePage && page.name === pageName
+    ? { ok: true as const, username: pageName } : failed("identity_mismatch");
+}
 
 // Only the administrator probe uses this path. Do not promote a user token to
 // a Page identity, store the resolved token, or use it to run a worker.

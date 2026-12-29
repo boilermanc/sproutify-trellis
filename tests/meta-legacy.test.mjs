@@ -66,6 +66,7 @@ function fixture(endpoint, options = {}) {
     async rpc(name, params) {
       rpc.push({ name, params });
       if (options.lookupError) return { error: { message: 'fixture-provider' } };
+      if (name === 'get_rejoice_identity') return options.renewal ?? { data: { state: 'absent' } };
       const fallback = endpoint === 'meta-insights' ? { facebook, instagram } : facebook;
       return { data: options.credentials ?? fallback };
     },
@@ -190,7 +191,7 @@ function legacyUser({ row = {}, grant = {}, page = {}, list, owner = {}, slug = 
 test('Rejoice accepts an existing developer USER grant only after Page and management proof', async () => {
   const f = legacyUser();
   assert.deepEqual(await f.call(), { status: 200, ok: true, username: 'Rejoice, the app' });
-  assert.equal(f.rpc.length, 1);
+  assert.deepEqual(f.rpc.map(r => r.name), ['get_social_credential', 'get_rejoice_identity']);
   assert.equal(f.reads.length, 8);
   assert.equal(f.reads.filter(r => r.init.method === 'POST').length, 2);
   for (const [index, { url, init }] of f.reads.entries()) {
@@ -204,6 +205,41 @@ test('Rejoice accepts an existing developer USER grant only after Page and manag
       assert.equal(batch[0].method, 'GET');
       assert.match(batch[0].relative_url, /^debug_token\?input_token=fixture-/);
     }
+  }
+});
+
+test('a verified private Rejoice grant is live-tested without falling back to the legacy token', async () => {
+  const id = '887035347819963', name = 'Rejoice, the app';
+  const credentials = { ...facebook, credential_id: account, platform_user_id: id, platform_metadata: { page_id: id } };
+  const data = { state: 'active', page_id: id, access_token: 'synthetic-private-page' };
+  const check = (renewal, page = { id, name }, role = 'owner') =>
+    fixture('test-social-connection', { credentials, renewal, graph: () => page, role });
+  const ok = check({ data });
+  assert.deepEqual(await ok.call(), { status: 200, ok: true, username: name });
+  assert.equal(ok.rpc[1].params.p_branch_id, branch);
+  assert.equal(ok.reads.length, 1);
+  assert.match(ok.reads[0].url, /\/me\?fields=id,name$/);
+  assert.equal(ok.reads[0].init.headers.Authorization, 'Bearer synthetic-private-page');
+  const staff = check({ data }, undefined, 'operator');
+  assert.equal((await staff.call()).status, 403);
+  assert.equal(staff.rpc.length + staff.reads.length, 0);
+  for (const renewal of [
+    { error: { message: 'synthetic-private-page' } }, { data: {} },
+    ...[{ state: 'expired' }, { state: 'revoked' }, { page_id: '9002' }, { access_token: null }]
+      .map(patch => ({ data: { ...data, ...patch } })),
+  ]) {
+    const f = check(renewal);
+    const result = await f.call();
+    assert.equal(result.ok, false);
+    assert.doesNotMatch(JSON.stringify(result), /synthetic-private-page/);
+    assert.equal(f.reads.length, 0);
+  }
+  for (const page of [{ id: '9002', name }, { id, name: 'Other' }, { error: { message: 'synthetic-private-page' } }]) {
+    const f = check({ data }, page);
+    const result = await f.call();
+    assert.equal(result.ok, false);
+    assert.doesNotMatch(JSON.stringify(result), /synthetic-private-page/);
+    assert.equal(f.reads.length, 1);
   }
 });
 

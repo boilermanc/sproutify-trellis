@@ -31,6 +31,16 @@ Facebook must identify itself as the saved Page. Instagram must still belong to 
 
 Some older Facebook logins stored a user grant. If direct verification fails, the Rejoice check can test that grant only when there is no separate Page credential. Meta must allow token inspection and confirm the user, app, current management access and exact Page. A temporary Page credential must then identify itself as that Page. The check discards it immediately. A failed inspection alone does not establish expiration. Do not disconnect Instagram, reset the app secret, or grant extra permissions to resolve it.
 
+### Renewing the Rejoice Facebook identity
+
+When Facebook access has expired, an active owner or administrator can choose **Reconnect Facebook** on the Rejoice row. Check that the app is **Rejoice** (2339658906483600) and the only Page is **Rejoice, the app** (887035347819963). The server requires both existing Rejoice account records to be active, locally unexpired and identical to the audited rotation sources. A missing or conflicting identity blocks renewal.
+
+Review `pages_show_list` and `pages_read_engagement`, select the exact Page, then choose **Continue to Meta**. Clint approves in Meta. Stop if Meta asks to remove existing access, add other Pages or expand permissions. Return to the same Trellis session and select **Verify connection** within five minutes of starting. If the attempt expires, start again. Select **Done** and run both **Check identity** buttons before approving other Pages.
+
+Only the Rejoice identity check uses the renewed encrypted Page grant. It cannot fall back to the older grant after renewal expires or is revoked. The renewal leaves Trellis's saved publishing credentials, Instagram connection and app secret intact. A cancelled login can leave an empty binding that can be reused for a retry. Before a future app rotation, check dependencies and have an authorized administrator revoke affected bindings by their private binding IDs.
+
+Deploy the Rejoice identity reconnect migration after the administrator migration. Check service-only RPC access, then deploy `test-social-connection` with JWT verification and the matching UI. The existing OAuth callback stays in place. For recovery, withdraw the UI and revert the probe before restoring the preceding `meta_oauth_step` definition. Keep browser privileges revoked and retain the private audit and grant records.
+
 ## Local verification
 
 - Run `npm run dev:autopilot` and open [Autopilot → Meta setup](http://127.0.0.1:4398/?view=autopilot). It renders the same [identity form](../components/MetaConnectionSetup.tsx) as Platform Setup with a loopback client. The mock server stores grants in memory. No Hub login, Meta popup or publishing action occurs.
