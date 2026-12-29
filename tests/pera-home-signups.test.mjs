@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkPeraHomeSignups, countPeraHomeSignups, peraHomeUrl } from '../supabase/functions/_shared/pera-home.mjs';
+import { checkPeraHomeSignups, countPeraHomeSignups, isPeraHost, peraHomeUrl } from '../supabase/functions/_shared/pera-home.mjs';
 
 const branch = { id: 'branch', slug: 'pera-home', spoke_connection_id: 'saved', is_active: true };
 const connection = { id: 'saved', organization_id: 'org', status: 'active', tables: [], supabase_url: peraHomeUrl };
@@ -65,6 +65,16 @@ test('mismatched branches, organizations, mappings and invalid secrets never sen
   assert.equal(await f.count(branch, 'invalid'), null);
   assert.equal((await f.probe()).status, 'error');
   assert.deepEqual(f.calls, []);
+});
+
+test('noncanonical Pera URLs are blocked from generic probes and cannot receive the secret', async () => {
+  for (const url of [peraHomeUrl.toUpperCase(), peraHomeUrl + './', peraHomeUrl + '/rest/v1', peraHomeUrl + '?x']) {
+    assert.ok(isPeraHost(url));
+    const f = fixture({ saved: { ...connection, supabase_url: url } });
+    assert.equal((await f.probe()).status, 'error');
+    assert.deepEqual(f.calls, []);
+  }
+  for (const other of [null, 'invalid', peraHomeUrl + '.invalid']) assert.equal(isPeraHost(other), false);
 });
 
 test('a failed connection can be tested again without contributing data to Overview', async () => {

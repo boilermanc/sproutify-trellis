@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.90.1';
 import { HEALTH_VERSION, WEBHOOKS, fetchEmailHealth, healthRows, probeWebhook, retryRead } from '../_shared/system-health.mjs';
-import { checkPeraHomeSignups, peraHomeUrl } from '../_shared/pera-home.mjs';
+import { checkPeraHomeSignups, isPeraHost } from '../_shared/pera-home.mjs';
 
 const HUB_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -23,7 +23,7 @@ export async function authorized(req: Request, db: any) {
 
 async function checkSpoke(db: any, conn: any) {
   const base = { id: conn.id, name: conn.name, checked_at: new Date().toISOString() };
-  if (conn.supabase_url === peraHomeUrl || conn.supabase_url === peraHomeUrl + '/') {
+  if (isPeraHost(conn.supabase_url)) {
     return { ...base, ...await checkPeraHomeSignups(db, conn, Deno.env.get('PERA_HOME_TRELLIS_COUNT_SECRET')) };
   }
   const configured = typeof conn.tables === 'string' ? JSON.parse(conn.tables) : conn.tables;

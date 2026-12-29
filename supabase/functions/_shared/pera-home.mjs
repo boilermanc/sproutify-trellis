@@ -1,5 +1,17 @@
 export const peraHomeUrl = 'https://rzxrsdgqmaxuozuksrlw.supabase.co';
 const signupEndpoint = peraHomeUrl + '/functions/v1/trellis-signups';
+const peraHost = new URL(peraHomeUrl).hostname;
+
+// Block every spelling of this host from generic table probes. The count
+// endpoint itself still requires an exact, canonical project URL.
+export function isPeraHost(url) {
+  if (typeof url !== 'string') return false;
+  try {
+    return new URL(url).hostname.replace(/\.+$/, '') === peraHost;
+  } catch {
+    return false;
+  }
+}
 
 function isSignupOnly(connection) {
   if (!connection?.id || ![peraHomeUrl, peraHomeUrl + '/'].includes(connection.supabase_url)) return false;

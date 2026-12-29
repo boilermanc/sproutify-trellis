@@ -60,7 +60,7 @@ function fixture({ overrides = {}, assigned = true, role = 'staff', linked = tru
   let handler;
   const imports = {
     '../_shared/pera-home.mjs': {
-      peraHomeUrl: pera.peraHomeUrl,
+      ...pera,
       checkPeraHomeSignups: (db, connection, secret) =>
         pera.checkPeraHomeSignups(db, connection, secret, mockEndpoint),
     },

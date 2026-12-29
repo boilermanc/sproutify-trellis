@@ -86,12 +86,17 @@ spoke credential and an active connection to its own project.
 Pera Home runs the count function inside its own project. Apply the reviewed
 Pera Home signup migration and deploy its `trellis-signups` endpoint. Set the
 same dedicated `PERA_HOME_TRELLIS_COUNT_SECRET` in both Edge Function secret
-stores. Keep Pera's database credentials in Pera. Deploy the Hub functions
+stores. Generate 32 random bytes once, encoded as exactly 64 lowercase
+hexadecimal characters. For example, capture the output of `openssl rand -hex 32`
+directly into your secret manager without logging it. Keep Pera's database
+credentials in Pera. Deploy the Hub functions
 `business-overview-counts`, `system-health` and `spoke-query` before linking
 the active `pera-home` branch to its existing project URL. The connection must
 have an empty table list and no saved API key. Do not use the customer table
 discovery wizard. Both health and connection tests probe a one-minute signup
-interval without returning the count. Run `node --test tests/pera-home-signups.test.mjs tests/pera-home-spoke-query.test.mjs`.
+interval without returning the count. Verify that System Health reports Pera
+Home as reachable. If it fails, check the secret format and both deployments.
+Run `node --test tests/pera-home-signups.test.mjs tests/pera-home-spoke-query.test.mjs`.
 
 Before releasing the frontend, compare each response with an aggregate query
 from its source over the same cutoff and verify access with an assigned staff

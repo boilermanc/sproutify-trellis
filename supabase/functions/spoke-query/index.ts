@@ -1,6 +1,6 @@
 import { isRekkrdConnection, countCollectionRecords } from "../_shared/rekkrd-profile-metrics.mjs";
 import { requireInternalUser } from "../_shared/sweetwater-internal-guard.ts";
-import { checkPeraHomeSignups, peraHomeUrl } from "../_shared/pera-home.mjs";
+import { checkPeraHomeSignups, isPeraHost } from "../_shared/pera-home.mjs";
 import { ORG_ID, requireTrellisUser } from "../_shared/posthog.ts";
 import { findReportingBranch } from "../_shared/reporting-branch.ts";
 // Trellis: Spoke Query proxy
@@ -143,18 +143,6 @@ async function fetchAllRows(client: any, table: string, select: string, orderCol
     if (data.length < BATCH_SIZE) break;
   }
   return { rows: all, error: null as string | null };
-}
-
-// Pera is a count endpoint and has no database key. Recognize host variants
-// here so they cannot enter the generic database or discovery paths.
-const peraHost = new URL(peraHomeUrl).hostname;
-function isPeraHost(url: unknown) {
-  if (typeof url !== "string") return false;
-  try {
-    return new URL(url).hostname.replace(/\.+$/, "") === peraHost;
-  } catch {
-    return false;
-  }
 }
 
 async function testPeraSignups(req: Request, hub: any, conn: any) {
