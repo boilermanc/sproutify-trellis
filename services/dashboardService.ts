@@ -30,13 +30,12 @@ import {
 
 const MS_DAY = 24 * 60 * 60 * 1000;
 
-// The three scheduled-post platforms that route through a dedicated n8n
+// The scheduled-post platforms that route through a dedicated n8n
 // publish webhook. Used to cross-reference a scheduled post against webhook
 // health for the "at risk" timeline state and the "webhook down" queue item.
-const PLATFORM_WEBHOOK_PATH: Record<'instagram' | 'facebook' | 'tiktok', string> = {
+const PLATFORM_WEBHOOK_PATH = {
   instagram: 'trellis-social-publish',
   facebook: 'trellis-facebook-publish',
-  tiktok: 'trellis-tiktok-publish',
 };
 
 function platformLabel(platform: string): string {
@@ -499,9 +498,7 @@ export function buildQueue(
   }
 
   // 2. Webhook down with posts routed to it → Blocking --------------------
-  const platformByPath = new Map<string, 'instagram' | 'facebook' | 'tiktok'>(
-    (Object.entries(PLATFORM_WEBHOOK_PATH) as ['instagram' | 'facebook' | 'tiktok', string][]).map(([p, path]) => [path, p])
-  );
+  const platformByPath = new Map(Object.entries(PLATFORM_WEBHOOK_PATH).map(([platform, path]) => [path, platform]));
   for (const w of webhooks) {
     if (w.status !== 'down') continue;
     const platform = platformByPath.get(w.path);

@@ -13,6 +13,7 @@ import { generateCardBrief } from '../services/aiService';
 import { getBrandCardStyle } from '../services/brandCardStyles';
 import { fetchPassage } from '../services/bibleService';
 import { renderCardConcept, renderCardPreviewDataUrl } from '../utils/cardRenderer';
+import { TIKTOK_PUBLISHING_DISABLED } from '../services/socialService';
 import { uploadPostImage, createScheduledPosts } from '../services/scheduledPostService';
 import { generateCreativeBackground } from '../services/creativeBackgroundService';
 import {
@@ -861,6 +862,7 @@ const CardStudio: React.FC<CardStudioProps> = ({ apiKeys, branchContext, addToas
   const handleApprove = async (id: string) => {
     const card = cards.find((c) => c.concept.id === id);
     if (!card || !selectedBranch) return;
+    if (card.platform === 'tiktok') { addToast(TIKTOK_PUBLISHING_DISABLED, 'error'); return; }
     if (!card.caption.trim()) { addToast('Add a caption before approving.', 'error'); return; }
 
     updateCard(id, { isApproving: true });
@@ -1317,12 +1319,13 @@ const CardStudio: React.FC<CardStudioProps> = ({ apiKeys, branchContext, addToas
                         >
                           <option value="instagram">Instagram</option>
                           <option value="facebook">Facebook</option>
-                          <option value="tiktok">TikTok</option>
+                          <option value="tiktok">TikTok (export only)</option>
                         </select>
                         <div className="flex items-center gap-1">
                           <CalendarClock className="w-3.5 h-3.5 text-slate-400" />
                           <input
                             type="datetime-local"
+                            disabled={card.platform === 'tiktok'}
                             value={isoToLocalInputValue(card.scheduledFor)}
                             onChange={(e) => updateCard(card.concept.id, { scheduledFor: localInputValueToIso(e.target.value) })}
                             className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
@@ -1331,7 +1334,7 @@ const CardStudio: React.FC<CardStudioProps> = ({ apiKeys, branchContext, addToas
                         {card.platform === 'tiktok' && (
                           <p className="basis-full flex items-center gap-1.5 text-[10px] font-bold text-amber-600">
                             <Info className="w-3 h-3 shrink-0" />
-                            TikTok posts stay private (SELF_ONLY) until the app clears TikTok's audit.
+                            {TIKTOK_PUBLISHING_DISABLED} Download the PNG to post manually.
                           </p>
                         )}
                       </div>
@@ -1371,7 +1374,7 @@ const CardStudio: React.FC<CardStudioProps> = ({ apiKeys, branchContext, addToas
                           <button
                             type="button"
                             onClick={() => handleApprove(card.concept.id)}
-                            disabled={card.isApproving || card.isRegenerating || !card.previewUrl}
+                            disabled={card.platform === 'tiktok' || card.isApproving || card.isRegenerating || !card.previewUrl}
                             className="ml-auto flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-black uppercase tracking-widest transition disabled:opacity-40"
                           >
                             {card.isApproving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}

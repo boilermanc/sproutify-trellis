@@ -1,0 +1,41 @@
+name: TikTok publishing safeguards
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/tiktok-publisher.yml'
+      - 'n8n-blueprints/B5-tiktok-publisher-v1.json'
+      - 'n8n-blueprints/S1-scheduled-post-publisher.json'
+      - 'n8n-blueprints/T1-tiktok-token-refresh.json'
+      - 'pages/CardStudio.tsx'
+      - 'pages/PostScheduler.tsx'
+      - 'pages/SocialHub.tsx'
+      - 'services/scheduledPostService.ts'
+      - 'services/socialService.ts'
+      - 'supabase/functions/_shared/system-health.mjs'
+      - 'tests/tiktok-publish-lock.test.mjs'
+      - 'tests/tiktok-publishing.test.mjs'
+      - 'tests/tiktok-scheduler-lock.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  tiktok-publishing-safeguards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify the publishing lock and token handling offline
+        run: >-
+          node --test tests/tiktok-publishing.test.mjs tests/tiktok-publish-lock.test.mjs
+          tests/tiktok-scheduler-lock.test.mjs
+          tests/system-health.test.mjs tests/daily-health.test.mjs
+      - run: npm exec -- tsc --noEmit --allowJs false
+      - run: npm run build

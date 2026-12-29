@@ -3,7 +3,6 @@ export const HEALTH_VERSION = 1;
 export const WEBHOOKS = [
   { path: 'trellis-social-publish', label: 'Instagram publisher', critical: true },
   { path: 'trellis-facebook-publish', label: 'Facebook publisher', critical: true },
-  { path: 'trellis-tiktok-publish', label: 'TikTok publisher', critical: true },
   { path: 'trellis-static-ad-generate', label: 'Static ad generator', critical: true },
   { path: 'trellis-carousel-generate', label: 'Carousel generator', critical: true },
   { path: 'trellis-video-ad-generate', label: 'Video ad generator', critical: true },

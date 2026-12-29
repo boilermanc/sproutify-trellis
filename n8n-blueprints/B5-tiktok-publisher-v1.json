@@ -2,21 +2,15 @@
   "name": "Trellis: TikTok Publisher (Video & Photo)",
   "nodes": [
     {
-      "parameters": {
-        "httpMethod": "POST",
-        "path": "trellis-tiktok-publish",
-        "responseMode": "responseNode",
-        "options": {}
-      },
-      "name": "Webhook",
-      "type": "n8n-nodes-base.webhook",
+      "parameters": {},
+      "name": "Internal Input",
+      "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
       "position": [
         -1600,
         300
       ],
-      "webhookId": "3b7e91c4-8a2f-4d16-9c05-1e8b7d4a6f22",
-      "notes": "Contract matches publishToTikTok() in services/socialService.ts: { branch_id (UUID), caption, media_type: video|image|carousel, media_urls: string[], scheduled_for }. TikTok has NO text-only post -- media_urls is always required."
+      "notes": "Manual editor entry only. No webhook or sub-workflow trigger. Publishing Locked always stops before token lookup."
     },
     {
       "parameters": {
@@ -63,19 +57,17 @@
     },
     {
       "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ success: false, error: 'Missing required fields: branch_id and caption are required' }) }}",
-        "options": {
-          "responseCode": 400
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const $json = $input.first().json; return [{ json: { success: false, error: 'Missing required fields: branch_id and caption are required' } }];"
       },
       "name": "Error: Missing Fields",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1,
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         -1160,
         520
-      ]
+      ],
+      "notes": "Returns an internal result; no HTTP response or public webhook."
     },
     {
       "parameters": {
@@ -124,7 +116,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const credentials = $input.first().json;\nconst body = $('Webhook').first().json.body || {};\nif (!credentials.success) throw new Error('Credential lookup failed: ' + (credentials.error || 'unknown error'));\nconst accessToken = (credentials.access_token || '').trim();\nif (!accessToken) throw new Error('No TikTok access token stored - reconnect this brand');\n// TikTok access tokens live only 24 hours. T1-tiktok-token-refresh keeps them\n// fresh; if it is not running this is where the failures show up.\nconst expiresAt = credentials.token_expires_at ? new Date(credentials.token_expires_at) : null;\nif (expiresAt && expiresAt.getTime() < Date.now()) {\n  throw new Error('TikTok access token expired at ' + credentials.token_expires_at + ' - is the T1 refresh workflow active?');\n}\nconst caption = (body.caption || '').trim();\nif (!caption) throw new Error('caption is required');\nconst mediaUrls = (Array.isArray(body.media_urls) ? body.media_urls : [])\n  .filter(u => typeof u === 'string' && u.trim());\nif (!mediaUrls.length) throw new Error('TikTok has no text-only post - media_urls is required');\nconst mediaType = body.media_type || (mediaUrls.length > 1 ? 'carousel' : 'image');\nif (mediaType === 'video' && mediaUrls.length !== 1) throw new Error('A TikTok video requires exactly one URL');\nif (mediaType === 'carousel' && (mediaUrls.length < 2 || mediaUrls.length > 35)) throw new Error('A TikTok photo carousel requires 2 to 35 images');\n// TikTok truncates hard: 2200 for a video title, 90 for a photo post title.\nconst isPhoto = mediaType !== 'video';\nconst titleCap = isPhoto ? 90 : 2200;\nconst title = caption.slice(0, titleCap);\nreturn [{ json: {\n  access_token: accessToken,\n  branch_id: body.branch_id,\n  caption: caption,\n  title: title,\n  description: isPhoto ? caption.slice(0, 4000) : '',\n  media_type: mediaType,\n  media_urls: mediaUrls,\n  is_photo: isPhoto,\n  requested_privacy: body.privacy_level || null\n} }];",
+        "jsCode": "const credentials = $input.first().json;\nconst body = $('Internal Input').first().json.body || {};\nif (!credentials.success) throw new Error('Credential lookup failed: ' + (credentials.error || 'unknown error'));\nconst accessToken = (credentials.access_token || '').trim();\nif (!accessToken) throw new Error('No TikTok access token stored - reconnect this brand');\n// TikTok access tokens live only 24 hours. T1-tiktok-token-refresh keeps them\n// fresh; if it is not running this is where the failures show up.\nconst expiresAt = credentials.token_expires_at ? new Date(credentials.token_expires_at) : null;\nif (expiresAt && expiresAt.getTime() < Date.now()) {\n  throw new Error('TikTok access token expired at ' + credentials.token_expires_at + ' - is the T1 refresh workflow active?');\n}\nconst caption = typeof body.caption === 'string' ? body.caption.trim() : '';\nif (!caption) throw new Error('caption is required');\nconst mediaUrls = (Array.isArray(body.media_urls) ? body.media_urls : [])\n  .map(u => typeof u === 'string' ? u.trim() : u);\nfor (const value of mediaUrls) {\n  let url; try { url = new URL(value); } catch { throw new Error('Each media URL must be a valid HTTPS URL'); }\n  if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Each media URL must be a public HTTPS URL without credentials');\n}\nif (!mediaUrls.length) throw new Error('TikTok has no text-only post - media_urls is required');\nconst mediaType = body.media_type || (mediaUrls.length > 1 ? 'carousel' : 'image');\nif (!['video', 'image', 'carousel'].includes(mediaType)) throw new Error('Unsupported media_type');\nif (mediaType === 'image' && mediaUrls.length !== 1) throw new Error('An image post requires exactly one URL');\nif (mediaType === 'video' && mediaUrls.length !== 1) throw new Error('A TikTok video requires exactly one URL');\nif (mediaType === 'carousel' && (mediaUrls.length < 2 || mediaUrls.length > 35)) throw new Error('A TikTok photo carousel requires 2 to 35 images');\n// TikTok truncates hard: 2200 for a video title, 90 for a photo post title.\nconst isPhoto = mediaType !== 'video';\nconst titleCap = isPhoto ? 90 : 2200;\nconst title = caption.slice(0, titleCap);\nreturn [{ json: {\n  access_token: accessToken,\n  branch_id: body.branch_id,\n  caption: caption,\n  title: title,\n  description: isPhoto ? caption.slice(0, 4000) : '',\n  media_type: mediaType,\n  media_urls: mediaUrls,\n  is_photo: isPhoto,\n  requested_privacy: body.privacy_level || null\n} }];",
         "mode": "runOnceForAllItems"
       },
       "name": "Extract & Normalize Request",
@@ -170,7 +162,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const src = $('Extract & Normalize Request').first().json;\nconst res = $input.first().json || {};\nif (res.error && res.error.code && res.error.code !== 'ok') {\n  throw new Error('creator_info failed: ' + (res.error.message || res.error.code));\n}\nconst info = res.data || {};\nconst options = Array.isArray(info.privacy_level_options) ? info.privacy_level_options : [];\nif (!options.length) throw new Error('TikTok returned no privacy_level_options for this account');\n\n// Never silently publish MORE publicly than asked, and never silently downgrade\n// to private while reporting success -- either surprise is worse than a clear\n// error. An unaudited app only ever gets SELF_ONLY here, which is exactly the\n// signal the operator needs to see.\nconst requested = src.requested_privacy;\nlet privacy;\nif (requested) {\n  if (!options.includes(requested)) {\n    throw new Error('privacy_level ' + requested + ' is not available for this account. TikTok offers: ' + options.join(', ') + '. An app that has not passed TikTok\\'s Content Posting audit only ever gets SELF_ONLY.');\n  }\n  privacy = requested;\n} else {\n  privacy = options.includes('PUBLIC_TO_EVERYONE') ? 'PUBLIC_TO_EVERYONE' : options[0];\n}\n\nreturn [{ json: { ...src,\n  privacy_level: privacy,\n  privacy_options: options,\n  creator_nickname: info.creator_nickname || null,\n  creator_username: info.creator_username || null,\n  disable_comment: !!info.comment_disabled,\n  disable_duet: !!info.duet_disabled,\n  disable_stitch: !!info.stitch_disabled,\n  max_video_post_duration_sec: info.max_video_post_duration_sec || null\n} }];",
+        "jsCode": "const src = $('Extract & Normalize Request').first().json;\nconst res = $input.first().json || {};\nif (res.error?.code && res.error.code !== 'ok') throw new Error('creator_info failed: ' + (res.error.message || res.error.code));\nconst info = res.data || {};\nconst options = Array.isArray(info.privacy_level_options) ? info.privacy_level_options : [];\n// This workflow is for the current unaudited sandbox. Never silently choose public.\nif (src.requested_privacy && src.requested_privacy !== 'SELF_ONLY') throw new Error('Sandbox publishing supports SELF_ONLY only');\nif (!options.includes('SELF_ONLY')) throw new Error('TikTok does not offer SELF_ONLY for this account');\nreturn [{ json: { ...src, privacy_level: 'SELF_ONLY', privacy_options: options,\n  creator_nickname: info.creator_nickname || null, creator_username: info.creator_username || null,\n  disable_comment: !!info.comment_disabled, disable_duet: !!info.duet_disabled,\n  disable_stitch: !!info.stitch_disabled,\n  max_video_post_duration_sec: info.max_video_post_duration_sec || null\n} }];",
         "mode": "runOnceForAllItems"
       },
       "name": "Choose Privacy & Settings",
@@ -349,7 +341,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const src = $('Start Polling').first().json;\nconst prev = $input.first().json || {};\n// The previous loop iteration's attempt count rides on the Wait node's item.\nconst attempt = Number($('Wait Before Status Check').first().json.attempt || 0) + 1;\nconst MAX_ATTEMPTS = 8;   // 8 x 15s = ~2 minutes\n\nlet parsed = prev.body;\nif (typeof parsed === 'string') { try { parsed = JSON.parse(parsed); } catch (e) { parsed = null; } }\nconst data = (parsed && parsed.data) || {};\nconst errObj = (parsed && parsed.error) || {};\nconst status = data.status || null;\n\nif (errObj.code && errObj.code !== 'ok') {\n  return [{ json: { ...src, attempt, done: true, outcome: 'failed',\n    error: 'Status check failed: ' + (errObj.message || errObj.code) } }];\n}\n\nif (status === 'PUBLISH_COMPLETE' || status === 'SEND_TO_USER_INBOX') {\n  const ids = data.publicaly_available_post_id;   // TikTok's own spelling\n  const postId = Array.isArray(ids) && ids.length ? String(ids[0]) : null;\n  return [{ json: { ...src, attempt, done: true, outcome: 'published',\n    status: status,\n    // A post id comes back ONLY for public, moderation-approved posts, so an\n    // unaudited (SELF_ONLY) post legitimately has none. Fall back to publish_id\n    // so the row is still traceable.\n    post_id: postId || src.publish_id, has_public_post_id: !!postId } }];\n}\n\nif (status === 'FAILED') {\n  return [{ json: { ...src, attempt, done: true, outcome: 'failed',\n    error: 'TikTok rejected the media: ' + (data.fail_reason || 'unknown reason') } }];\n}\n\nif (attempt >= MAX_ATTEMPTS) {\n  return [{ json: { ...src, attempt, done: true, outcome: 'needs_review',\n    error: 'Still ' + (status || 'processing') + ' after ' + (attempt * 15) + 's. CHECK THE ACCOUNT - this may still publish on its own. Not retried automatically because that risks a double post.' } }];\n}\n\nreturn [{ json: { ...src, attempt, done: false, status: status } }];",
+        "jsCode": "const src = $('Start Polling').first().json;\nconst prev = $input.first().json || {};\n// The previous loop iteration's attempt count rides on the Wait node's item.\nconst attempt = Number($('Wait Before Status Check').first(0, $runIndex).json.attempt || 0) + 1;\nconst MAX_ATTEMPTS = 8;   // 8 x 15s = ~2 minutes\n\nlet parsed = prev.body ?? prev.data;\nif (typeof parsed === 'string') { try { parsed = JSON.parse(parsed); } catch (e) { parsed = null; } }\nconst data = (parsed && parsed.data) || {};\nconst errObj = (parsed && parsed.error) || {};\nconst status = data.status || null;\n\nif (errObj.code && errObj.code !== 'ok') {\n  return [{ json: { ...src, attempt, done: true, outcome: 'needs_review',\n    error: 'Status check failed after submission; check the account before retrying: ' + (errObj.message || errObj.code) } }];\n}\n\nif (status === 'SEND_TO_USER_INBOX') {\n  return [{ json: { ...src, attempt, done: true, outcome: 'needs_review', error: 'Content was sent to the TikTok inbox, not confirmed published. Complete it in TikTok; do not resubmit.' } }];\n}\n\nif (status === 'PUBLISH_COMPLETE') {\n  const ids = data.publicaly_available_post_id;   // TikTok's own spelling\n  const postId = Array.isArray(ids) && ids.length ? String(ids[0]) : null;\n  return [{ json: { ...src, attempt, done: true, outcome: 'published',\n    status: status,\n    // A post id comes back ONLY for public, moderation-approved posts, so an\n    // unaudited (SELF_ONLY) post legitimately has none. Fall back to publish_id\n    // so the row is still traceable.\n    post_id: postId || src.publish_id, has_public_post_id: !!postId } }];\n}\n\nif (status === 'FAILED') {\n  return [{ json: { ...src, attempt, done: true, outcome: 'failed',\n    error: 'TikTok rejected the media: ' + (data.fail_reason || 'unknown reason') } }];\n}\n\nif (attempt >= MAX_ATTEMPTS) {\n  return [{ json: { ...src, attempt, done: true, outcome: 'needs_review',\n    error: 'Still ' + (status || 'processing') + ' after ' + (attempt * 15) + 's. CHECK THE ACCOUNT - this may still publish on its own. Not retried automatically because that risks a double post.' } }];\n}\n\nreturn [{ json: { ...src, attempt, done: false, status: status } }];",
         "mode": "runOnceForAllItems"
       },
       "name": "Interpret Status",
@@ -501,24 +493,21 @@
     },
     {
       "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ success: true, post_id: $json.post_id || null, privacy_level: $json.privacy_level, message: $json.privacy_level === 'SELF_ONLY' ? 'Published to TikTok as PRIVATE (SELF_ONLY) - the app has not passed TikTok content-posting audit' : 'Published successfully to TikTok' }) }}",
-        "options": {
-          "responseCode": 200
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const $json = $input.first().json; return [{ json: { success: true, post_id: $json.post_id || null, privacy_level: $json.privacy_level, message: $json.privacy_level === 'SELF_ONLY' ? 'Published to TikTok as PRIVATE (SELF_ONLY) - the app has not passed TikTok content-posting audit' : 'Published successfully to TikTok' } }];"
       },
       "name": "Success Response",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1,
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         1700,
         160
       ],
-      "notes": "Responds BEFORE logging so it reads its direct input via $json, never a cross-node lookup against a node that has an error output."
+      "notes": "Returns an internal result; no HTTP response or public webhook."
     },
     {
       "parameters": {
-        "jsCode": "const src = $input.first().json || {};\n// needs_review is a distinct outcome from failed: the post may yet go live, so\n// S1 must NOT retry it. Its 'Interpret Publish Result' honours this flag.\nreturn [{ json: { success: false, needs_review: true, code: 'processing_timeout',\n  error: src.error || 'TikTok was still processing when we stopped polling' } }];",
+        "jsCode": "const src = $('Start Polling').first().json;\nconst item = $input.first().json || {};\nreturn [{ json: { success: false, needs_review: true, publish_id: src.publish_id,\n  code: 'confirmation_unavailable', error: typeof item.error === 'string' ? item.error :\n  'TikTok accepted the submission but its final status could not be confirmed. Check the account before retrying.' } }];",
         "mode": "runOnceForAllItems"
       },
       "name": "Prepare Timeout",
@@ -544,24 +533,21 @@
     },
     {
       "parameters": {
-        "respondWith": "json",
-        "responseBody": "={{ JSON.stringify({ success: false, error: $json.error, code: $json.code || null, needs_review: $json.needs_review || false }) }}",
-        "options": {
-          "responseCode": 200
-        }
+        "mode": "runOnceForAllItems",
+        "jsCode": "const $json = $input.first().json; return [{ json: { success: false, error: $json.error, code: $json.code || null, needs_review: $json.needs_review || false } }];"
       },
       "name": "Error Response",
-      "type": "n8n-nodes-base.respondToWebhook",
-      "typeVersion": 1,
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
       "position": [
         1700,
         560
       ],
-      "notes": "HTTP 200 with success:false is deliberate -- a bare non-200 collapses every distinct failure into 'Webhook returned 500' for the caller."
+      "notes": "Returns an internal result; no HTTP response or public webhook."
     },
     {
       "parameters": {
-        "content": "## Trellis: TikTok Publisher\n\nServes **`trellis-tiktok-publish`** for `publishToTikTok()` and the S1 scheduler.\n\n### Setup after import\n1. **Fetch TikTok Credentials** -> re-attach the Header Auth credential\n   (`apikey` = Hub service_role key). Imports always arrive dangling.\n2. **Log Marketing Event** -> confirm the `Sproutify Trellis` Supabase credential.\n3. Activate. Also import and activate **T1-tiktok-token-refresh.json** -- TikTok\n   access tokens expire every 24 HOURS, so without it publishing dies daily.\n\n### TWO EXTERNAL BLOCKERS (not fixable in code)\n1. **App audit.** Until the TikTok app passes the Content Posting API audit,\n   every post is forced to `SELF_ONLY` (private), the posting account itself must\n   be private, and only 5 users may post per 24h. A public attempt returns 403\n   `unaudited_client_can_only_post_to_private_accounts`. This workflow surfaces\n   the forced privacy level in its success message rather than pretending.\n2. **URL ownership verification.** TikTok fetches media by URL and only accepts\n   URLs on a domain verified in the developer portal. Supabase Storage is on\n   `supabase.co`, which we do not control and cannot DNS-verify. Serve media from\n   a domain we own (e.g. `media.sproutify.app` proxying Storage -- it must return\n   the bytes with 200, NOT a 302 redirect, which TikTok rejects).\n   Photos are PULL_FROM_URL only. Video could instead use FILE_UPLOAD, which\n   needs no verification but must chunk the bytes.\n\n### Flow\nvalidate -> credential -> creator_info (mandatory) -> choose privacy from the\naccount's real options -> init (photo or video) -> poll status every 15s up to\n~2 min -> published / failed / needs_review.\n\nPolling is bounded because TikTok allows only **6 requests per minute** per user\ntoken. A timeout answers `needs_review`, never a retry -- retrying risks a\ndouble post.",
+        "content": "## TikTok publishing LOCKED\n\nKeep this workflow inactive. Its only trigger is manual and the lock stops execution before credential lookup. There is no webhook or sub-workflow entry.\n\nToken refresh runs separately through T1. Verify that execution data, progress and manual history saving are disabled for both workflows after any import.\n\nA future release requires approval, eligibility review, creator consent and privacy controls, server-side branch authorization, and duplicate prevention. Never restore the public webhook.",
         "height": 820,
         "width": 540
       },
@@ -572,20 +558,23 @@
         -1600,
         -560
       ]
+    },
+    {
+      "name": "Publishing Locked",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1500,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "throw new Error('TIKTOK_PUBLISHING_DISABLED: Publishing is on hold pending eligibility, creator consent and an explicitly approved release.');"
+      },
+      "notes": "Do not bypass this lock by accepting a flag from request input. No token lookup or TikTok call may run while this lock remains."
     }
   ],
   "connections": {
-    "Webhook": {
-      "main": [
-        [
-          {
-            "node": "Validate Payload",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
     "Validate Payload": {
       "main": [
         [
@@ -784,7 +773,7 @@
         ],
         [
           {
-            "node": "Prepare Error",
+            "node": "Prepare Timeout",
             "type": "main",
             "index": 0
           }
@@ -802,7 +791,7 @@
         ],
         [
           {
-            "node": "Prepare Error",
+            "node": "Prepare Timeout",
             "type": "main",
             "index": 0
           }
@@ -827,7 +816,7 @@
         ],
         [
           {
-            "node": "Prepare Error",
+            "node": "Prepare Timeout",
             "type": "main",
             "index": 0
           }
@@ -859,7 +848,7 @@
         ],
         [
           {
-            "node": "Prepare Error",
+            "node": "Prepare Timeout",
             "type": "main",
             "index": 0
           }
@@ -898,11 +887,37 @@
           }
         ]
       ]
+    },
+    "Internal Input": {
+      "main": [
+        [
+          {
+            "node": "Publishing Locked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publishing Locked": {
+      "main": [
+        [
+          {
+            "node": "Validate Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
   "settings": {
-    "executionOrder": "v1"
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
   },
   "tags": []
 }

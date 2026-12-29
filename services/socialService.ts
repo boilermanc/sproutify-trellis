@@ -297,54 +297,17 @@ export async function publishToFacebook(
   });
 }
 
-// ─── 4c. publishToTikTok ────────────────────────────────────────────
-// Publishes a TikTok video, single photo, or photo carousel (caption + media)
-// for a branch via the TikTok n8n webhook. Unlike Instagram/Facebook, TikTok
-// has NO text-only post — media is always required. Publishing on TikTok's
-// side is asynchronous (the workflow polls a publish_id until terminal), so
-// this call can take up to ~2 minutes; the caller must show an in-progress
-// state rather than assuming a fast round trip.
-//
-// Until the app clears TikTok's audit, every post is forced to SELF_ONLY
-// (private) visibility on TikTok's side — that is an external constraint
-// this function cannot change; callers must surface it in the UI.
-//
-// Payload contract (matches the deployed trellis-tiktok-publish webhook):
-//   { branch_id, caption, media_type, media_urls, scheduled_for }
-// - branch_id MUST be the branch UUID.
-// - media_urls is never empty — TikTok requires at least one media item.
+// Keep the existing service signature fail-closed for any stale caller or webhook override.
+export const TIKTOK_PUBLISHING_DISABLED = 'TikTok publishing and scheduling are disabled.';
 export async function publishToTikTok(
-  branchId: string,
-  caption: string,
-  mediaUrls: string[],
-  mediaType: 'video' | 'image' | 'carousel',
-  scheduledFor: string | null = null,
-  webhookUrl?: string
+  _branchId: string,
+  _caption: string,
+  _mediaUrls: string[],
+  _mediaType: 'video' | 'image' | 'carousel',
+  _scheduledFor: string | null = null,
+  _webhookUrl?: string
 ): Promise<PublishOutcome> {
-  if (!branchId) return { ok: false, error: 'Branch ID is required' };
-  if (!caption) return { ok: false, error: 'Caption is required' };
-  if (!mediaUrls || mediaUrls.length === 0) {
-    return { ok: false, error: 'Media is required to publish to TikTok — there is no text-only TikTok post' };
-  }
-  if (mediaType === 'video' && mediaUrls.length !== 1) {
-    return { ok: false, error: 'A TikTok video post needs exactly one video URL' };
-  }
-  if (mediaType === 'carousel' && (mediaUrls.length < 2 || mediaUrls.length > 35)) {
-    return { ok: false, error: 'A TikTok photo carousel needs between 2 and 35 images' };
-  }
-
-  const url = webhookUrl || WEBHOOK_SPECS.tiktok_publish;
-  if (!url) {
-    return { ok: false, error: 'TikTok publish webhook URL not configured' };
-  }
-
-  return postToPublishWebhook(url, {
-    branch_id: branchId,
-    caption,
-    media_type: mediaType,
-    media_urls: mediaUrls,
-    scheduled_for: scheduledFor,
-  });
+  return { ok: false, error: TIKTOK_PUBLISHING_DISABLED };
 }
 
 // Shared POST + response parsing for the publish webhooks. Awaits the slow,

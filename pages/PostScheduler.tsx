@@ -10,6 +10,7 @@ import {
   createScheduledPosts, fetchScheduledPosts, cancelScheduledPost,
   uploadPostMedia, buildSchedule, updateScheduledPost,
 } from '../services/scheduledPostService';
+import { TIKTOK_PUBLISHING_DISABLED } from '../services/socialService';
 import { fetchLatestInsights, getDisplayInsights, PostInsightSnapshot } from '../services/socialInsightsService';
 
 interface PostSchedulerProps {
@@ -77,16 +78,13 @@ function editBlockedReason(status: ScheduledPost['status']): string | null {
   }
 }
 
-// Instagram and TikTok genuinely require media (TikTok has no text-only post
-// at all); Facebook Page posts can go out as caption-only (the publish worker
-// maps an empty media_urls to a text feed post). This is the single source of
-// truth for both the Save button's disabled state and the per-row validation
-// message, so they can never drift apart.
+// The same check drives both Save and per-row validation.
 function rowBlockingReason(row: StagingRow): string | null {
+  if (row.platform === 'tiktok') return TIKTOK_PUBLISHING_DISABLED;
   if (row.uploading) return 'still uploading';
   if (!row.caption.trim()) return 'needs a caption';
-  if ((row.platform === 'instagram' || row.platform === 'tiktok') && !row.url) {
-    return `needs media — ${row.platform === 'tiktok' ? 'TikTok' : 'Instagram'} requires an image or video`;
+  if (row.platform === 'instagram' && !row.url) {
+    return `needs media — Instagram requires an image or video`;
   }
   return null;
 }
@@ -605,7 +603,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
             {/* Staging rows */}
             <div className="space-y-3">
               {rows.map(row => {
-                const needsImage = (row.platform === 'instagram' || row.platform === 'tiktok') && !row.url;
+                const needsImage = row.platform === 'instagram' && !row.url;
                 const imageOptional = row.platform === 'facebook' && !row.url;
                 return (
                 <div key={row.localId} className="flex flex-col lg:flex-row gap-3 border border-slate-200 rounded-xl p-3">
@@ -632,13 +630,14 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                     />
                     <div className="flex flex-wrap items-center gap-2">
                       <select
+                        aria-label="Platform"
                         value={row.platform}
                         onChange={e => updateRow(row.localId, { platform: e.target.value as Platform })}
                         className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                       >
                         <option value="instagram">Instagram</option>
                         <option value="facebook">Facebook</option>
-                        <option value="tiktok">TikTok</option>
+                        <option value="tiktok" disabled>TikTok (publishing disabled)</option>
                       </select>
                       <input
                         type="datetime-local"
@@ -676,7 +675,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                     {needsImage && (
                       <p className="flex items-center gap-1.5 text-[11px] font-bold text-rose-500">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        Media required for {row.platform === 'tiktok' ? 'TikTok' : 'Instagram'} — upload an image or video, retry the failed upload, or switch this row to Facebook.
+                        Media required for Instagram — upload an image or video, retry the failed upload, or switch this row to Facebook.
                       </p>
                     )}
                     {imageOptional && (
@@ -688,7 +687,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                     {row.platform === 'tiktok' && (
                       <p className="flex items-center gap-1.5 text-[11px] font-bold text-amber-600">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                        TikTok posts stay private (SELF_ONLY) until the app clears TikTok's audit — this row will not be publicly visible.
+                        {TIKTOK_PUBLISHING_DISABLED}
                       </p>
                     )}
                   </div>
@@ -766,7 +765,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                     const PlatformIcon = platformMeta.icon;
                     const ChipIcon = chip.icon;
                     const isEditing = editingId === post.id;
-                    const blockedReason = editBlockedReason(post.status);
+                    const blockedReason = post.platform === 'tiktok' ? TIKTOK_PUBLISHING_DISABLED : editBlockedReason(post.status);
                     const editIsPast = isEditing && editDraft ? isLocalValueInPast(editDraft.scheduledFor) : false;
                     return (
                       <div key={post.id} className="border border-slate-100 rounded-xl p-2.5 space-y-2">
@@ -785,7 +784,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                             <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5">
                               <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-bold uppercase tracking-widest">{brandName(post.branch_slug)}</span>
                               <PlatformIcon className={`w-3 h-3 ${platformMeta.color}`} />
-                              <span>{platformMeta.label}</span>
+                              <span>{platformMeta.label}{post.platform === 'tiktok' && post.status === 'scheduled' && ' · Publishing disabled'}</span>
                               <span>·</span>
                               <span>{fmtDateTime(post.scheduled_for)}</span>
                             </div>
@@ -810,7 +809,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                               </button>
                             )
                           )}
-                          {!isEditing && post.status === 'scheduled' && (
+                          {!isEditing && !blockedReason && (
                             <button
                               type="button"
                               onClick={() => handleRescheduleNow(post)}
