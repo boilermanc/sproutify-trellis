@@ -13,10 +13,10 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import {
-  fetchCampaignEmailStats,
-  fetchSuppressionSummary,
+  fetchReportCampaigns,
+  fetchSuppressions,
   CampaignEmailStat,
-  SuppressionSummary,
+  SuppressionRow,
 } from '../services/emailReportingService';
 import { CampaignRecipientsModal } from './CampaignRecipientsModal';
 import { LinkClickSummaryModal } from './LinkClickSummaryModal';
@@ -34,33 +34,98 @@ const fmtDate = (iso: string | null) => {
 
 interface EmailPerformancePanelProps {
   branches: BranchInfo[];
+  allowAllBranches?: boolean;
   profiles: EnrichedProfile[];
 }
 
 // Live email delivery + engagement reporting, sourced from Resend webhook events,
 // the Hub suppression list, and federated order summaries for correlation.
-export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ branches, profiles }) => {
-  const [stats, setStats] = useState<CampaignEmailStat[]>([]);
-  const [suppression, setSuppression] = useState<SuppressionSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ branches, profiles, allowAllBranches = true }) => {
+  const active = branches.filter((branch) => branch.is_active && branch.slug);
+  const [selectedSlug, setSelectedSlug] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const branch = selectedSlug === '' && allowAllBranches ? null : (
+    active.find((item) => item.slug === selectedSlug)
+    ?? active.find((item) => /atl.*urban.*farm/i.test(`${item.slug} ${item.name}`))
+    ?? active[0]
+  );
+
+  return (
+    <div className="min-w-0 bg-white border border-slate-200 p-4 sm:p-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between mb-6">
+        <div className="flex items-center space-x-4">
+          <div className="w-11 h-11 shrink-0 bg-emerald-600 flex items-center justify-center border border-emerald-700">
+            <Mail size={22} className="text-white" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Email performance</h2>
+            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Live from Resend delivery events</p>
+          </div>
+        </div>
+        <div className="flex min-w-0 items-center gap-2">
+          <select
+            value={branch?.slug ?? ''}
+            onChange={(event) => setSelectedSlug(event.target.value)}
+            className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-700 focus:ring-2 focus:ring-emerald-500"
+            aria-label="Email performance branch"
+            disabled={!active.length}
+          >
+            {allowAllBranches && <option value="">All branches</option>}
+            {active.map((item) => <option key={item.id} value={item.slug}>{item.name}</option>)}
+          </select>
+          <button
+            type="button"
+            onClick={() => setRevision((value) => value + 1)}
+            disabled={!active.length}
+            className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50 text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
+          >
+            <RefreshCw size={13} /> Refresh
+          </button>
+        </div>
+      </div>
+      {active.length ? (
+        <EmailBranchReport key={`${branch?.slug ?? ''}:${revision}`} branch={branch} profiles={profiles} />
+      ) : (
+        <p className="text-sm text-slate-500">No active branches in this selection.</p>
+      )}
+    </div>
+  );
+};
+
+// Remount the report on branch changes so requests, dialogs, searches and
+// pagination from a previous selection cannot carry into the next report.
+const EmailBranchReport: React.FC<{ branch: BranchInfo | null; profiles: EnrichedProfile[] }> = ({ branch, profiles }) => {
+  const [stats, setStats] = useState<CampaignEmailStat[] | null>(null);
+  const [campaignError, setCampaignError] = useState(false);
+  const [suppressions, setSuppressions] = useState<SuppressionRow[] | null>(null);
+  const [suppressionError, setSuppressionError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [page, setPage] = useState(1);
   const [viewingCampaign, setViewingCampaign] = useState<CampaignEmailStat | null>(null);
   const [linkCampaign, setLinkCampaign] = useState<CampaignEmailStat | null>(null);
   const [suppressionView, setSuppressionView] = useState<{ reason?: string; title: string } | null>(null);
+  const branchSlug = branch?.slug;
+  const branchName = branch?.name;
 
-  const load = async () => {
-    setLoading(true);
-    const [s, sup] = await Promise.all([fetchCampaignEmailStats(), fetchSuppressionSummary()]);
-    setStats(s);
-    setSuppression(sup);
-    setLoading(false);
-  };
+  useEffect(() => {
+    let cancelled = false;
+    fetchReportCampaigns(branchSlug ? { slug: branchSlug, name: branchName ?? branchSlug } : null).then((rows) => {
+      if (cancelled) return;
+      setStats(rows);
+      fetchSuppressions(branchSlug ?? null, rows.map((row) => row.campaign_id))
+        .then((data) => { if (!cancelled) setSuppressions(data); })
+        .catch(() => { if (!cancelled) setSuppressionError(true); });
+    }).catch(() => { if (!cancelled) setCampaignError(true); });
+    return () => { cancelled = true; };
+  }, [branchSlug, branchName]);
 
-  useEffect(() => { load(); }, []);
+  const recent = useMemo(() => (stats ?? [])
+    .filter((row) => row.launched_at && row.campaign_subject)
+    .slice(0, 5)
+    .map((row) => ({ id: row.campaign_id, subject: row.campaign_subject })), [stats]);
 
   const totals = useMemo(() => {
-    return stats.reduce(
+    return (stats ?? []).reduce(
       (acc, r) => {
         acc.sent += r.sent; acc.delivered += r.delivered; acc.opened += r.opened;
         acc.clicked += r.clicked; acc.bounced += r.bounced; acc.complained += r.complained;
@@ -70,8 +135,8 @@ export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ br
     );
   }, [stats]);
 
-  const hasData = stats.length > 0;
   const filteredStats = useMemo(() => {
+    if (!stats) return [];
     const query = searchQuery.trim().toLocaleLowerCase();
     if (!query) return stats;
     return stats.filter((row) => `${row.campaign_name} ${row.campaign_subject}`.toLocaleLowerCase().includes(query));
@@ -89,40 +154,34 @@ export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ br
     if (page > pageCount) setPage(pageCount);
   }, [page, pageCount]);
 
+  if (campaignError) return <p role="alert" className="text-sm text-rose-700">Couldn’t load email performance. Try Refresh.</p>;
+  if (!stats) return <p role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500"><Loader2 size={20} className="animate-spin" /> Loading email performance…</p>;
+
   return (
-    <div className="bg-white border border-slate-200 p-6 sm:p-8">
-      <div className="flex items-center justify-between mb-6">
-        <div className="flex items-center space-x-4">
-          <div className="w-11 h-11 bg-emerald-600 flex items-center justify-center border border-emerald-700">
-            <Mail size={22} className="text-white" />
-          </div>
-          <div>
-            <h2 className="text-lg font-bold text-slate-900">Email performance</h2>
-            <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Live from Resend delivery events</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={load}
-          disabled={loading}
-          className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-50 text-[10px] font-black uppercase tracking-widest disabled:opacity-50"
-        >
-          {loading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
-          Refresh
-        </button>
-      </div>
+    <>
+      {branch ? (
+        <EmailEngagementCohorts campaigns={recent} branchSlug={branch.slug} profiles={profiles} />
+      ) : (
+        <p className="mb-5 text-xs text-slate-500">Select a branch to see its engagement cohorts.</p>
+      )}
 
-      <EmailEngagementCohorts branches={branches} profiles={profiles} />
-
-      {/* Suppression summary — click any tile to see who's in it */}
-      {suppression && (
+      <p className="mb-3 text-xs text-slate-500">
+        {branch
+          ? `Suppressions for ${branch.name} include branch opt-outs and global records linked to its campaign sends.`
+          : 'All suppression records, including global records without a linked campaign.'}
+      </p>
+      {suppressionError ? (
+        <p role="alert" className="mb-6 text-xs text-rose-700">Couldn’t load suppressions. Try Refresh.</p>
+      ) : !suppressions ? (
+        <p role="status" className="mb-6 text-xs text-slate-500">Loading suppressions…</p>
+      ) : (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
           <button
             type="button"
             onClick={() => setSuppressionView({ title: 'All Suppressed' })}
             className="bg-slate-50 rounded-2xl p-4 text-center hover:bg-slate-100 transition cursor-pointer"
           >
-            <p className="text-2xl font-black text-slate-700">{suppression.total}</p>
+            <p className="text-2xl font-black text-slate-700">{suppressions.length}</p>
             <p className="text-[9px] font-black uppercase tracking-widest text-slate-400 mt-1 flex items-center justify-center gap-1"><ShieldOff size={11} /> Suppressed</p>
           </button>
           <button
@@ -130,7 +189,7 @@ export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ br
             onClick={() => setSuppressionView({ reason: 'unsubscribe', title: 'Unsubscribed' })}
             className="bg-amber-50 rounded-2xl p-4 text-center hover:bg-amber-100 transition cursor-pointer"
           >
-            <p className="text-2xl font-black text-amber-600">{suppression.unsubscribe}</p>
+            <p className="text-2xl font-black text-amber-600">{suppressions.filter((row) => row.reason === 'unsubscribe').length}</p>
             <p className="text-[9px] font-black uppercase tracking-widest text-amber-500 mt-1">Unsubscribed</p>
           </button>
           <button
@@ -138,7 +197,7 @@ export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ br
             onClick={() => setSuppressionView({ reason: 'bounce', title: 'Hard Bounces' })}
             className="bg-rose-50 rounded-2xl p-4 text-center hover:bg-rose-100 transition cursor-pointer"
           >
-            <p className="text-2xl font-black text-rose-600">{suppression.bounce}</p>
+            <p className="text-2xl font-black text-rose-600">{suppressions.filter((row) => row.reason === 'bounce').length}</p>
             <p className="text-[9px] font-black uppercase tracking-widest text-rose-500 mt-1">Hard Bounces</p>
           </button>
           <button
@@ -146,41 +205,42 @@ export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ br
             onClick={() => setSuppressionView({ reason: 'complaint', title: 'Complaints' })}
             className="bg-purple-50 rounded-2xl p-4 text-center hover:bg-purple-100 transition cursor-pointer"
           >
-            <p className="text-2xl font-black text-purple-600">{suppression.complaint}</p>
+            <p className="text-2xl font-black text-purple-600">{suppressions.filter((row) => row.reason === 'complaint').length}</p>
             <p className="text-[9px] font-black uppercase tracking-widest text-purple-500 mt-1">Complaints</p>
           </button>
         </div>
       )}
 
-      {loading && !hasData ? (
-        <div className="flex items-center justify-center py-16">
-          <Loader2 size={24} className="animate-spin text-emerald-500" />
-        </div>
-      ) : !hasData ? (
+      {stats.length === 0 ? (
         <div className="text-center py-12 px-6">
           <MailX size={32} className="text-slate-300 mx-auto mb-3" />
-          <p className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">No email events yet</p>
-          <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+          <p className="text-sm font-black text-slate-500 uppercase tracking-widest mb-2">
+            {branch ? `No tracked campaigns for ${branch.name} yet` : 'No email events yet'}
+          </p>
+          {!branch && <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
             Delivery, open, click and bounce data appears here once you send a campaign <b>and</b> Resend is configured to
             POST events to the <span className="font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded">resend-webhook</span> endpoint.
             Add that URL under <b>Resend → Webhooks</b> and subscribe to the <span className="font-mono text-[11px]">email.*</span> events.
-          </p>
+          </p>}
         </div>
       ) : (
         <>
           {/* Aggregate rate strip */}
-          <div className="grid grid-cols-3 gap-3 mb-5">
+          <div className="grid sm:grid-cols-3 gap-3 mb-5">
             <div className="rounded-2xl border border-emerald-100 bg-emerald-50/50 p-4 text-center">
               <p className="text-[9px] font-black uppercase tracking-widest text-emerald-500 flex items-center justify-center gap-1"><TrendingUp size={11} /> Tracked Open Rate</p>
               <p className="text-2xl font-black text-emerald-600 mt-1">{pct(totals.opened, totals.delivered || totals.sent)}%</p>
+              <p className="text-xs text-slate-500">{totals.opened.toLocaleString()} of {(totals.delivered || totals.sent).toLocaleString()} {totals.delivered ? 'delivered' : 'sent'}</p>
             </div>
             <div className="rounded-2xl border border-blue-100 bg-blue-50/50 p-4 text-center">
               <p className="text-[9px] font-black uppercase tracking-widest text-blue-500 flex items-center justify-center gap-1"><MousePointerClick size={11} /> Click Rate</p>
               <p className="text-2xl font-black text-blue-600 mt-1">{pct(totals.clicked, totals.delivered || totals.sent)}%</p>
+              <p className="text-xs text-slate-500">{totals.clicked.toLocaleString()} of {(totals.delivered || totals.sent).toLocaleString()} {totals.delivered ? 'delivered' : 'sent'}</p>
             </div>
             <div className="rounded-2xl border border-rose-100 bg-rose-50/50 p-4 text-center">
               <p className="text-[9px] font-black uppercase tracking-widest text-rose-500 flex items-center justify-center gap-1"><AlertTriangle size={11} /> Bounce Rate</p>
               <p className="text-2xl font-black text-rose-600 mt-1">{pct(totals.bounced, totals.sent || totals.delivered)}%</p>
+              <p className="text-xs text-slate-500">{totals.bounced.toLocaleString()} of {(totals.sent || totals.delivered).toLocaleString()} {totals.sent ? 'sent' : 'delivered'}, including temporary bounces</p>
             </div>
           </div>
 
@@ -307,14 +367,14 @@ export const EmailPerformancePanel: React.FC<EmailPerformancePanelProps> = ({ br
       {linkCampaign && (
         <LinkClickSummaryModal campaignId={linkCampaign.campaign_id} campaignSubject={linkCampaign.campaign_subject} onClose={() => setLinkCampaign(null)} />
       )}
-      {suppressionView && (
+      {suppressionView && suppressions && (
         <SuppressionListModal
-          reason={suppressionView.reason}
+          rows={suppressions.filter((row) => !suppressionView.reason || row.reason === suppressionView.reason)}
           title={suppressionView.title}
           onClose={() => setSuppressionView(null)}
         />
       )}
-    </div>
+    </>
   );
 };
 

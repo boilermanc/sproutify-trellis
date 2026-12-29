@@ -302,7 +302,10 @@ const Reports: React.FC<ReportsProps> = ({ spokeConnections, branchStats, branch
       {/* ═══════════════════════════════════════════════════════════════ */}
       {activeTab === 'email' && (
         <EmailPerformancePanel
-          branches={branchContext?.allBranches || []}
+          branches={branchContext?.allBranches.filter((branch) =>
+            branchContext.isAllSelected || branchContext.activeBranchSlugs.includes(branch.slug)
+          ) ?? []}
+          allowAllBranches={branchContext?.isAllSelected}
           profiles={profiles}
         />
       )}

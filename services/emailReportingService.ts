@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import type { BranchInfo } from '../types';
 
 // Supabase/PostgREST caps each response at a server-side max-rows setting
 // (commonly 1000) regardless of the range a client requests — a single
@@ -39,6 +40,7 @@ export interface CampaignEmailStat {
   campaign_name: string;
   campaign_subject: string;
   branches: string[];
+  launched_at?: string | null;
   sent: number;
   delivered: number;
   opened: number;
@@ -49,50 +51,54 @@ export interface CampaignEmailStat {
   last_event_at: string | null;
 }
 
-export interface SuppressionSummary {
-  total: number;
-  unsubscribe: number;
-  bounce: number;
-  complaint: number;
-  manual: number;
-}
-
 export async function fetchCampaignEmailStats(): Promise<CampaignEmailStat[]> {
   try {
-    const { data: campaignRows, error: campaignError } = await supabase
-      .from('campaigns')
-      .select('id,name,subject,branches,launched_at,created_at,send_status')
-      .or('launched_at.not.is.null,send_status.not.is.null')
-      .order('launched_at', { ascending: false, nullsFirst: false });
-    if (campaignError) throw campaignError;
-    const campaigns = campaignRows || [];
-    if (campaigns.length === 0) return [];
-
-    const { data: statRows, error: statError } = await supabase
-      .from('campaign_stats_by_id')
-      .select('*')
-      .in('campaign_id', campaigns.map((row: any) => row.id));
-    if (statError) throw statError;
-    const byId = new Map((statRows || []).map((row: any) => [row.campaign_id, row]));
-
-    return campaigns.map((campaign: any) => {
-      const stat: any = byId.get(campaign.id) || {};
-      return {
-        campaign_id: campaign.id,
-        campaign_name: campaign.name || campaign.subject || 'Untitled campaign',
-        campaign_subject: campaign.subject || '',
-        branches: Array.isArray(campaign.branches) ? campaign.branches : [],
-        sent: Number(stat.sent || 0), delivered: Number(stat.delivered || 0),
-        opened: Number(stat.opened || 0), clicked: Number(stat.clicked || 0),
-        bounced: Number(stat.bounced || 0), complained: Number(stat.complained || 0),
-        first_event_at: stat.first_event_at || null,
-        last_event_at: stat.last_event_at || null,
-      };
-    });
+    return await fetchReportCampaigns(null);
   } catch (e) {
     console.error('fetchCampaignEmailStats failed:', e);
     return [];
   }
+}
+
+// Reports needs to distinguish a failed read from an empty branch. The
+// separate Campaigns page can still load its drafts without performance data.
+export async function fetchReportCampaigns(branch: Pick<BranchInfo, 'slug' | 'name'> | null): Promise<CampaignEmailStat[]> {
+  const { data: campaignRows, error: campaignError } = await supabase
+    .from('campaigns')
+    .select('id,name,subject,branches,launched_at,created_at,send_status')
+    .or('launched_at.not.is.null,send_status.not.is.null')
+    .order('launched_at', { ascending: false, nullsFirst: false });
+  if (campaignError) throw campaignError;
+  // Older campaigns can store a display name in place of the slug. Never
+  // infer a branch from subject copy or a partial match on another slug.
+  const aliases = branch && [normalizeBranch(branch.slug), normalizeBranch(branch.name)].filter(Boolean);
+  const campaigns = (campaignRows || []).filter(({ branches }) => !aliases || (
+    Array.isArray(branches) && branches.some((value) => typeof value === 'string' && aliases.includes(normalizeBranch(value)))
+  ));
+  if (campaigns.length === 0) return [];
+
+  const { data: statRows, error: statError } = await supabase
+    .from('campaign_stats_by_id')
+    .select('*')
+    .in('campaign_id', campaigns.map((row: any) => row.id));
+  if (statError) throw statError;
+  const byId = new Map((statRows || []).map((row: any) => [row.campaign_id, row]));
+
+  return campaigns.map((campaign: any) => {
+    const stat: any = byId.get(campaign.id) || {};
+    return {
+      campaign_id: campaign.id,
+      campaign_name: campaign.name || campaign.subject || 'Untitled campaign',
+      campaign_subject: campaign.subject || '',
+      branches: Array.isArray(campaign.branches) ? campaign.branches : [],
+      launched_at: campaign.launched_at,
+      sent: Number(stat.sent || 0), delivered: Number(stat.delivered || 0),
+      opened: Number(stat.opened || 0), clicked: Number(stat.clicked || 0),
+      bounced: Number(stat.bounced || 0), complained: Number(stat.complained || 0),
+      first_event_at: stat.first_event_at || null,
+      last_event_at: stat.last_event_at || null,
+    };
+  });
 }
 
 export interface RecentCampaignPerformance {
@@ -127,7 +133,6 @@ export interface CampaignEngagementRecipient {
 }
 
 export interface RecentCampaignEngagementResult {
-  campaigns: RecentCampaignPerformance[];
   recipientsByCampaign: Record<string, CampaignEngagementRecipient[]>;
   error: string | null;
 }
@@ -325,22 +330,15 @@ export async function fetchSharedCampaignOpeners(
   }
 }
 
-// Branch-scoped recipient activity for the latest campaigns. Reports uses this
-// to calculate repeat-engagement cohorts (opened both, 2 of 3, 3 of 5) without
-// storing any spoke profile data in the Hub. Every campaign/email pair collapses
-// repeated webhook events into one recipient record.
+// Use the same campaign IDs as the branch report, including distinct sends
+// with repeated subjects. Collapse repeated webhook events per recipient.
 export async function fetchRecentCampaignEngagement(
-  branchQuery: string,
-  limit = 5,
+  campaignIds: string[],
+  signal: AbortSignal,
 ): Promise<RecentCampaignEngagementResult> {
-  const recent = await fetchRecentCampaignPerformance(branchQuery, limit);
-  if (recent.error || recent.campaigns.length === 0) {
-    return { campaigns: recent.campaigns, recipientsByCampaign: {}, error: recent.error };
-  }
-
   try {
     const recipientsByCampaign: Record<string, CampaignEngagementRecipient[]> = {};
-    for (const campaign of recent.campaigns) {
+    for (const campaignId of campaignIds) {
       const rows = await fetchAllPages<{
         email: string;
         event_type: string;
@@ -348,7 +346,7 @@ export async function fetchRecentCampaignEngagement(
       }>(
         'email_events',
         'email,event_type,occurred_at',
-        (query) => query.eq('campaign_id', campaign.id).in('event_type', ['delivered', 'opened', 'clicked']),
+        (query) => query.eq('campaign_id', campaignId).in('event_type', ['delivered', 'opened', 'clicked']).abortSignal(signal),
         'occurred_at',
       );
 
@@ -367,37 +365,16 @@ export async function fetchRecentCampaignEngagement(
         if (row.event_type === 'clicked' && !recipient.firstClickedAt) recipient.firstClickedAt = row.occurred_at;
         byEmail.set(email, recipient);
       }
-      recipientsByCampaign[campaign.id] = [...byEmail.values()];
+      recipientsByCampaign[campaignId] = [...byEmail.values()];
     }
 
-    return { campaigns: recent.campaigns, recipientsByCampaign, error: null };
+    return { recipientsByCampaign, error: null };
   } catch (e) {
-    console.error('fetchRecentCampaignEngagement failed:', e);
+    if (!signal.aborted) console.error('fetchRecentCampaignEngagement failed:', e);
     return {
-      campaigns: recent.campaigns,
       recipientsByCampaign: {},
       error: e instanceof Error ? e.message : 'Campaign engagement query failed',
     };
-  }
-}
-
-export async function fetchSuppressionSummary(): Promise<SuppressionSummary> {
-  const empty: SuppressionSummary = { total: 0, unsubscribe: 0, bounce: 0, complaint: 0, manual: 0 };
-  try {
-    const { data, error } = await supabase.from('email_suppressions').select('reason');
-    if (error) throw error;
-    const s: SuppressionSummary = { ...empty };
-    for (const r of (data || []) as { reason: string }[]) {
-      s.total++;
-      if (r.reason === 'unsubscribe') s.unsubscribe++;
-      else if (r.reason === 'bounce') s.bounce++;
-      else if (r.reason === 'complaint') s.complaint++;
-      else if (r.reason === 'manual') s.manual++;
-    }
-    return s;
-  } catch (e) {
-    console.error('fetchSuppressionSummary failed:', e);
-    return empty;
   }
 }
 
@@ -952,32 +929,51 @@ export function computeEngagementScore(
   return { engagement_score, churn_risk };
 }
 
-// One row per suppressed address, for the org-wide "who unsubscribed / complained /
-// bounced" list — filter by reason to answer "who complained?" directly instead of
-// paging through campaign recipients or opening profiles one at a time.
+// A suppression is keyed by (email, scope). Reporting scope is separate from
+// the sending rules, which always honor global suppressions.
 export interface SuppressionRow {
   email: string;
+  scope: string;
   reason: string;
   source: string | null;
   campaign_subject: string | null;
-  created_at: string;
+  created_at: string | null;
 }
 
-export async function fetchSuppressions(reason?: string): Promise<SuppressionRow[]> {
-  try {
-    let query = supabase
-      .from('email_suppressions')
-      .select('email,reason,source,campaign_subject,created_at')
-      .order('created_at', { ascending: false })
-      .limit(500);
-    if (reason) query = query.eq('reason', reason);
-    const { data, error } = await query;
-    if (error) throw error;
-    return (data || []) as SuppressionRow[];
-  } catch (e) {
-    console.error('fetchSuppressions failed:', e);
-    return [];
+export async function fetchSuppressions(branchSlug: string | null, campaignIds: string[]): Promise<SuppressionRow[]> {
+  const columns = 'email,scope,reason,source,campaign_subject,created_at';
+  const rows = await fetchAllPages<SuppressionRow>(
+    'email_suppressions', columns,
+    (q) => branchSlug ? q.eq('scope', branchSlug) : q.order('scope'),
+    'email',
+  );
+
+  if (branchSlug && campaignIds.length) {
+    // Resend hard bounces and complaints are global. Attribute only exact
+    // sends, never a shared address or subject. Project the provider ID alone
+    // so unrelated global recipients and raw webhook payloads stay off screen.
+    const globalIds = await fetchAllPages<{ resend_email_id: string | null }>(
+      'email_suppressions', 'resend_email_id:detail->>email_id',
+      (q) => q.eq('scope', 'global').not('detail->>email_id', 'is', null),
+      'email',
+    );
+    const sendIds = [...new Set(globalIds.map((row) => row.resend_email_id).filter((id): id is string => !!id))];
+    const ids = new Set(campaignIds);
+    const batchSize = 100;
+    for (let i = 0; i < sendIds.length; i += batchSize) {
+      const batch = sendIds.slice(i, i + batchSize);
+      const { data, error } = await supabase.from('campaign_sends')
+        .select('resend_email_id,campaign_id').in('resend_email_id', batch);
+      if (error) throw error;
+      const matches = (data || []).filter((send) => ids.has(send.campaign_id)).map((send) => send.resend_email_id);
+      if (!matches.length) continue;
+      const { data: linked, error: linkedError } = await supabase.from('email_suppressions')
+        .select(columns).eq('scope', 'global').in('detail->>email_id', matches);
+      if (linkedError) throw linkedError;
+      rows.push(...(linked || []));
+    }
   }
+  return rows.sort((a, b) => (b.created_at ?? '').localeCompare(a.created_at ?? ''));
 }
 
 export interface EmailSuppressionStatus {
