@@ -112,6 +112,40 @@ unavailable source have distinct displays. The browser receives counts and cutof
 timestamps through the authenticated and branch-scoped `business-overview-counts`
 Edge Function.
 
+Overview loads signups, enrollments and billing counts once per branch selection,
+date range or refresh. Orders and customer records can finish later. The
+**First-time buyers** estimate uses ATL Urban Farms only. An incomplete order
+history leaves a dash and a source error. The health button opens the separate
+system checks. Follower counts load when Branch Board opens.
+
+**New paying customers** counts the first recorded positive payment per tracked
+account in each app. Renewals do not count. These are gross acquisitions, so
+refunds are not deducted. Accounts are counted independently across apps.
+Home uses verified Stripe and RevenueCat receipts for accounts created since
+[tracking began](docs/HOME_ANALYTICS_STATUS.md). A missing or negative payment
+readiness signal from the last 24 hours leaves the Home payment count unavailable.
+Rekkrd uses non-admin accounts tracked from signup to exclude renewals from
+older accounts with incomplete history.
+
+**Trials expired** counts unconverted trials in the selected New York dates.
+Home requires explicit expiry after the extra day of access, so a delayed
+status update can delay the count. Rekkrd uses the effective signup trial
+cutoff even if a customer has not signed back in. **Trials ending soon** covers
+the remainder of today and the next six New York dates in both report windows.
+Details identify individual sources. A failed source contributes no count.
+Only a successful read can contribute zero.
+
+Before enabling billing, apply the reviewed `trellis_business_billing` migration
+in each owning repo (`sproutify_home_admin` and `crowe_collection`). Each
+service-only function returns three counts. Deploy the Hub reader before the
+frontend. It uses existing encrypted connections tied to the active, authorized
+branch and the expected project. Batch callers request billing with
+`include_billing: true`. Compare each app's counts to its source at the same
+report cutoff, verify both time windows and a restricted operator, then check
+a source outage while the other app is healthy. For rollback, restore the
+prior frontend and Hub reader first. The unused reporting functions can
+remain in place without changing customer data.
+
 For release, use the owning ATL repository to apply the migration that adds
 `public.trellis_count_completed_signups(p_start_at, p_end_at)` to the ATL production
 project. Deploy `business-overview-counts` to the Trellis Hub ahead of the
@@ -148,6 +182,13 @@ leaves the other branch counts visible.
 Local checks include `npm run test:business-overview`, `npx tsc --noEmit`,
 `deno check supabase/functions/business-overview-counts/index.ts`, and
 `npm run build`. The ATL repository has the source query's database tests.
+
+For the dashboard browser check, build locally with `VITE_SUPABASE_URL` set to
+`https://dashboard.invalid` and `VITE_SUPABASE_ANON_KEY` set to `fixture` in the
+build process only. Run `node tests/dashboard-browser.mjs` with Playwright
+available or `PLAYWRIGHT_MODULE` pointing to its entry point. The test starts
+a loopback preview and intercepts external requests with synthetic data.
+Run `node --test tests/spoke-order-availability.test.mjs` for order failures.
 
 ## Server-side AI
 

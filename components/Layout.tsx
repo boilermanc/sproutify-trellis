@@ -108,6 +108,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
   const showBranchPicker = !studioView || studioView.branchRequired;
   const [isBranchPickerOpen, setIsBranchPickerOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [sageOpen, setSageOpen] = useState(false);
   const branchPickerRef = useRef<HTMLDivElement>(null);
 
   // Close dropdown when clicking outside
@@ -327,7 +328,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
               <PageInfoTooltip title={pageTitle} description={PAGE_INFO[activeView]} />
             )}
           </div>
-          {simulation ? <span className="text-xs font-bold text-emerald-800">Local simulation</span> : <div className="flex items-center space-x-2 lg:space-x-4 shrink-0">
+          {simulation ? <span className="text-xs font-bold text-emerald-800">Local simulation</span> : <div className="flex min-w-0 items-center space-x-2 lg:space-x-4">
              {/* Profiles has its own single-business picker. Keep the global
                  context visibly at All Branches here so the two controls do
                  not compete or imply that profiles are being merged. */}
@@ -342,16 +343,16 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
                  </span>
                </div>
              ) : showBranchPicker ? (
-             <div className="relative" ref={branchPickerRef}>
+             <div className="relative min-w-0 max-w-[42vw] sm:max-w-64" ref={branchPickerRef}>
                <button
                  id="studio-branch-picker"
                  aria-label={singleBranchView ? 'Choose branch' : 'Branch scope'}
                  aria-expanded={isBranchPickerOpen}
                  onClick={() => setIsBranchPickerOpen(!isBranchPickerOpen)}
-                 className="flex min-h-11 items-center gap-1.5 border border-trellis-line bg-white px-2.5 text-xs font-semibold text-trellis-ink transition-colors hover:border-slate-400 sm:gap-2 sm:px-3 sm:text-sm lg:px-4"
+                 className="flex min-h-11 max-w-full items-center gap-1.5 border border-trellis-line bg-white px-2.5 text-xs font-semibold text-trellis-ink transition-colors hover:border-slate-400 sm:gap-2 sm:px-3 sm:text-sm lg:px-4"
                >
                  <GitBranch size={16} className="text-emerald-600 shrink-0" />
-                 <span className="hidden sm:inline">
+                 <span className="hidden min-w-0 truncate sm:inline">
                    {singleBranchView && branchContext.activeBranchSlugs.length === 1
                      ? branchContext.allBranches.find(branch => branch.slug === branchContext.activeBranchSlugs[0])?.name
                      : singleBranchView
@@ -361,7 +362,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
                      : `${branchContext.activeBranchSlugs.length} of ${branchContext.allBranches.length} Branches`
                    }
                  </span>
-                 <span className="sm:hidden">
+                 <span className="min-w-0 truncate sm:hidden">
                    {singleBranchView && branchContext.activeBranchSlugs.length === 1
                      ? branchContext.allBranches.find(branch => branch.slug === branchContext.activeBranchSlugs[0])?.name
                      : singleBranchView
@@ -371,11 +372,11 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
                      : `${branchContext.activeBranchSlugs.length}/${branchContext.allBranches.length}`
                    }
                  </span>
-                 <ChevronDown size={14} className={`text-slate-400 transition-transform ${isBranchPickerOpen ? 'rotate-180' : ''}`} />
+                 <ChevronDown size={14} className={`shrink-0 text-slate-400 transition-transform ${isBranchPickerOpen ? 'rotate-180' : ''}`} />
                </button>
 
                {isBranchPickerOpen && (
-                 <div className="absolute right-0 top-full z-50 mt-2 w-72 max-w-[calc(100vw-2rem)] overflow-hidden border border-trellis-line bg-white shadow-[var(--trellis-shadow-float)]">
+                 <div className="absolute -right-[3.25rem] top-full z-50 mt-2 w-72 max-w-[calc(100vw-2rem)] overflow-hidden border border-trellis-line bg-white shadow-[var(--trellis-shadow-float)] sm:right-0">
                    <div className="p-4 border-b border-slate-100 flex items-center justify-between">
                      <span className="tr-label">{singleBranchView ? 'Choose a branch' : 'Branch scope'}</span>
                      {!singleBranchView && <div className="flex items-center space-x-2">
@@ -448,6 +449,16 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
              ) : null}
 
              <button
+               type="button"
+               aria-label="Open Sage"
+               aria-expanded={sageOpen}
+               onClick={() => setSageOpen(true)}
+               className="flex h-11 w-11 shrink-0 items-center justify-center text-violet-600 hover:bg-violet-50 sm:hidden"
+             >
+               <Sparkles size={22} aria-hidden="true" />
+             </button>
+
+             <button
                onClick={() => onViewChange('support-hub')}
                className={`group relative hidden min-h-11 min-w-11 border transition-colors sm:block ${activeView === 'support-hub' ? 'border-indigo-200 bg-indigo-50 text-indigo-700' : 'border-transparent text-slate-500 hover:border-trellis-line hover:bg-trellis-subtle hover:text-indigo-700'}`}
                title="Support Hub"
@@ -481,7 +492,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
         {!simulation && <>
           <ContextAwareHelp activeView={activeView} onOpenArticle={onOpenHelpArticle} onOpenHelpCenter={onOpenHelpCenter} />
           <React.Suspense fallback={null}>
-            <SageChat brand={brand} profiles={profiles} apiKeys={apiKeys} spokeConnections={spokeConnections} branchContext={branchContext} />
+            <SageChat isOpen={sageOpen} setIsOpen={setSageOpen} brand={brand} profiles={profiles} apiKeys={apiKeys} spokeConnections={spokeConnections} branchContext={branchContext} />
           </React.Suspense>
         </>}
       </main>

@@ -26,6 +26,7 @@ interface ControlRoomProps {
   window: TimeWindow;
   isLoading: boolean;
   healthLoading?: boolean;
+  healthRequested?: boolean;
   onViewChange?: (view: ViewState) => void;
   onSelectBranch: (slug: string) => void;
   onSeeAllQueue: () => void; // switches to the Morning Standup tab
@@ -515,13 +516,13 @@ const SystemHealth: React.FC<{ systems: SystemRow[]; isLoading: boolean }> = ({ 
   );
 
   return (
-    <div id="system-health" className="bg-white border border-slate-200 rounded-sm p-[18px] flex flex-col gap-3">
+    <div id="system-health" tabIndex={-1} role="region" aria-label="System health" className="scroll-mt-20 bg-white border border-slate-200 rounded-sm p-[18px] flex flex-col gap-3">
       <div className="flex items-center gap-2 text-slate-800">
         <ShieldAlert size={16} className="flex-shrink-0" />
         <span className="text-[13px] font-bold">System health</span>
       </div>
       <p className="text-[12px] text-slate-700">
-        {systems.length === 0 ? 'No checks available yet.' : `${attention.length} need attention · ${passed.length} passed · ${optional.length} optional`}
+        {systems.length === 0 ? 'No checks available yet.' : `${attention.length} ${attention.length === 1 ? 'needs' : 'need'} attention · ${passed.length} passed · ${optional.length} optional`}
       </p>
       <p className="text-[11px] text-slate-600 leading-relaxed">
         Green: check passed. Red: repair needed. Amber: review needed, not necessarily an outage.
@@ -764,6 +765,7 @@ const ControlRoom: React.FC<ControlRoomProps> = ({
   window: timeWindow,
   isLoading,
   healthLoading,
+  healthRequested,
   onViewChange,
   onSelectBranch,
   onSeeAllQueue,
@@ -785,7 +787,7 @@ const ControlRoom: React.FC<ControlRoomProps> = ({
         <TodayTimeline timeline={timeline} isLoading={isLoading} onViewChange={onViewChange} />
       </div>
       <div className="order-1 flex flex-col gap-3 sm:gap-[14px] xl:order-2">
-        <div className="hidden sm:block">
+        <div className={healthRequested ? 'block' : 'hidden sm:block'}>
           <SystemHealth systems={systems} isLoading={healthLoading ?? isLoading} />
         </div>
         <QueuePanel

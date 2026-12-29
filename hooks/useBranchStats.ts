@@ -3,18 +3,29 @@ import { SpokeConnection, EnrichedProfile, BranchStatsResult, SpokeStats } from 
 import { fetchEnrichedProfiles } from '../spokeConnector';
 import { fetchHubNativeProfiles, HubNativeSource } from '../lib/supabaseService';
 
-export function useBranchStats(spokeConnections: SpokeConnection[]): BranchStatsResult {
-  const [enrichedProfiles, setEnrichedProfiles] = useState<EnrichedProfile[]>([]);
-  const [hubSources, setHubSources] = useState<HubNativeSource[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+const EMPTY_CONNECTIONS: SpokeConnection[] = [];
+const EMPTY_PROFILES: EnrichedProfile[] = [];
+const EMPTY_SOURCES: HubNativeSource[] = [];
+
+export function useBranchStats(connections: SpokeConnection[], ready: boolean): BranchStatsResult {
+  const [loadedProfiles, setEnrichedProfiles] = useState<EnrichedProfile[]>(EMPTY_PROFILES);
+  const [loadedSources, setHubSources] = useState<HubNativeSource[]>(EMPTY_SOURCES);
+  const [isLoading, setIsLoading] = useState(true);
   const [errors, setErrors] = useState<string[]>([]);
   const [lastFetchedAt, setLastFetchedAt] = useState<string | null>(null);
 
-  const connectionsRef = useRef(spokeConnections);
-  connectionsRef.current = spokeConnections;
+  // An authenticated Hub-only account is ready with zero connections. During
+  // hydration, neither cached connection IDs nor previous profiles are usable.
+  const spokeConnections = ready ? connections : EMPTY_CONNECTIONS;
+  const enrichedProfiles = ready ? loadedProfiles : EMPTY_PROFILES;
+  const hubSources = ready ? loadedSources : EMPTY_SOURCES;
+  const connectionsRef = useRef<SpokeConnection[] | null>(null);
+  const latestRequest = useRef(0);
 
   const fetchData = useCallback(async () => {
     const connections = connectionsRef.current;
+    if (!connections) return;
+    const request = ++latestRequest.current;
     const active = connections.filter(c => c.status === 'active');
 
     setIsLoading(true);
@@ -23,30 +34,49 @@ export function useBranchStats(spokeConnections: SpokeConnection[]): BranchStats
       // real data source, so they load even when NO spoke connection is active
       // — otherwise a Hub-only ecosystem would show an empty Profiles page.
       const hub = await fetchHubNativeProfiles();
-      setHubSources(hub.sources);
+      if (request !== latestRequest.current) return;
 
       if (active.length === 0) {
         setEnrichedProfiles(hub.profiles);
+        setHubSources(hub.sources);
         setErrors([]);
         setLastFetchedAt(new Date().toISOString());
         return;
       }
 
       const { profiles, errors: fetchErrors } = await fetchEnrichedProfiles(connections);
+      if (request !== latestRequest.current) return;
+      setHubSources(hub.sources);
       setEnrichedProfiles([...profiles, ...hub.profiles]);
       setErrors(fetchErrors);
       setLastFetchedAt(new Date().toISOString());
     } catch (err) {
-      setEnrichedProfiles([]);
+      if (request !== latestRequest.current) return;
+      setHubSources(EMPTY_SOURCES);
+      setEnrichedProfiles(EMPTY_PROFILES);
+      setLastFetchedAt(null);
       setErrors([err instanceof Error ? err.message : 'Failed to fetch federated data']);
     } finally {
-      setIsLoading(false);
+      if (request === latestRequest.current) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [spokeConnections, fetchData]);
+    if (!ready) {
+      setEnrichedProfiles(EMPTY_PROFILES);
+      setHubSources(EMPTY_SOURCES);
+      setErrors([]);
+      setLastFetchedAt(null);
+      setIsLoading(true);
+      return;
+    }
+    connectionsRef.current = spokeConnections;
+    void fetchData();
+    return () => {
+      connectionsRef.current = null;
+      latestRequest.current++;
+    };
+  }, [ready, spokeConnections, fetchData]);
 
   const { spokeStats, spokeStatsList, totals } = useMemo(() => {
     const statsMap: Record<string, SpokeStats> = {};
@@ -192,7 +222,7 @@ export function useBranchStats(spokeConnections: SpokeConnection[]): BranchStats
     spokeStatsList,
     totals,
     hubSources,
-    isLoading,
+    isLoading: !ready || isLoading,
     errors,
     lastFetchedAt,
     refresh: fetchData,

@@ -18,6 +18,8 @@ import {
 } from '../services/emailReportingService';
 
 interface SageChatProps {
+  isOpen: boolean;
+  setIsOpen: (open: boolean) => void;
   provider?: LlmProvider;
   brand?: Brand;
   profiles?: Profile[];
@@ -117,8 +119,7 @@ const answerRecentEmailOpenQuestion = async (text: string, profiles: Profile[]):
   return `${heading}\n\n${result.campaigns.map(formatCampaignOpenLine).join('\n')}\n\n“Opened” means unique recipients whose email client reported an open. Privacy protections and blocked images can make this lower than the true readership.`;
 };
 
-const SageChat: React.FC<SageChatProps> = ({ provider = 'gemini', brand, profiles = [], apiKeys, spokeConnections = [], branchContext }) => {
-  const [isOpen, setIsOpen] = useState(false);
+const SageChat: React.FC<SageChatProps> = ({ isOpen, setIsOpen, provider = 'gemini', brand, profiles = [], apiKeys, spokeConnections = [], branchContext }) => {
   const [isMaximized, setIsMaximized] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -224,7 +225,7 @@ const SageChat: React.FC<SageChatProps> = ({ provider = 'gemini', brand, profile
       <button 
         onClick={() => setIsOpen(true)}
         aria-label="Open Sage"
-        className="fixed bottom-8 right-8 z-50 flex h-16 w-16 items-center justify-center overflow-hidden rounded-full border-4 border-white p-0 text-white shadow-2xl transition-transform hover:scale-110"
+        className="fixed bottom-8 right-8 z-50 hidden h-16 w-16 items-center justify-center overflow-hidden rounded-full border-4 border-white p-0 text-white shadow-2xl transition-transform hover:scale-110 sm:flex"
         style={{ background: 'linear-gradient(135deg, #8B5CF6 0%, #EC4899 100%)' }}
       >
         <Sparkles size={28} className="group-hover:rotate-12 transition-transform relative z-10 text-white" />
@@ -423,7 +424,7 @@ const SageChat: React.FC<SageChatProps> = ({ provider = 'gemini', brand, profile
         </div>
         <div className="flex items-center space-x-1">
           <button onClick={toggleMaximize} className="p-2 text-white/40 hover:text-white transition"><Maximize2 size={16} /></button>
-          <button onClick={() => setIsOpen(false)} className="p-2 text-white/40 hover:text-rose-400 transition"><X size={20} /></button>
+          <button aria-label="Close Sage" onClick={() => setIsOpen(false)} className="p-2 text-white/40 hover:text-rose-400 transition"><X size={20} /></button>
         </div>
       </div>
 

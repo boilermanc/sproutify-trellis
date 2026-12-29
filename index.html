@@ -27,7 +27,12 @@
 <link rel="stylesheet" href="/index.css">
 </head>
 <body class="bg-slate-50 text-slate-900">
-    <div id="root"></div>
+    <div id="root">
+      <div role="status" class="flex min-h-screen items-center justify-center gap-3 text-sm font-semibold">
+        <span aria-hidden="true" class="h-7 w-7 rounded-full border-[3px] border-emerald-100 border-t-emerald-600 motion-safe:animate-spin"></span>
+        Loading Trellis…
+      </div>
+    </div>
 <script type="module" src="/index.tsx"></script>
 </body>
 </html>

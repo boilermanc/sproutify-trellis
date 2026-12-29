@@ -2,7 +2,10 @@ import test from 'node:test';
 import { createBusinessOverviewCountsHandler } from '../supabase/functions/business-overview-counts/handler.mjs';
 import { normalizeRekkrdSignupCount, rekkrdSignupQuery } from '../supabase/functions/business-overview-counts/rekkrd-signups.mjs';
 import assert from 'node:assert/strict';
-import { businessWindowBounds, buyerIdentity, computeFirstTimeBuyers, computeProfileRegistrations, isPaidOrder, verifiedRegistrationTotals } from '../services/businessOverviewContract.mjs';
+import { readFileSync } from 'node:fs';
+import ts from 'typescript';
+import * as contract from '../services/businessOverviewContract.mjs';
+const { businessWindowBounds, buyerIdentity, computeFirstTimeBuyers, computeProfileRegistrations, isPaidOrder, verifiedRegistrationTotals } = contract;
 
 test('requires paid evidence and rejects terminal unpaid states', () => {
   assert.equal(isPaidOrder({ paid_at: '2026-09-19T12:00:00Z', status: 'pending' }), false);
@@ -26,6 +29,39 @@ test('counts a buyer only when their first paid order lands in the window', () =
     { id: 'other', _spoke_id: 'other', guest_email: 'other@example.com', status: 'paid', paid_at: '2026-09-18T12:00:00Z' },
   ];
   assert.equal(computeFirstTimeBuyers(orders, 'atl', '7d', now), 1);
+});
+
+test('ATL buyer estimates require usable order history and preserve measured zeros', () => {
+  // Exercise the local summary without initializing a live Supabase client.
+  const source = readFileSync(new URL('../services/businessOverviewService.ts', import.meta.url), 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  const service = {};
+  new Function('exports', 'require', outputText)(service, name =>
+    name === './businessOverviewContract.mjs' ? contract : {});
+  const buyers = orders => service.buildBusinessOverview({
+    branches: [{ id: 'a', name: 'ATL', slug: 'atlurbanfarms', spoke_connection_id: 'atl' }],
+    counts: { details: [], asOf: '2026-09-20T16:00:00Z' },
+    orderResult: { orders, completeConnectionIds: ['atl'], errors: [] },
+    profiles: [], window: '7d',
+  }).metrics.find(metric => metric.key === 'buyers');
+  const atl = { id: 'order', _spoke_id: 'atl' };
+  const paid = { ...atl, customer_id: 'customer', paid_at: '2026-09-18T12:00:00Z' };
+  for (const rows of [
+    [atl], [{ ...atl, paid_at: paid.paid_at }], [{ ...paid, paid_at: 'invalid', status: 'paid' }],
+    [{ ...atl, customer_id: 'customer', created_at: paid.paid_at }],
+    [paid, { ...atl, id: 'legacy', _source_table: 'legacy_orders' }],
+  ]) {
+    const metric = buyers(rows);
+    assert.equal(metric.value, null);
+    assert.equal(metric.state, 'error');
+    assert.equal(metric.details[0].refreshedAt, null);
+  }
+  assert.equal(buyers([]).value, 0);
+  assert.equal(buyers([{ ...atl, status: 'pending' }]).value, 0);
+  assert.equal(buyers([{ ...paid, paid_at: '2026-08-01T12:00:00Z' }]).value, 0);
+  assert.equal(buyers([paid, { ...atl, _spoke_id: 'other' }]).value, 1);
 });
 
 test('uses a half-open New York calendar interval', () => {
@@ -155,6 +191,74 @@ const rejoiceId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6097';
 const onceUponADrawingId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6098';
 const peraHomeId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6099';
 const frontageIQId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6100';
+const homeId = 'eec5d49d-66a4-4ce4-aaec-36b70dbb6101';
+const billingRequest = (ids, window = '7d') => new Request('https://fixture.invalid/counts', {
+  method: 'POST', body: JSON.stringify({ branch_ids: ids, window, include_billing: true }),
+});
+
+test('all eight overview sources fit in one request with independent signup and billing counts', async () => {
+  const sources = {
+    [branchId]: 'atlurbanfarms', [rekkrdId]: 'rekkrd', [sweetwaterId]: 'sweetwater-technology',
+    [rejoiceId]: 'rejoice', [onceUponADrawingId]: 'once-upon-a-drawing', [peraHomeId]: 'pera-home',
+    [frontageIQId]: 'frontageiq', [homeId]: 'sproutify-home',
+  };
+  const homeBilling = { paying: 0, expired: 2, ending: 3 };
+  const rekkrdBilling = { paying: 1, expired: 0, ending: 1 };
+  const handler = countHandler({
+    findBranch: async (_, id) => ({ slug: sources[id] }),
+    billingBySlug: { 'sproutify-home': async () => homeBilling, rekkrd: async () => rekkrdBilling },
+  });
+  const response = await handler(billingRequest(Object.keys(sources)));
+  assert.equal(response.status, 200);
+  const { counts, billing } = await response.json();
+  assert.deepEqual(counts, {
+    [branchId]: 2, [rekkrdId]: 0, [sweetwaterId]: 0, [rejoiceId]: 0,
+    [onceUponADrawingId]: 0, [peraHomeId]: 0, [frontageIQId]: 0, [homeId]: null,
+  });
+  assert.deepEqual(billing[homeId], homeBilling);
+  assert.deepEqual(billing[rekkrdId], rekkrdBilling);
+});
+
+test('billing returns authorized counts only, shares a cutoff, and keeps a seven-date horizon over DST', async () => {
+  const asOf = '2026-10-30T17:08:00.000Z';
+  const calls = [];
+  const handler = countHandler({
+    now: () => Date.parse(asOf),
+    findBranch: async (_, id) => id === homeId ? { slug: 'sproutify-home' } : id === rekkrdId ? { slug: 'rekkrd' } : null,
+    countRekkrd: async () => { throw Error('signup outage'); },
+    billingBySlug: {
+      'sproutify-home': async (branch, ...bounds) => {
+        calls.push([branch.slug, ...bounds]);
+        return { paying: null, expired: 0, ending: 3, extra: 'never returned' };
+      },
+      rekkrd: async (branch, ...bounds) => {
+        calls.push([branch.slug, ...bounds]);
+        return { paying: 2, expired: -1, ending: '5' };
+      },
+    },
+  });
+  for (const [window, start] of [['7d', '2026-10-24T04:00:00.000Z'], ['30d', '2026-10-01T04:00:00.000Z']]) {
+    calls.length = 0;
+    const result = await (await handler(billingRequest([homeId, rekkrdId, homeId, unassignedId], window))).json();
+    assert.deepEqual(result.billing, {
+      [homeId]: { paying: null, expired: 0, ending: 3 },
+      [rekkrdId]: { paying: 2, expired: null, ending: null },
+      [unassignedId]: null,
+    });
+    assert.equal(result.counts[rekkrdId], null);
+    assert.deepEqual(calls, ['sproutify-home', 'rekkrd'].map(slug => [slug, start, asOf, '2026-11-06T05:00:00.000Z']));
+  }
+});
+
+test('a billing failure leaves the signup count intact and never leaks diagnostics', async () => {
+  const handler = countHandler({
+    findBranch: async () => ({ slug: 'rekkrd' }),
+    billingBySlug: { rekkrd: async () => { throw Error('provider detail'); } },
+  });
+  assert.deepEqual(await (await handler(billingRequest([rekkrdId]))).json(), {
+    counts: { [rekkrdId]: 0 }, billing: { [rekkrdId]: null }, refreshed_at: cutoff,
+  });
+});
 const batchedRequest = (ids, window) => new Request('https://fixture.invalid/counts', {
   method: 'POST', body: JSON.stringify({ branch_ids: ids, window }),
 });

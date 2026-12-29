@@ -1,10 +1,10 @@
-import { Branch, BranchContext, EnrichedProfile, SpokeConnection } from '../types';
+import { Branch, EnrichedProfile } from '../types';
 import { supabase } from '../lib/supabase';
-import { NormalizedOrder } from '../spokeConnector';
-import { computeFirstTimeBuyers, computeProfileRegistrations, formatBusinessRange, verifiedRegistrationTotals } from './businessOverviewContract.mjs';
+import type { FetchAllSpokesOrdersResult } from '../spokeConnector';
+import { buyerIdentity, computeFirstTimeBuyers, computeProfileRegistrations, formatBusinessRange, isPaidOrder, verifiedRegistrationTotals } from './businessOverviewContract.mjs';
 import { TimeWindow } from '../components/dashboard/types';
 
-export type BusinessMetricState = 'available' | 'partial' | 'unconnected' | 'not_applicable' | 'error';
+export type BusinessMetricState = 'available' | 'partial' | 'unconnected' | 'not_applicable' | 'error' | 'loading';
 
 export interface BusinessMetricBranchDetail {
   branchId: string;
@@ -18,7 +18,7 @@ export interface BusinessMetricBranchDetail {
 }
 
 export interface BusinessMetric {
-  key: 'registrations' | 'enrollments' | 'paying' | 'expired' | 'ending';
+  key: 'registrations' | 'enrollments' | 'buyers' | 'paying' | 'expired' | 'ending';
   label: string;
   value: number | null;
   state: BusinessMetricState;
@@ -38,12 +38,6 @@ export interface BusinessOverviewResult {
 }
 
 const metric = (input: Omit<BusinessMetric, 'key'> & { key: BusinessMetric['key'] }): BusinessMetric => input;
-
-function scopedBranches(branches: Branch[], context?: BranchContext): Branch[] {
-  if (!context || context.isAllSelected) return branches;
-  const selected = new Set(context.activeBranchSlugs);
-  return branches.filter(branch => selected.has(branch.slug));
-}
 
 const aggregateSources = {
   frontageiq: {
@@ -76,17 +70,29 @@ const aggregateSources = {
   },
 };
 
-async function readAggregateCounts(
-  branches: Branch[], window: TimeWindow,
-): Promise<{ details: BusinessMetricBranchDetail[]; asOf?: string }> {
+type BillingKey = 'paying' | 'expired' | 'ending';
+type BillingCounts = Record<BillingKey, number | null>;
+const billingSlugs = new Set(['sproutify-home', 'rekkrd']);
+
+export interface BusinessCounts {
+  details: BusinessMetricBranchDetail[];
+  billing?: Record<string, BillingCounts | null>;
+  asOf?: string;
+}
+
+export async function readBusinessCounts(scoped: Branch[], window: TimeWindow): Promise<BusinessCounts> {
+  const branches = scoped.filter(branch => (Object.hasOwn(aggregateSources, branch.slug)
+    && (branch.slug !== 'pera-home' || branch.spoke_connection_id))
+    || (billingSlugs.has(branch.slug) && branch.spoke_connection_id));
   if (branches.length === 0) return { details: [] };
 
   const { data, error } = await supabase.functions.invoke('business-overview-counts', {
-    body: { branch_ids: branches.map(branch => branch.id), window },
+    body: { branch_ids: branches.map(branch => branch.id), window, include_billing: true },
+    timeout: 20000,
   }).catch(() => ({ data: null, error: true }));
   const asOf = !error && typeof data?.refreshed_at === 'string' && Number.isFinite(Date.parse(data.refreshed_at))
     ? data.refreshed_at : undefined;
-  const details = branches.map((branch): BusinessMetricBranchDetail => {
+  const details = branches.filter(branch => Object.hasOwn(aggregateSources, branch.slug)).map((branch): BusinessMetricBranchDetail => {
     const source = aggregateSources[branch.slug as keyof typeof aggregateSources];
     const detail = { branchId: branch.id, branchName: branch.name, branchSlug: branch.slug, source: source.source };
     const value = data?.counts?.[branch.id];
@@ -95,27 +101,67 @@ async function readAggregateCounts(
     }
     return { ...detail, value, state: 'available', reason: source.reason, refreshedAt: asOf };
   });
-  return { details, asOf };
+  return { details, asOf, billing: asOf ? data.billing : undefined };
 }
 
-export async function fetchBusinessOverview(input: {
+const billingLabels = { paying: 'New paying customers', expired: 'Trials expired', ending: 'Trials ending soon' };
+const billingExplanations = {
+  paying: 'Each app counts an account once, on its first recorded payment. Only accounts tracked from signup qualify. Renewals are excluded and refunds are not deducted.',
+  expired: 'Unconverted trials whose access expired during the selected dates. The count uses each app’s grace period and current account status.',
+  ending: 'Active, unpaid trials scheduled to lose access later today or in the next six days, New York time. This window stays the same when you select 30 days.',
+};
+
+function billingMetric(key: BillingKey, branches: Branch[], counts: BusinessCounts): BusinessMetric {
+  const details = branches.map((branch): BusinessMetricBranchDetail => {
+    const base = { branchId: branch.id, branchName: branch.name, branchSlug: branch.slug, value: null, refreshedAt: null };
+    const home = branch.slug === 'sproutify-home';
+    if (!billingSlugs.has(branch.slug)) {
+      const excluded = ['atlurbanfarms', 'frontageiq', 'once-upon-a-drawing', 'still-janes-daughter', 'sweetwater-urban-farms'].includes(branch.slug);
+      return { ...base, state: excluded ? 'not_applicable' : 'unconnected',
+        source: excluded ? 'Excluded from coverage' : 'No billing source',
+        reason: excluded ? 'This metric does not apply to this branch.' : 'Trellis has no verified billing data for this branch.' };
+    }
+    const source = key === 'paying'
+      ? home ? 'Verified payment receipts' : 'First payment recorded since signup'
+      : home ? 'Home trial status and grace period' : 'Rekkrd signup trials';
+    if (!branch.spoke_connection_id) return { ...base, source, state: 'unconnected', reason: 'This branch needs an active billing connection.' };
+    const row = counts.billing?.[branch.id];
+    const value = row?.[key];
+    if (!counts.asOf || typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+      return { ...base, source, state: 'error', reason: row && home && key === 'paying'
+        ? 'Home could not confirm current payment tracking for this period.'
+        : 'The app did not return a valid billing count. Check its reporting connection and refresh.' };
+    }
+    const reason = key === 'paying'
+      ? home ? 'First paid Stripe or RevenueCat receipt for accounts created since Home tracking began on October 20, 2026.'
+        : 'First positive production payment for customer accounts tracked from signup. Older accounts without payment history are excluded.'
+      : home ? 'Access includes the extra day after the latest trial end date. Expirations count only after Home confirms expired status.'
+        : 'The signup trial ends at its scheduled cutoff, even if the customer has not signed in again. Active gifts and paid access are excluded.';
+    return { ...base, source, state: 'available', value, reason, refreshedAt: counts.asOf };
+  });
+  const eligible = details.filter(detail => detail.state !== 'not_applicable').length;
+  const totals = verifiedRegistrationTotals(details);
+  const state = !eligible ? 'not_applicable' : totals.covered === eligible ? 'available' : totals.covered ? 'partial'
+    : details.some(detail => detail.state === 'error') ? 'error' : 'unconnected';
+  return { key, label: billingLabels[key], value: totals.value, state, covered: totals.covered, eligible,
+    sourceLabel: 'App billing', sourceBranchName: totals.branchName, explanation: billingExplanations[key],
+    details: details.sort((a, b) => Number(billingSlugs.has(b.branchSlug)) - Number(billingSlugs.has(a.branchSlug))) };
+}
+
+// Local orders and profiles arrive independently. Neither changes the signup query.
+export function buildBusinessOverview(input: {
   branches: Branch[];
-  branchContext?: BranchContext;
-  spokeConnections: SpokeConnection[];
-  orders: NormalizedOrder[];
-  profiles: EnrichedProfile[];
+  counts: BusinessCounts;
+  orderResult: FetchAllSpokesOrdersResult | null;
+  profiles: EnrichedProfile[] | null;
   window: TimeWindow;
-}): Promise<BusinessOverviewResult> {
-  const scoped = scopedBranches(input.branches, input.branchContext);
-  const connectionByBranch = new Map(scoped.filter(b => b.spoke_connection_id).map(b => [b.id, b.spoke_connection_id as string]));
-  const aggregateBranches = scoped.filter(branch => Object.hasOwn(aggregateSources, branch.slug)
-    && (branch.slug !== 'pera-home' || connectionByBranch.has(branch.id)));
-  const { details: counts, asOf } = await readAggregateCounts(aggregateBranches, input.window);
+}): BusinessOverviewResult {
+  const { branches: scoped, counts: { details: counts, asOf }, orderResult } = input;
   const reportTime = asOf ? new Date(asOf) : new Date();
   const enrollments = counts.find(detail => detail.branchSlug === 'sweetwater-technology');
   const signupCounts = new Map(counts.filter(detail => detail !== enrollments).map(detail => [detail.branchId, detail]));
   const registrationDetails: BusinessMetricBranchDetail[] = scoped.map(branch => {
-    const connectionId = connectionByBranch.get(branch.id);
+    const connectionId = branch.spoke_connection_id;
     const signupCount = signupCounts.get(branch.id);
     if (signupCount) return signupCount;
     if (branch.slug === 'pera-home') return {
@@ -131,7 +177,13 @@ export async function fetchBusinessOverview(input: {
       refreshedAt: null,
     };
     if (branch.slug === 'sproutify-home' && connectionId) {
-      const sourceProfiles = input.profiles.filter(profile => profile._spoke_id === connectionId);
+      const sourceProfiles = input.profiles?.filter(profile => profile._spoke_id === connectionId);
+      if (!sourceProfiles?.length) return {
+        branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
+        value: null, state: sourceProfiles ? 'partial' : 'loading', source: 'Sproutify Home · Customer records',
+        reason: sourceProfiles ? 'No customer records were returned. Account registrations remain unverified.' : 'Loading customer records…',
+        refreshedAt: null,
+      };
       const windowed = computeProfileRegistrations(sourceProfiles, connectionId, input.window, reportTime.getTime());
       const activeSubscribers = sourceProfiles.filter(profile => profile.subscribed === true).length;
       return {
@@ -149,45 +201,42 @@ export async function fetchBusinessOverview(input: {
   });
   const registrations = verifiedRegistrationTotals(registrationDetails);
   const registrationEligible = registrationDetails.filter(detail => detail.state !== 'not_applicable').length;
-  const registrationState = registrations.covered > 0
+  const registrationState = !registrationEligible ? 'not_applicable' : registrations.covered > 0
     ? registrations.covered === registrationEligible ? 'available' : 'partial'
     : registrationDetails.some(detail => detail.state === 'error') ? 'error'
       : registrationDetails.some(detail => detail.state === 'partial') ? 'partial'
-        : 'unconnected';
+        : registrationDetails.some(detail => detail.state === 'loading') ? 'loading' : 'unconnected';
 
-  const buyerDetails: BusinessMetricBranchDetail[] = scoped.map(branch => {
-    const connectionId = connectionByBranch.get(branch.id);
-    if (branch.slug === 'atlurbanfarms' && connectionId) return {
-      branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: computeFirstTimeBuyers(input.orders, connectionId, input.window, reportTime.getTime()), state: 'partial', source: 'ATL orders + legacy_orders',
-      reason: 'Provisional first-time buyers from paid timestamps or paid/completed fulfillment states. Legacy deduplication and refunds still require source-owner sign-off.',
-      refreshedAt: reportTime.toISOString(),
+  // Keep the ATL estimate separate from first payments backed by a ledger.
+  const buyerDetails = scoped.filter(branch => branch.slug === 'atlurbanfarms').map((branch): BusinessMetricBranchDetail => {
+    const connectionId = branch.spoke_connection_id;
+    const detail = { branchId: branch.id, branchName: branch.name, branchSlug: branch.slug, source: 'ATL orders + legacy_orders' };
+    if (!connectionId) return { ...detail, value: null, state: 'unconnected', reason: 'Order history is not connected.', refreshedAt: null };
+    if (!orderResult) return { ...detail, value: null, state: 'loading', reason: 'Loading orders…', refreshedAt: null };
+    if (!orderResult.completeConnectionIds.includes(connectionId)) return {
+      ...detail, value: null, state: 'error', reason: 'Could not load the full order history. Refresh to retry.', refreshedAt: null,
+    };
+    // A successful table read can still lack the fields needed to identify a first purchase.
+    const unusable = orderResult.orders.some(order => {
+      if (order._spoke_id !== connectionId) return false;
+      if (!isPaidOrder(order)) return !String(order.status ?? '').trim();
+      return !buyerIdentity(order) || !Number.isFinite(Date.parse(order.paid_at || order.created_at || ''));
+    });
+    if (unusable) return {
+      ...detail, value: null, state: 'error', reason: 'Some ATL orders lack a payment status, buyer identity or valid purchase date. Check the order mappings.', refreshedAt: null,
     };
     return {
-      branchId: branch.id, branchName: branch.name, branchSlug: branch.slug,
-      value: null, state: ['frontageiq', 'once-upon-a-drawing', 'still-janes-daughter', 'sweetwater-urban-farms'].includes(branch.slug) ? 'not_applicable' : 'unconnected',
-      source: 'Payment source not verified', reason: 'No confirmed first-payment contract is available for this branch.', refreshedAt: null,
+      ...detail, value: computeFirstTimeBuyers(orderResult.orders, connectionId, input.window, reportTime.getTime()), state: 'partial',
+      reason: 'First-time buyers are estimated from paid orders. Refunds and duplicate legacy orders may affect this count.',
+      refreshedAt: reportTime.toISOString(),
     };
   });
-  const buyerValues = buyerDetails.filter(detail => detail.value !== null);
+  const buyer = buyerDetails[0];
 
-  const trialDetails = scoped.map((branch): BusinessMetricBranchDetail => ({
-    branchId: branch.id,
-    branchName: branch.name,
-    branchSlug: branch.slug,
-    value: null,
-    state: ['atlurbanfarms', 'frontageiq', 'once-upon-a-drawing', 'still-janes-daughter', 'sweetwater-urban-farms'].includes(branch.slug) ? 'not_applicable' : 'unconnected',
-    source: 'Trial lifecycle not connected',
-    reason: 'Trellis does not yet receive authoritative trial state, grace, extension, cancellation, and conversion fields.',
-    refreshedAt: null,
-  }));
-
-  const latestRefresh = [...registrationDetails, ...buyerDetails, enrollments]
-    .map(detail => detail?.refreshedAt).filter((value): value is string => !!value).sort().at(-1) || new Date().toISOString();
 
   return {
     rangeLabel: formatBusinessRange(input.window, reportTime),
-    refreshedAt: latestRefresh,
+    refreshedAt: reportTime.toISOString(),
     errors: [],
     metrics: [
       metric({
@@ -195,7 +244,7 @@ export async function fetchBusinessOverview(input: {
         value: registrations.value, state: registrationState,
         covered: registrations.covered, eligible: registrationEligible,
         sourceLabel: 'Verified account registrations', sourceBranchName: registrations.branchName,
-        explanation: 'The total counts verified account registrations within the selected New York calendar dates.',
+        explanation: 'Only verified account registrations count toward the total. A branch can be connected without tracking completed signups.',
         details: registrationDetails,
       }),
       ...(enrollments ? [metric({
@@ -206,23 +255,15 @@ export async function fetchBusinessOverview(input: {
         explanation: 'New Sweetwater Technology client accounts provisioned during the selected dates.',
         details: [enrollments],
       })] : []),
-      metric({
-        key: 'paying', label: scoped.length === 1 && scoped[0]?.slug === 'atlurbanfarms' ? 'First-time buyers' : 'New paying / first-time buyers',
-        value: buyerValues.length ? buyerValues.reduce((sum, detail) => sum + (detail.value || 0), 0) : null,
-        state: buyerValues.length ? 'partial' : 'unconnected', covered: buyerValues.length, eligible: scoped.length,
+      ...(scoped.length === 1 && buyer ? [] : [billingMetric('paying', scoped, input.counts)]),
+      ...(buyer ? [metric({
+        key: 'buyers', label: 'First-time buyers', value: buyer.value,
+        state: buyer.state, covered: 0, eligible: 1, sourceBranchName: buyer.branchName,
         sourceLabel: 'Provisional paid-order evidence',
-        explanation: 'Available ATL values remain provisional until legacy-order, refund, and payment-state rules are signed off.', details: buyerDetails,
-      }),
-      metric({
-        key: 'expired', label: 'Trials expired', value: null, state: 'unconnected', covered: 0, eligible: scoped.length,
-        sourceLabel: 'Authoritative billing lifecycle required',
-        explanation: 'Trellis will not infer expiry from a period-end timestamp alone.', details: trialDetails,
-      }),
-      metric({
-        key: 'ending', label: 'Trials ending soon', value: null, state: 'unconnected', covered: 0, eligible: scoped.length,
-        sourceLabel: 'Next 7 calendar days',
-        explanation: 'Requires current trial eligibility plus scheduled end, grace, extension, and paid-conversion state.', details: trialDetails,
-      }),
+        explanation: 'This ATL Urban Farms estimate is separate from app payments.', details: buyerDetails,
+      })] : []),
+      billingMetric('expired', scoped, input.counts),
+      billingMetric('ending', scoped, input.counts),
     ],
   };
 }
