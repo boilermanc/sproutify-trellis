@@ -8,11 +8,11 @@ In Post Performance, choose a branch and paste a full public TikTok video URL. T
 
 The first Home video is `https://www.tiktok.com/@sproutifytheapp/video/7698435240997489950`. Track it under Sproutify Home after reconnecting read access. Farm starts empty until a Farm post is explicitly tracked.
 
-## Permission check (2026-10-19)
+## Connection checks
 
-The live Home owner grant has `user.info.basic`, `video.publish`, `video.upload`, but **not `video.list`**. Farm aliases that grant. The TikTok sandbox currently has Login Kit and Content Posting API, with no Display API product. Add Display API / `video.list` in the sandbox and reconnect the Home owner account, explicitly approving the additional read access. Do not reconnect Farm independently or duplicate rotating tokens. Production availability remains subject to TikTok app review; sandbox permission is not production approval.
+Use Platform Setup to test the **owner** connection. Farm shares Home's credential. Do not reconnect Farm independently or duplicate rotating tokens. The probe compares the expected TikTok `open_id` and returns a display name. Both fields are available with `user.info.basic`. The separate `username` field requires `user.info.profile` and is excluded from the request. See [TikTok Get User Info](https://developers.tiktok.com/docs/en/tiktok-api-v2-get-user-info).
 
-`user.info.basic` identifies the connected account; `video.list` is the additional required scope. `user.info.stats` is not required for video metrics. Existing publishing scopes are preserved by OAuth for compatibility but no publishing operation is enabled by this feature.
+An identity check alone cannot confirm video access. Verify Display API access with a known public video and a successful metrics refresh. Video metrics require `video.list`. Existing OAuth defaults also request `video.publish` and `video.upload` for compatibility. Stop before granting those permissions if only read access is intended. Publishing remains disabled.
 
 Sources checked: [Query Videos](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-query), [List Videos](https://developers.tiktok.com/docs/en/tiktok-api-v2-video-list).
 
