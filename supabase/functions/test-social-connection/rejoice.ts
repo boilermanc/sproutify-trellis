@@ -135,6 +135,10 @@ export async function checkRejoice(cred: Credential & { credential_id?: string }
       }
       if (list.paging !== undefined && (!list.paging || typeof list.paging !== "object" ||
           Array.isArray(list.paging))) return failed("check_unavailable");
+      const cursor = list.paging?.cursors;
+      if (cursor !== undefined && (!cursor || typeof cursor !== "object" || Array.isArray(cursor) ||
+          (cursor.after !== undefined && !opaque(cursor.after)) ||
+          (cursor.before !== undefined && !opaque(cursor.before)))) return failed("check_unavailable");
       if (list.paging?.next === undefined) break;
       if (!opaque(list.paging.next)) return failed("check_unavailable");
       after = list.paging.cursors?.after;

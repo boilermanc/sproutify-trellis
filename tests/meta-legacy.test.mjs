@@ -255,7 +255,8 @@ test('no direct lookup follows missing USER targeting, refused management, bad p
     [{ list: { data: [{ id: 'bad' }] } }, 'identity_mismatch'],
     ...[undefined, [], ['CREATE_CONTENT']].map(tasks => [{ list: { data: [{ id, tasks }] } }, 'management_missing']),
     [{ list: { data: null } }, 'check_unavailable'],
-    ...[null, [], { next: false }, { next: '' }].map(paging => [{ list: { data: [], paging } }, 'check_unavailable']),
+    ...[null, [], { next: false }, { next: '' }, { cursors: { after: false } }, { cursors: { before: '' } }]
+      .map(paging => [{ list: { data: [], paging } }, 'check_unavailable']),
     [{ list: { data: [], paging: { next: 'invalid' } } }, 'check_unavailable'],
     [{ list: { data: [], paging: { next: 'loop', cursors: { after: 'second' } } } }, 'check_unavailable'],
     [{ slug: 'pera' }, 'identity_mismatch'],

@@ -96,7 +96,7 @@ test('only a confirmed failed finish permits a new login and shows fixed guidanc
   for (const [reason, message] of [
     ['page_missing', /approved Page/], ['management_missing', /full access/],
     ['scope_mismatch', /read-only request/], ['identity_mismatch', /Page ID/],
-    ['provider_rejected', /declined/], ['save_failed', /could not save/],
+    ['provider_rejected', /complete the check with Meta/], ['save_failed', /could not save/],
     ['grant_invalid', /validate this grant/], ['unavailable', /new login later/],
   ]) {
     respond({ ...failure, reason });

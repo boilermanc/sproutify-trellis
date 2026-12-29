@@ -84,7 +84,7 @@ const retryGuidance = new Map([
   ['management_missing', 'Meta could not confirm management rights. Verify full access to this Page in Meta Business Suite before signing in again.'],
   ['scope_mismatch', 'The permissions did not match the read-only request. Review the requested permissions before signing in again. Stop if Meta asks for additional access.'],
   ['identity_mismatch', 'The account did not match the approved identity. Check the app and Page ID before signing in again.'],
-  ['provider_rejected', 'Meta declined this login. Check the selected account before signing in again.'],
+  ['provider_rejected', 'Trellis could not complete the check with Meta. Check the selected account before signing in again.'],
   ['save_failed', 'Trellis could not save this connection. Check its status before starting another login.'],
   ['grant_invalid', 'Trellis could not validate this grant. Start a new login with the approved account.'],
   ['unavailable', 'Verification was unavailable. Start a new login later.'],
