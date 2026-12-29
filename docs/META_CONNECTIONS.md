@@ -23,6 +23,12 @@ The signed-in Business Suite inventory on December 29 confirmed these Facebook a
 
 The handler allows only the dedicated admin status, rotation and approval operations. The database rechecks the authenticated actor and session, source and destination, role, dependencies, staging metadata and revision at mutation time. Status never reads decrypted Vault values. The service-only audit contains source revisions, actor and record identifiers. Do not grant browser roles access to either RPC, Vault or the private audit.
 
+## Checking Rejoice before Page approval
+
+In **Setup & Admin → Platform Setup**, find **Rejoice**. Active owners and administrators can choose **Check identity** separately for Facebook and Instagram. Each button appears only for a single active legacy account with a saved numeric identity. The existing server check verifies the signed-in operator and branch before reading the credential.
+
+Facebook must identify itself as the saved Page. Instagram must still belong to that Page and match the saved professional profile. These checks request no follower counts, publish nothing and leave credentials unchanged. A successful check does not establish publishing access. Refresh clears the results. Keep new Page approvals paused if either check fails or is unavailable.
+
 ## Local verification
 
 - Run `npm run dev:autopilot` and open [Autopilot → Meta setup](http://127.0.0.1:4398/?view=autopilot). It renders the same [identity form](../components/MetaConnectionSetup.tsx) as Platform Setup with a loopback client. The mock server stores grants in memory. No Hub login, Meta popup or publishing action occurs.

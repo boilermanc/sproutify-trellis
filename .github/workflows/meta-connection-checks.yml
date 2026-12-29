@@ -1,0 +1,35 @@
+name: Meta connection checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/meta-connection-checks.yml'
+      - 'pages/PlatformSetupWizard.tsx'
+      - 'components/MetaConnectionSetup.tsx'
+      - 'services/socialService.ts'
+      - 'services/metaConnectionService.ts'
+      - 'supabase/functions/test-social-connection/**'
+      - 'tests/meta-*.test.mjs'
+      - 'tests/social-oauth-contract.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests-and-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:meta
+      - run: npm run test:settings
+      # Standalone .mjs test harnesses import Deno-only functions outside the web app.
+      - name: Type-check the TypeScript application
+        run: npm exec -- tsc --noEmit --allowJs false
+      - run: npm run build
