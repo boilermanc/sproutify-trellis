@@ -19,6 +19,28 @@ View your app in AI Studio: https://ai.studio/apps/drive/1xhH6r_RnjW_UmSuqCUI_OQ
 3. Run the app:
    `npm run dev`
 
+## YouTube performance
+
+In **Reports → YouTube**, use **All sources** beside **Refresh** to select
+**The Clint Crowe Project** or **Episodes & Studio Albums**. The selection
+filters both the table and totals. A video in both sources counts once.
+Refresh reloads the channel and reads the latest daily Trellis metrics.
+
+The report uses the authenticated `youtube-project-feed` function. Branch
+members and administrators can see public uploads with lifetime views, likes
+and comments, plus views, watch time and average percentage viewed for the
+last seven complete Pacific calendar days. YouTube can delay reporting.
+Missing metrics appear as a dash and are excluded from totals.
+
+Other Trellis operators see recent public uploads and views. The public
+feed also identifies Shorts missing recent analytics. If one source fails,
+the other stays available. The read-only channel is excluded from publishing.
+
+Run `node --test tests/youtube-*.test.mjs` and `npm run build`. With Vite running
+against fixture Supabase settings, run `node tests/youtube-performance-browser.mjs`
+with `STUDIO_TEST_URL` set to the Vite URL and `PLAYWRIGHT_MODULE` set to the
+installed Playwright module. The test intercepts both data sources locally.
+
 ## Email performance
 
 Under **Reports → Email**, choose a branch to filter cohorts, suppressions,

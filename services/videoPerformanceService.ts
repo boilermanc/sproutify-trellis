@@ -1,25 +1,24 @@
 import { supabase } from '../lib/supabase';
-import { YouTubeDailyMetric } from '../types';
+import type { YouTubeDailyMetric } from '../types';
+import { readProjectUploads, PROJECT_NAME } from './youtubeProjectFeed';
 
 export interface VideoPerformanceRow {
   youtube_video_id: string;
   title: string;
-  pipeline: 'episode' | 'studio';
+  pipeline: 'episode' | 'studio' | null;
+  project_format: 'video' | 'short' | 'upload' | null;
   external_url: string;
   total_views: number | null;
-  seven_day_views: number;
-  seven_day_watch_minutes: number;
-  latest_retention_pct: number;
-  likes: number;
-  comments: number;
-  latest_metric_date: string;
+  seven_day_views: number | null;
+  seven_day_watch_minutes: number | null;
+  latest_retention_pct: number | null;
+  likes: number | null;
+  comments: number | null;
   synced_at: string | null;
 }
 
-// Aggregates trellis_youtube_daily_metrics (written by the E9 n8n sync) into one row
-// per video, across BOTH the Episodes and Studio Albums pipelines. Titles are resolved
-// with a second pass so this stays a plain reporting read — no episode/studio service coupling.
-export async function getYouTubePerformance(): Promise<VideoPerformanceRow[]> {
+// E9 owns the daily metrics for Episodes and Studio Albums.
+async function getTrellisReleases(): Promise<VideoPerformanceRow[]> {
   const { data, error } = await supabase
     .from('trellis_youtube_daily_metrics')
     .select('*')
@@ -52,12 +51,12 @@ export async function getYouTubePerformance(): Promise<VideoPerformanceRow[]> {
   const episodeTitles = new Map((episodesRes.data ?? []).map(e => [e.id, e.title]));
   const albumTitles = new Map((albumsRes.data ?? []).map(a => [a.id, `${a.artist_name} — ${a.title}`]));
 
-  const rows: VideoPerformanceRow[] = Array.from(byVideo.entries()).map(([youtube_video_id, metrics]) => {
+  return Array.from(byVideo.entries()).map(([youtube_video_id, metrics]) => {
     const latest = metrics[0];
     const sevenDay = metrics.slice(0, 7);
     const sevenDayViews = sevenDay.reduce((sum, r) => sum + Number(r.views || 0), 0);
     const sevenDayWatchMinutes = sevenDay.reduce((sum, r) => sum + Number(r.estimated_minutes_watched || 0), 0);
-    const publicStats = (latest.raw as { public_statistics?: { viewCount?: string | number } } | null)?.public_statistics;
+    const publicStats = latest.raw?.public_statistics as Record<string, string | number> | undefined;
     const totalViews = publicStats?.viewCount != null ? Number(publicStats.viewCount) : null;
     const pipeline: 'episode' | 'studio' = latest.studio_album_id ? 'studio' : 'episode';
     const title = pipeline === 'studio'
@@ -68,17 +67,67 @@ export async function getYouTubePerformance(): Promise<VideoPerformanceRow[]> {
       youtube_video_id,
       title,
       pipeline,
+      project_format: null,
       external_url: externalUrl,
       total_views: totalViews,
       seven_day_views: sevenDayViews,
       seven_day_watch_minutes: sevenDayWatchMinutes,
-      latest_retention_pct: Number(latest.average_view_percentage || 0),
-      likes: Number(latest.likes || 0),
-      comments: Number(latest.comments || 0),
-      latest_metric_date: latest.metric_date,
+      latest_retention_pct: latest.average_view_percentage == null ? null : Number(latest.average_view_percentage),
+      likes: publicStats?.likeCount == null ? null : Number(publicStats.likeCount),
+      comments: publicStats?.commentCount == null ? null : Number(publicStats.commentCount),
       synced_at: latest.synced_at,
     };
   });
+}
 
-  return rows.sort((a, b) => (b.total_views ?? b.seven_day_views) - (a.total_views ?? a.seven_day_views));
+async function getProjectUploads() {
+  const { data, error } = await supabase.functions.invoke('youtube-project-feed');
+  if (error) throw new Error('YouTube channel report unavailable');
+  return readProjectUploads(data);
+}
+
+export async function getYouTubePerformance() {
+  const [trellis, project] = await Promise.allSettled([getTrellisReleases(), getProjectUploads()]);
+  const warnings: string[] = [];
+  const byId = new Map<string, VideoPerformanceRow>();
+  if (trellis.status === 'fulfilled') {
+    for (const row of trellis.value) byId.set(row.youtube_video_id, row);
+  } else {
+    warnings.push('Episode and Studio Album metrics could not be loaded.');
+  }
+
+  if (project.status === 'fulfilled') {
+    if (project.value.unavailable) {
+      warnings.push(`${PROJECT_NAME} analytics are unavailable. Showing available public statistics.`);
+    }
+    for (const upload of project.value.uploads) {
+      // A release can also be in the public feed. Keep its sync history and count it once.
+      const release = byId.get(upload.youtube_video_id);
+      byId.set(upload.youtube_video_id, {
+        ...upload,
+        total_views: upload.total_views ?? release?.total_views ?? null,
+        pipeline: release?.pipeline ?? null,
+        seven_day_views: upload.seven_day_views ?? release?.seven_day_views ?? null,
+        seven_day_watch_minutes: upload.seven_day_watch_minutes ?? release?.seven_day_watch_minutes ?? null,
+        latest_retention_pct: upload.latest_retention_pct ?? release?.latest_retention_pct ?? null,
+        likes: upload.likes ?? release?.likes ?? null,
+        comments: upload.comments ?? release?.comments ?? null,
+        synced_at: project.value.fetchedAt,
+      });
+    }
+  } else {
+    warnings.push(`${PROJECT_NAME} uploads could not be loaded.`);
+  }
+
+  const byViews = (a: VideoPerformanceRow, b: VideoPerformanceRow) => (b.total_views ?? -1) - (a.total_views ?? -1);
+  const all = Array.from(byId.values()).sort(byViews);
+  return {
+    projectWindow: project.status === 'fulfilled' ? project.value.window : null,
+    rows: {
+      all,
+      project: all.filter(row => row.project_format),
+      trellis: trellis.status === 'fulfilled' ? trellis.value.sort(byViews) : [],
+    },
+    warnings,
+  };
 }

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo } from 'react';
 import { Branch, BranchSocialAccountsMap, SocialAccount } from '../types';
+import { PROJECT_CHANNEL_ID } from '../supabase/functions/_shared/youtube-project.mjs';
 
 interface Props {
   branchSlug: string | null;
@@ -19,6 +20,8 @@ export function activeYouTubeAccounts(
   if (!branch) return [];
   return (accountsByBranch[branch.id] || []).filter(account =>
     account.platform === 'youtube'
+    && account.external_account_id !== PROJECT_CHANNEL_ID
+    && account.metadata?.analytics_only !== true
     && Boolean(account.id)
     && account.status === 'active'
     && account.is_connected,
@@ -51,12 +54,12 @@ const YouTubeAccountSelector: React.FC<Props> = ({ branchSlug, branches, account
       disabled={disabled || accounts.length === 0}
       className="mt-2 min-h-11 w-full border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold normal-case tracking-normal text-slate-700 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 disabled:bg-slate-100 disabled:text-slate-400"
     >
-      {accounts.length === 0 && <option value="">Connect a YouTube channel for this branch first</option>}
+      {accounts.length === 0 && <option value="">No publishing channel connected</option>}
       {accounts.map(account => <option key={account.id} value={account.id}>
         {account.display_name || account.handle}{account.is_primary ? ' · primary' : ''} ({account.handle})
       </option>)}
     </select>
-    {accounts.length === 0 && <span className="mt-1.5 block normal-case font-medium tracking-normal text-amber-600">No active account is available. Connect it from Branches → Social accounts.</span>}
+    {accounts.length === 0 && <span className="mt-1.5 block normal-case font-medium tracking-normal text-amber-600">Publishing requires upload permission. Analytics-only channels appear in Reports.</span>}
   </label>;
 };
 
