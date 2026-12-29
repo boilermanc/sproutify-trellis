@@ -7,6 +7,12 @@ const label = value => typeof value === 'string' && value.trim().length > 0 && v
 const version = 'v24.0';
 const adminActions = new Set(['adminStatus', 'adminRotate', 'adminApprove']);
 const revision = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+const failureReasons = new Map([
+  ['META_PAGE_MISSING', 'page_missing'], ['META_PAGE_ACCESS_REQUIRED', 'management_missing'],
+  ['META_SCOPE_MISMATCH', 'scope_mismatch'], ['META_PAGE_MISMATCH', 'identity_mismatch'],
+  ['META_TOKEN_MISMATCH', 'identity_mismatch'], ['META_EXPIRED', 'grant_invalid'],
+  ['META_INVALID_EXCHANGE', 'grant_invalid'], ['META_PROVIDER_REJECTED', 'provider_rejected'],
+]);
 
 function identity(binding, instagram) {
   return numeric(binding.pageId) && (instagram ? numeric(binding.instagramId) : binding.instagramId === null);
@@ -119,19 +125,36 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
     // second verifier cannot exchange the same code or overwrite a newer grant.
     const target = await step('claim', attempt);
     if (target?.pending === true) return json({ success: false, pending: true }, 409);
+    let saving = false;
     try {
-      const grant = await verify({ ...target, redirectUri, platform, scopes, version });
+      // Only the server can attest a destination. The admin RPC matches the
+      // binding to its approval audit and the current app rotation revisions.
+      // Rejoice itself is locked to the rotated source by the claim RPC.
+      let businessVerified = false;
+      if (!instagram && target.appId === '2339658906483600' && target.pageId !== '887035347819963') {
+        const approval = await adminStep('adminStatus', base);
+        businessVerified = approval?.state === 'approved' && approval.appLabel === 'Rejoice'
+          && approval.appId === target.appId && approval.pageId === target.pageId
+          && approval.pageName === target.pageName && revision(approval.revision);
+        if (!businessVerified) throw new Error('META_PAGE_MISMATCH');
+      }
+      const grant = await verify({ ...target, redirectUri, platform, scopes, version, businessVerified });
       if (!identity(grant, instagram) || grant.pageId !== target.pageId || grant.pageName !== target.pageName ||
         grant.instagramId !== target.instagramId || !grant.pageToken || !(Date.parse(grant.expiresAt) > Date.now()) ||
         !Array.isArray(grant.scopes) || grant.scopes.length !== scopes.length ||
         !scopes.every(s => grant.scopes.includes(s))) throw new Error();
+      saving = true;
       const saved = await step('commit', { ...attempt, pageId: target.pageId, pageName: target.pageName,
         instagramId: target.instagramId, pageToken: grant.pageToken, expiresAt: grant.expiresAt, scopes });
       if (saved?.success !== true) throw new Error();
       return json({ success: true, pageId: target.pageId, instagramId: target.instagramId });
-    } catch {
-      await step('fail', attempt).catch(() => {});
-      return reject();
+    } catch (error) {
+      // Do not invite another login if the commit may have succeeded. Only a
+      // confirmed failure consumes this attempt in the browser.
+      const failed = await step('fail', attempt).catch(() => null);
+      if (failed?.success !== true) return reject();
+      const reason = saving ? 'save_failed' : failureReasons.get(error instanceof Error ? error.message : '') ?? 'unavailable';
+      return json({ success: false, terminal: true, reason }, 400);
     }
   } catch { return reject(); }
 }

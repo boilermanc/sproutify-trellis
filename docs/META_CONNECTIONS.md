@@ -41,6 +41,16 @@ Only the Rejoice identity check uses the renewed encrypted Page grant. It cannot
 
 Deploy the Rejoice identity reconnect migration after the administrator migration. Check service-only RPC access, then deploy `test-social-connection` with JWT verification and the matching UI. The existing OAuth callback stays in place. For recovery, withdraw the UI and revert the probe before restoring the preceding `meta_oauth_step` definition. Keep browser privileges revoked and retain the private audit and grant records.
 
+### Business-owned Facebook Pages
+
+Confirm **Full access** for the signed-in person on the exact Page in **Meta Business Suite → Settings → Accounts → Pages → People**. Check the Page ID, name and portfolio. Rejoice belongs to Sproutify Apps, Morning Brief to 24/7 Morning Brief, and the other three targets to Sweetwater Technology LP. Stop on any mismatch. Check Rejoice on both channels before approving each destination in Trellis. Each destination also requires separate Meta consent.
+
+Meta can [omit business-owned Pages from the managed list](https://developers.facebook.com/docs/graph-api/changelog/non-versioned-changes/nvc-2023/). For the Rejoice app and the five identified Facebook Pages only, a complete list that omits the Page permits an [exact Page ID lookup](https://www.postman.com/meta/facebook/documentation/r56bjfd/facebook-api). A listing with insufficient rights, a failed request or an incomplete scan blocks verification. The server checks the approved destination against the current administrator audit. It checks the user and Page credentials for explicit read access to the same Page, app, user and expiry, and verifies the Page credential's own identity. Full control is confirmed separately in Business Suite. The direct check establishes read identity only.
+
+The Rejoice probe discards the temporary Page credential. The login flow refuses to store grants with extra permissions or conflicting Page targets. Never remove prior access or add business management rights to make a check pass. A confirmed failed login consumes its code and clears the attempt. If the result is uncertain, check the connection before starting a fresh login.
+
+For a coordinated release, verify the active Hub functions and deploy the matching `test-social-connection` and `social-oauth` handlers with their existing gateway settings before releasing the UI. There is no database migration. To roll back, restore the preceding handlers and UI while keeping the approval audit and credentials intact.
+
 ## Local verification
 
 - Run `npm run dev:autopilot` and open [Autopilot → Meta setup](http://127.0.0.1:4398/?view=autopilot). It renders the same [identity form](../components/MetaConnectionSetup.tsx) as Platform Setup with a loopback client. The mock server stores grants in memory. No Hub login, Meta popup or publishing action occurs.

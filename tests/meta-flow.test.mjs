@@ -125,3 +125,75 @@ test('provider failures, identity swaps, broader permissions and expired grants 
     assert.deepEqual(calls.map(([action]) => action), ['claim', 'fail']);
   }
 });
+
+test('only the audited app and exact approved Facebook target can use direct business verification', async () => {
+  const pinned = { appId: '2339658906483600', pageId: '1616428924879090', pageName: 'Frontage IQ', instagramId: null };
+  const approved = { ...pinned, state: 'approved', appLabel: 'Rejoice', revision: 'a'.repeat(64) };
+  for (const override of [{}, { state: 'ready' }, { revision: null }, { appId: '123' },
+    { pageName: 'Pera' }, { pageId: '1508039525731255' }, { appLabel: 'Other' }]) {
+    const transitions = [];
+    let statusInput, providerInput;
+    const { post } = fixture({
+      step: async action => {
+        transitions.push(action);
+        return action === 'claim' ? { ...pinned, businessVerified: true } : { success: true };
+      },
+      adminStep: async (action, input) => {
+        statusInput = [action, input];
+        return { ...approved, ...override };
+      },
+      verify: async input => {
+        providerInput = input;
+        return { ...pinned, scopes, pageToken: privateMarker, expiresAt };
+      },
+    });
+    assert.equal((await post('finish', { attemptId, businessVerified: true })).status, 400);
+    assert.deepEqual(transitions, []);
+    const response = await post('finish', { attemptId });
+    assert.deepEqual(statusInput, ['adminStatus', { ...target, actorId: actor.actorId, sessionId: actor.sessionId }]);
+    if (!Object.keys(override).length) {
+      assert.equal(providerInput.businessVerified, true);
+      assert.deepEqual(transitions, ['claim', 'commit']);
+      assert.equal(response.status, 200);
+    } else {
+      assert.equal(providerInput, undefined);
+      assert.deepEqual(transitions, ['claim', 'fail']);
+      assert.deepEqual(await response.json(), { success: false, terminal: true, reason: 'identity_mismatch' });
+    }
+  }
+});
+
+test('only a confirmed failed transition returns a fixed, terminal reason', async () => {
+  for (const [message, reason] of [
+    ['META_PAGE_ACCESS_REQUIRED', 'management_missing'], ['META_PAGE_MISSING', 'page_missing'],
+    ['META_SCOPE_MISMATCH', 'scope_mismatch'], ['META_TOKEN_MISMATCH', 'identity_mismatch'],
+    ['META_EXPIRED', 'grant_invalid'], ['META_PROVIDER_REJECTED', 'provider_rejected'],
+    [privateMarker, 'unavailable'], [null, 'save_failed'],
+  ]) {
+    const { post } = fixture({
+      step: async action => {
+        if (action === 'claim') return { ...identity, pageName: binding.pageName };
+        if (action === 'commit') throw Error(privateMarker);
+        return { success: action === 'fail' };
+      },
+      verify: async () => {
+        if (message) throw Error(message);
+        return { ...identity, pageName: binding.pageName, scopes, expiresAt, pageToken: privateMarker };
+      },
+    });
+    const failure = await post('finish', { attemptId });
+    assert.equal(failure.status, 400);
+    assert.deepEqual(await failure.json(), { success: false, terminal: true, reason });
+  }
+  for (const failed of [null, { success: false }, 'throw']) {
+    const { post } = fixture({ step: async action => {
+      if (action === 'claim') return { ...identity, pageName: binding.pageName };
+      if (failed === 'throw') throw Error(privateMarker);
+      return failed;
+    } });
+    const ambiguous = await (await post('finish', { attemptId })).json();
+    assert.equal(ambiguous.success, false);
+    assert.equal(ambiguous.terminal, undefined);
+    assert.doesNotMatch(JSON.stringify(ambiguous), /DO-NOT-REFLECT/);
+  }
+});

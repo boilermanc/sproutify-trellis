@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
 import MetaAdminControls from './MetaAdminControls';
 import {
-  activeIdentity, confirmMetaIdentity, metaConnectionService, MetaPendingError, validateMetaOptions,
+  activeIdentity, confirmMetaIdentity, metaConnectionService, MetaPendingError, MetaTerminalError, validateMetaOptions,
   type MetaClient, type MetaOptions, type MetaTarget,
 } from '../services/metaConnectionService';
 
@@ -106,15 +106,19 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice 
     }
   }
 
+  function clearAttempt() {
+    pending.current = null;
+    setAttemptId('');
+    setConsent(false);
+  }
+
   async function finish() {
     if (busy || !binding || !attemptId) return;
     setBusy(true);
     setError('');
     try {
       const result = await api.finish({ ...target, attemptId });
-      pending.current = null;
-      setAttemptId('');
-      setConsent(false);
+      clearAttempt();
       if (reconnectRejoice) setOptions(undefined);
       const fresh = await loadOptions();
       setOptions(fresh);
@@ -125,9 +129,14 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice 
       }
       setVerified(true);
     } catch (cause) {
-      setError(cause instanceof MetaPendingError
-        ? 'Login is still pending. Complete the Meta dialog and verify again.'
-        : 'Could not verify this connection. Check the account and try again, or cancel this attempt.');
+      if (cause instanceof MetaTerminalError && pending.current) {
+        clearAttempt();
+        setError(cause.guidance);
+      } else {
+        setError(cause instanceof MetaPendingError
+          ? 'Login is still pending. Complete the Meta dialog and verify again.'
+          : 'Could not verify this connection. Check the account and try again, or cancel this attempt.');
+      }
     } finally {
       setBusy(false);
     }
@@ -142,9 +151,7 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice 
     } catch {
       setError('Cancellation could not be confirmed. Close the login window and check the current connection before retrying.');
     } finally {
-      pending.current = null;
-      setAttemptId('');
-      setConsent(false);
+      clearAttempt();
       setBusy(false);
     }
   }

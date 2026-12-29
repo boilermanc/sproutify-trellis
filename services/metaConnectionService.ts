@@ -74,6 +74,37 @@ export function validateMetaAuthorization(url: string, target: MetaTarget, callb
 
 export class MetaPendingError extends Error {}
 
+// Only a confirmed, consumed login can be discarded locally. Never display
+// provider text or infer a final outcome from a transport error alone.
+const terminalFailure = z.strictObject({
+  success: z.literal(false), terminal: z.literal(true), reason: z.string(),
+});
+const retryGuidance = new Map([
+  ['page_missing', 'Meta did not return the approved Page. Check your Facebook account and select that Page when you sign in again.'],
+  ['management_missing', 'Meta could not confirm management rights. Verify full access to this Page in Meta Business Suite before signing in again.'],
+  ['scope_mismatch', 'The permissions did not match the read-only request. Review the requested permissions before signing in again. Stop if Meta asks for additional access.'],
+  ['identity_mismatch', 'The account did not match the approved identity. Check the app and Page ID before signing in again.'],
+  ['provider_rejected', 'Meta declined this login. Check the selected account before signing in again.'],
+  ['save_failed', 'Trellis could not save this connection. Check its status before starting another login.'],
+  ['grant_invalid', 'Trellis could not validate this grant. Start a new login with the approved account.'],
+  ['unavailable', 'Verification was unavailable. Start a new login later.'],
+]);
+
+export class MetaTerminalError extends Error {
+  readonly guidance: string;
+
+  private constructor(guidance: string) {
+    super('Meta login ended.');
+    this.guidance = guidance;
+  }
+
+  static fromFailure(input: unknown) {
+    const parsed = terminalFailure.safeParse(input);
+    const guidance = parsed.success && retryGuidance.get(parsed.data.reason);
+    return guidance ? new MetaTerminalError(guidance) : null;
+  }
+}
+
 // Only the live adapter imports the Hub or opens a provider window. The local
 // preview injects an in-memory client and never initializes the Supabase SDK.
 async function request(action: keyof MetaClient, selection: MetaTarget) {
@@ -84,7 +115,13 @@ async function request(action: keyof MetaClient, selection: MetaTarget) {
   if (error || data?.success !== true) {
     const response = error?.context;
     const failure = response instanceof Response ? await response.json().catch(() => null) : data;
-    if (action === 'finish' && failure?.pending === true) throw new MetaPendingError();
+    if (action === 'finish') {
+      if (failure?.pending === true) throw new MetaPendingError();
+      if (response instanceof Response && !response.ok) {
+        const terminal = MetaTerminalError.fromFailure(failure);
+        if (terminal) throw terminal;
+      }
+    }
     throw new Error('Meta request did not complete.');
   }
   const { success, ...result } = data;

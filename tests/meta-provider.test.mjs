@@ -4,27 +4,27 @@ import test from 'node:test';
 import { verifyMetaGrant } from '../supabase/functions/social-oauth/meta-provider.mjs';
 
 // No real credentials, network, DB or SDK. Keep opaque values out of diagnostics.
-function fixture(platform = 'facebook') {
+function fixture(platform = 'facebook', appId = '101', pageId = '201', pageName = 'Fixture Business') {
   const user = randomUUID();
   const page = randomUUID();
   const scopes = ['pages_read_engagement', 'pages_show_list'];
   if (platform === 'instagram') scopes.push('instagram_basic');
   const input = {
-    appId: '101', appSecret: randomUUID(), code: randomUUID(), redirectUri: 'https://example.invalid/callback',
-    platform, pageId: '201', pageName: 'Fixture Business', instagramId: platform === 'facebook' ? null : '301',
+    appId, appSecret: randomUUID(), code: randomUUID(), redirectUri: 'https://example.invalid/callback',
+    platform, pageId, pageName, instagramId: platform === 'facebook' ? null : '301',
     scopes, version: 'v24.0',
   };
   const end = Math.floor(Date.now() / 1000) + 600;
-  const target = { id: '201', name: ' Fixture Business ', tasks: ['MANAGE'] };
+  const target = { id: pageId, name: ' ' + pageName + ' ', tasks: ['MANAGE'] };
   const proof = {
-    user_id: '401', app_id: '101', is_valid: true, expires_at: end + 300, data_access_expires_at: end + 900,
-    scopes: [...scopes, 'public_profile'], granular_scopes: [{ scope: 'pages_show_list', target_ids: [201] }],
+    user_id: '401', app_id: appId, is_valid: true, expires_at: end + 300, data_access_expires_at: end + 900,
+    scopes: [...scopes, 'public_profile'], granular_scopes: [{ scope: 'pages_show_list', target_ids: [Number(pageId)] }],
   };
   const data = {
     exchange: { access_token: user, expires_in: 3600 },
     userProof: { ...proof, type: 'USER', scopes: [...proof.scopes, 'pages_manage_posts'],
-      granular_scopes: [{ scope: 'pages_show_list', target_ids: ['999', '201'] }] },
-    pageProof: { ...proof, type: 'PAGE', profile_id: '201', data_access_expires_at: end },
+      granular_scopes: [{ scope: 'pages_show_list', target_ids: ['999', pageId] }] },
+    pageProof: { ...proof, type: 'PAGE', profile_id: pageId, data_access_expires_at: end },
     me: { id: '401' },
     list: { data: [{ id: '999', name: 'Fixture Business', tasks: ['MANAGE'] }],
       paging: { next: 'https://invalid.example/never-follow', cursors: { after: 'second' } } },
@@ -61,7 +61,8 @@ function fixture(platform = 'facebook') {
     if (path === 'me/accounts' && searchParams.get('fields') === 'id,name,tasks') {
       return Response.json(searchParams.get('after') === 'second' ? data.second : data.list);
     }
-    if (path === '201' && searchParams.get('fields').includes('instagram_business_account') === (platform === 'instagram')) {
+    if (path === pageId && searchParams.get('fields') ===
+      (platform === 'instagram' ? 'id,name,access_token,instagram_business_account' : 'id,name,access_token')) {
       return Response.json(data.selected);
     }
     if (path === '301') return Response.json(data.instagram);
@@ -69,6 +70,120 @@ function fixture(platform = 'facebook') {
   }
   return { input, data, requests, end, isSelected: value => value === page, run: () => verifyMetaGrant(input, mockFetch) };
 }
+
+// Public routing pins, synthetic provider responses and independent opaque grants.
+const source = ['887035347819963', 'Rejoice, the app'];
+const destinations = [
+  ['1616428924879090', 'Frontage IQ'],
+  ['1518246971375845', '24/7 Morning Brief'],
+  ['1451431684722407', 'Sweetwater Technology'],
+  ['1508039525731255', 'Pera'],
+];
+function omitted([pageId, pageName] = source, platform = 'facebook', appId = '2339658906483600') {
+  const f = fixture(platform, appId, pageId, pageName);
+  f.data.second.data = [];
+  f.data.userProof.granular_scopes.push({ scope: 'pages_read_engagement', target_ids: ['999', pageId] });
+  f.data.pageProof.granular_scopes.push({ scope: 'pages_read_engagement', target_ids: [Number(pageId)] });
+  delete f.data.selected.tasks;
+  delete f.data.owner.tasks;
+  return f;
+}
+
+async function noDirectLookup(f, code) {
+  await assert.rejects(f.run(), { message: code });
+  assert.equal(f.requests.includes(f.input.pageId), false);
+}
+
+test('only the source and four audited Facebook destinations support an omitted Page with both read targets', async () => {
+  for (const target of [source, ...destinations]) {
+    const f = omitted(target);
+    if (target !== source) f.input.businessVerified = true;
+    const result = await f.run();
+    assert.ok(f.isSelected(result.pageToken));
+    assert.deepEqual([result.pageId, result.pageName, result.instagramId], [...target, null]);
+    assert.deepEqual(result.scopes, ['pages_show_list', 'pages_read_engagement']);
+    assert.deepEqual(f.requests, ['oauth/access_token', '', 'me', 'me/accounts', 'me/accounts', target[0], '', 'me']);
+  }
+});
+
+test('missing Page cannot use a forged approval flag, unpinned target, another app or Instagram', async () => {
+  for (const target of destinations) {
+    for (const flag of [undefined, false, 'true', 1]) {
+      const f = omitted(target);
+      f.input.businessVerified = flag;
+      await noDirectLookup(f, 'META_PAGE_MISSING');
+    }
+  }
+  for (const f of [
+    omitted(['123', source[1]]), omitted([source[0], 'Wrong name']),
+    omitted([destinations[0][0], destinations[1][1]]), omitted(source, 'facebook', '101'),
+    omitted(source, 'instagram'), omitted(destinations[0], 'instagram'),
+  ]) {
+    f.input.businessVerified = true;
+    await noDirectLookup(f, 'META_PAGE_MISSING');
+  }
+});
+
+test('a direct lookup requires current user proof and a positive granular read target', async () => {
+  for (const [patch, code] of [
+    [{ granular_scopes: [] }, 'META_PAGE_MISSING'],
+    [{ granular_scopes: [{ scope: 'pages_read_engagement' }] }, 'META_PAGE_MISSING'],
+    [{ granular_scopes: [{ scope: 'pages_show_list', target_ids: [source[0]] }] }, 'META_PAGE_MISSING'],
+    [{ granular_scopes: [{ scope: 'pages_read_engagement', target_ids: ['999'] }] }, 'META_SCOPE_MISMATCH'],
+    [{ scopes: ['pages_read_engagement'] }, 'META_SCOPE_MISMATCH'],
+    [{ expires_at: 1 }, 'META_EXPIRED'], [{ user_id: '402' }, 'META_TOKEN_MISMATCH'],
+    [{ type: 'PAGE' }, 'META_TOKEN_MISMATCH'], [{ app_id: '101' }, 'META_TOKEN_MISMATCH'],
+  ]) {
+    const f = omitted();
+    Object.assign(f.data.userProof, patch);
+    await noDirectLookup(f, code);
+  }
+});
+
+test('direct proof never overrides a denied, mismatched, malformed or incomplete managed Page list', async () => {
+  const [id, name] = source;
+  for (const [second, code] of [
+    [{ data: [{ id, name, tasks: ['CREATE_CONTENT'] }] }, 'META_PAGE_ACCESS_REQUIRED'],
+    [{ data: [{ id, name }] }, 'META_PAGE_ACCESS_REQUIRED'],
+    [{ data: [{ id, name: 'Wrong', tasks: ['MANAGE'] }] }, 'META_PAGE_MISMATCH'],
+    [{ data: [{ id, name, tasks: ['MANAGE'] }, { id, name, tasks: ['MANAGE'] }] }, 'META_PAGE_MISMATCH'],
+    [{ data: [null] }, 'META_INVALID_PAGES'],
+    [{ data: [{ id: '999' }] }, 'META_INVALID_PAGES'],
+    [{ data: [], paging: 'broken' }, 'META_INVALID_PAGES'],
+    [{ data: [], paging: { cursors: { after: false } } }, 'META_INVALID_PAGES'],
+    [{ data: [], paging: { next: 'more' } }, 'META_INVALID_PAGES'],
+    [{ data: [], paging: { next: 'more', cursors: { after: 'second' } } }, 'META_INVALID_PAGES'],
+    [{ data: [], errors: [{}] }, 'META_PROVIDER_REJECTED'],
+  ]) {
+    const f = omitted();
+    f.data.second = second;
+    await noDirectLookup(f, code);
+  }
+});
+
+test('an omitted Page still needs a narrow exact Page grant, matching operator and independent Page /me', async () => {
+  for (const [field, patch, code] of [
+    ['selected', { id: '999' }, 'META_PAGE_MISMATCH'],
+    ['selected', { tasks: [] }, 'META_PAGE_ACCESS_REQUIRED'],
+    ['pageProof', { granular_scopes: [] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { granular_scopes: [{ scope: 'pages_read_engagement', target_ids: [source[0], '999'] }] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'] }, 'META_SCOPE_MISMATCH'],
+    ['pageProof', { user_id: '402' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { app_id: '101' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { type: 'USER' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { profile_id: '999' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { data_access_expires_at: 1 }, 'META_EXPIRED'],
+    ['owner', { id: '999' }, 'META_PAGE_MISMATCH'],
+    ['owner', { name: 'Other' }, 'META_PAGE_MISMATCH'],
+  ]) {
+    const f = omitted();
+    Object.assign(f.data[field], patch);
+    await assert.rejects(f.run(), { message: code });
+  }
+  const f = omitted();
+  f.data.selected.access_token = f.data.exchange.access_token;
+  await assert.rejects(f.run(), { message: 'META_PAGE_MISMATCH' });
+});
 
 test('pins an exact Page across cursor pages, checks both proofs and returns only its scoped credential', async () => {
   for (const platform of ['facebook', 'instagram']) {

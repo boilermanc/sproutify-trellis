@@ -30,7 +30,7 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows, onReconn
   rows: SocialConnectionStatus[];
   onReconnect?: () => void;
 }) {
-  const [status, setStatus] = useState<'idle' | 'checking' | 'verified' | 'failed'>('idle');
+  const [status, setStatus] = useState<'idle' | 'checking' | 'verified' | 'direct' | 'failed'>('idle');
   const [guidance, setGuidance] = useState('');
   const row = rows[0];
   if (!allowed || !branch.is_active || branch.slug !== 'rejoice' || !branch.id ||
@@ -46,7 +46,7 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows, onReconn
     try {
       const result = await testConnection(branch.id, platform);
       if (!result.ok && result.guidance) setGuidance(result.guidance);
-      setStatus(result.ok === true ? 'verified' : 'failed');
+      setStatus(result.ok !== true ? 'failed' : result.proof === 'direct_page' ? 'direct' : 'verified');
     } catch {
       setStatus('failed');
     }
@@ -69,8 +69,9 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows, onReconn
       {reconnectable && <p className="text-xs text-slate-600">
         Check identity tests the renewed read-only login when available. Trellis keeps its saved publishing and Instagram credentials.
       </p>}
-      <p role="status" className={`text-xs font-medium ${status === 'failed' ? 'text-red-700' : status === 'verified' ? 'text-emerald-800' : 'text-slate-600'}`}>
+      <p role="status" className={`text-xs font-medium ${status === 'failed' ? 'text-red-700' : status === 'verified' || status === 'direct' ? 'text-emerald-800' : 'text-slate-600'}`}>
         {status === 'verified' ? `Rejoice ${label} verified. Publishing access is untested.`
+          : status === 'direct' ? 'Rejoice Facebook read access verified by Page ID. Confirm full access in Meta Business Suite before approving Pages. Publishing is untested.'
           : status === 'failed' ? (guidance || `Could not verify the Rejoice ${label}.`) + ' Keep Page approvals paused.'
           : status === 'checking' ? `Checking the saved ${label} with Meta…` : 'Read-only check of the saved account. No posts or permission changes.'}
       </p>
