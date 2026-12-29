@@ -270,6 +270,11 @@ Deno.serve(async (req: Request) => {
       if (error || !data) throw new Error("Meta operation rejected");
       return data;
     },
+    adminStep: async (action: string, input: Record<string, unknown>) => {
+      const { data, error } = await supabase.rpc("meta_admin_step", { p_action: action, p_data: input });
+      if (error || !data) throw new Error("Meta administration rejected");
+      return data;
+    },
   });
   if (meta) return meta;
 

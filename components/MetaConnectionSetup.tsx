@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
+import MetaAdminControls from './MetaAdminControls';
 import {
   activeIdentity, confirmMetaIdentity, metaConnectionService, MetaPendingError, validateMetaOptions,
   type MetaClient, type MetaOptions, type MetaTarget,
@@ -127,7 +128,9 @@ function Setup({ branch, platform, onBack, onComplete, client }: Props) {
       disabled={busy || !!attemptId} onClick={onBack}><ArrowLeft size={16} className="mr-2 inline" />Back to connections</button>
     <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
       <div>
-        <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">{fixture ? 'Local rehearsal' : 'Meta'} · Read only</p>
+        <p className="text-xs font-bold uppercase tracking-wide text-emerald-800">
+          {fixture ? 'Local rehearsal · Read only' : !instagram && options?.bindings.length === 0 ? 'Meta · Read-only Facebook permissions' : 'Meta · Read only'}
+        </p>
         <h2 className="mt-1 break-words text-xl font-black text-slate-900">{branch.name} · {channel}</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600">Use an approved app to verify this account. Each brand and channel needs its own login. Publishing access stays off.</p>
       </div>
@@ -135,7 +138,9 @@ function Setup({ branch, platform, onBack, onComplete, client }: Props) {
       {busy && <p role="status" className="text-sm font-semibold">Checking connection…</p>}
       {!busy && !options && <button type="button" className={button} onClick={() => setReload(n => n + 1)}>Try again</button>}
       {options && (options.bindings.length === 0
-        ? <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">No approved Page for this branch and channel. Ask an administrator to verify the Page ID and configure the app on the server.
+        ? !fixture && !instagram
+          ? <MetaAdminControls branchId={branch.id} onApproved={() => { setOptions(undefined); setReload(n => n + 1); }} />
+          : <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">No approved Page for this branch and channel. Ask an administrator to verify the Page ID and configure the app on the server.
           {branch.slug === 'pera-home' && ' Pera hardware and storytelling require a separate branch from Pera Home.'}</p>
         : <>
           <fieldset disabled={busy || !!attemptId || verified} className="min-w-0 space-y-2">
