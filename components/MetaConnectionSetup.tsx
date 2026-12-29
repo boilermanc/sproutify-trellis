@@ -12,18 +12,37 @@ interface Props {
   onBack: () => void;
   onComplete: () => void;
   client?: MetaClient;
+  reconnectRejoice?: boolean;
 }
 
 const button = 'min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 disabled:bg-slate-200 disabled:text-slate-600';
 
+export const rejoicePageId = '887035347819963';
+
+// Rejoice renews an existing identity. Missing or ambiguous options must never
+// fall through to the new-Page administrator flow.
+export function validateRejoiceOptions(input: unknown): MetaOptions {
+  const options = validateMetaOptions(input, 'facebook');
+  const [binding] = options.bindings;
+  if (options.bindings.length !== 1 || binding.pageId !== rejoicePageId ||
+    binding.pageName !== 'Rejoice, the app' || binding.appLabel !== 'Rejoice' || binding.instagramId !== null) {
+    throw new Error('Unexpected Rejoice identity.');
+  }
+  return options;
+}
+
 // A change of destination discards the entire form, including consent.
 export default function MetaConnectionSetup(props: Props) {
+  if ((props.branch.slug === 'rejoice') !== !!props.reconnectRejoice ||
+    (props.reconnectRejoice && props.platform !== 'facebook')) {
+    return <button type="button" onClick={props.onBack}>Account unavailable. Back to connections</button>;
+  }
   return <Fragment key={JSON.stringify([props.branch.id, props.branch.slug, props.platform])}>
     <Setup {...props} />
   </Fragment>;
 }
 
-function Setup({ branch, platform, onBack, onComplete, client }: Props) {
+function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice }: Props) {
   const fixture = !!client;
   const api = client ?? metaConnectionService;
   const target = { branchId: branch.id, platform };
@@ -40,16 +59,22 @@ function Setup({ branch, platform, onBack, onComplete, client }: Props) {
   const binding = options?.bindings.find(row => row.id === selection);
   const pending = useRef<(() => Promise<void>) | null>(null);
   const mounted = useRef(false);
+  const loadOptions = async () => {
+    const data = await api.options(target);
+    return reconnectRejoice ? validateRejoiceOptions(data) : validateMetaOptions(data, platform);
+  };
 
   useEffect(() => {
     mounted.current = true;
     let ignore = false;
     setBusy(true);
     setError('');
-    api.options(target).then(data => {
-      if (!ignore) setOptions(validateMetaOptions(data, platform));
+    loadOptions().then(data => {
+      if (!ignore) setOptions(data);
     }).catch(() => {
-      if (!ignore) setError('Could not load approved Meta apps. Check your owner or admin access and try again.');
+      if (!ignore) setError(reconnectRejoice
+        ? 'Could not confirm the exact Rejoice app and Facebook Page. Check the saved account and administrator access.'
+        : 'Could not load approved Meta apps. Check your owner or admin access and try again.');
     }).finally(() => { if (!ignore) setBusy(false); });
     return () => {
       ignore = true;
@@ -90,7 +115,8 @@ function Setup({ branch, platform, onBack, onComplete, client }: Props) {
       pending.current = null;
       setAttemptId('');
       setConsent(false);
-      const fresh = validateMetaOptions(await api.options(target), platform);
+      if (reconnectRejoice) setOptions(undefined);
+      const fresh = await loadOptions();
       setOptions(fresh);
       if (!confirmMetaIdentity(binding, result, fresh)) {
         setSelection('');
@@ -132,13 +158,15 @@ function Setup({ branch, platform, onBack, onComplete, client }: Props) {
           {fixture ? 'Local rehearsal · Read only' : !instagram && options?.bindings.length === 0 ? 'Meta · Read-only Facebook permissions' : 'Meta · Read only'}
         </p>
         <h2 className="mt-1 break-words text-xl font-black text-slate-900">{branch.name} · {channel}</h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">Use an approved app to verify this account. Each brand and channel needs its own login. Publishing access stays off.</p>
+        <p className="mt-2 text-sm leading-6 text-slate-600">{reconnectRejoice
+          ? 'Renew read-only access to Rejoice, the app. Trellis keeps its saved publishing and Instagram credentials. Stop if Meta asks to remove accounts or expand permissions.'
+          : 'Use an approved app to verify this account. Each brand and channel needs its own login. Publishing access stays off.'}</p>
       </div>
       {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
       {busy && <p role="status" className="text-sm font-semibold">Checking connection…</p>}
       {!busy && !options && <button type="button" className={button} onClick={() => setReload(n => n + 1)}>Try again</button>}
       {options && (options.bindings.length === 0
-        ? !fixture && !instagram
+        ? !fixture && !instagram && !reconnectRejoice
           ? <MetaAdminControls branchId={branch.id} onApproved={() => { setOptions(undefined); setReload(n => n + 1); }} />
           : <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">No approved Page for this branch and channel. Ask an administrator to verify the Page ID and configure the app on the server.
           {branch.slug === 'pera-home' && ' Pera hardware and storytelling require a separate branch from Pera Home.'}</p>
@@ -165,7 +193,9 @@ function Setup({ branch, platform, onBack, onComplete, client }: Props) {
                 <span className="mt-1 block break-words font-mono text-xs">{options.scopes.join(' · ')}</span>
               </p>
               {verified ? <div role="status" className="space-y-3 text-sm font-semibold text-emerald-800">
-                <p><CheckCircle2 size={16} className="mr-2 inline" />{fixture ? 'Fixture identity verified.' : 'Identity verified.'} Publishing remains disabled.</p>
+                <p><CheckCircle2 size={16} className="mr-2 inline" />{reconnectRejoice
+                  ? 'Read-only login verified. Return to Rejoice and choose Check identity to test the renewed login. Publishing access remains untested.'
+                  : fixture ? 'Fixture identity verified. Publishing remains disabled.' : 'Identity verified. Publishing remains disabled.'}</p>
                 <button type="button" className={button} onClick={onComplete}>Done</button>
               </div> : attemptId ? <div className="space-y-3">
                 <p role="status" className="text-sm">{fixture ? 'Simulated login started. Verify the fixture or cancel.' : 'Finish Meta login in the new window. Select only this Page, then return here to verify.'}</p>

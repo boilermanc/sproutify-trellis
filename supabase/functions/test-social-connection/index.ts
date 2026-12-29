@@ -4,7 +4,7 @@ import {
   adminClient, authorizeRead, cors, isUuid, json, matchesCredential,
   metaProfile, providerRead, safeName, type Credential,
 } from "../_shared/social-read.ts";
-import { checkRejoice, rejoicePage } from "./rejoice.ts";
+import { checkRejoice, checkRenewedRejoice, rejoicePage } from "./rejoice.ts";
 
 const platforms = ["instagram", "facebook", "x", "linkedin", "tiktok", "youtube"];
 
@@ -63,8 +63,13 @@ Deno.serve(async (req: Request) => {
     if (error || !matchesCredential(data, branch, platform, account)) {
       return json({ ok: false, error: "No active credential for this account. Check Platform Setup." });
     }
+    const rejoice = platform === "facebook" && data.platform_user_id === rejoicePage;
+    if (rejoice) {
+      const renewed = await checkRenewedRejoice(data);
+      if (renewed) return json(renewed);
+    }
     const username = await probe(data);
-    if (!username && platform === "facebook" && data.platform_user_id === rejoicePage) {
+    if (!username && rejoice) {
       return json(await checkRejoice(data));
     }
     return username ? json({ ok: true, username })

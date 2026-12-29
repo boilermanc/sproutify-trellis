@@ -82,19 +82,23 @@ test('Platform Setup only offers the four intended identities and never initiali
   t.after(() => server.close());
   const { default: Wizard, RejoiceIdentityCheck } = await server.ssrLoadModule('/pages/PlatformSetupWizard.tsx');
   const source = { id: 'source', slug: 'rejoice', is_active: true };
-  const row = { credential_id: 'row', platform: 'facebook', is_connected: true, platform_user_id: '9001' };
+  const row = { credential_id: 'row', platform: 'facebook', is_connected: true, platform_user_id: '887035347819963' };
   const diagnostic = overrides => renderToStaticMarkup(createElement(RejoiceIdentityCheck, {
-    allowed: true, branch: source, platform: 'facebook', rows: [row], ...overrides,
+    allowed: true, branch: source, platform: 'facebook', rows: [row], onReconnect: () => assert.fail('Unexpected reconnect'), ...overrides,
   }));
   assert.match(diagnostic({}), /Check Rejoice Facebook Page identity/);
-  assert.match(diagnostic({ platform: 'instagram', rows: [{ ...row, platform: 'instagram' }] }), /Check Rejoice Instagram account identity/);
+  assert.match(diagnostic({}), /Reconnect Facebook/);
+  assert.doesNotMatch(diagnostic({ rows: [{ ...row, platform_user_id: '9001' }] }), /Reconnect Facebook/);
+  const ig = diagnostic({ platform: 'instagram', rows: [{ ...row, platform: 'instagram' }] });
+  assert.match(ig, /Check Rejoice Instagram account identity/);
+  assert.doesNotMatch(ig, /Reconnect Facebook/);
   for (const denied of [
     { allowed: false }, { branch: { ...source, slug: 'pera' } }, { branch: { ...source, is_active: false } },
     { rows: [] }, { rows: [row, row] }, { platform: 'instagram' },
     ...[{ is_connected: false }, { credential_id: null }, { branch_social_account_id: 'other' }, { platform_user_id: 'missing' }]
       .map(patch => ({ rows: [{ ...row, ...patch }] })),
   ]) assert.equal(diagnostic(denied), '');
-  const slugs = ['frontageiq', '247-morning-brief', 'sweetwater-technology', 'pera', 'pera-home', 'sweetwater-urban-farms', 'rekkrd'];
+  const slugs = ['frontageiq', '247-morning-brief', 'sweetwater-technology', 'pera', 'pera-home', 'sweetwater-urban-farms', 'rekkrd', 'rejoice'];
   const branches = slugs.map(slug => ({ id: slug, name: slug, slug, is_active: true }));
   const render = list => renderToStaticMarkup(createElement(Wizard, { branches: list }));
   const shell = render(branches);
@@ -103,9 +107,30 @@ test('Platform Setup only offers the four intended identities and never initiali
     assert.equal(count, slugs.indexOf(branch.slug) < 4 ? 2 : 0, branch.slug);
   }
   assert.match(render(branches.filter(b => b.slug !== 'pera')), /Pera Home is a separate product/);
-  const { default: Setup } = await server.ssrLoadModule('/components/MetaConnectionSetup.tsx');
+  const { default: Setup, validateRejoiceOptions } = await server.ssrLoadModule('/components/MetaConnectionSetup.tsx');
   const setup = renderToStaticMarkup(createElement(Setup, { branch: branches[0], platform: 'instagram', client: {} }));
   assert.match(setup, /Local rehearsal/);
   assert.match(setup, /frontageiq · Instagram/);
   assert.doesNotMatch(setup, /password|App Secret|Create a New Meta App/);
+
+  await t.test('Rejoice uses a separate Facebook login and never enters generic app administration', () => {
+    const renderSetup = overrides => renderToStaticMarkup(createElement(Setup, {
+      branch: { ...source, name: 'Rejoice' }, platform: 'facebook', reconnectRejoice: true, client: {}, ...overrides,
+    }));
+    assert.match(renderSetup({}), /Trellis keeps its saved publishing and Instagram credentials/);
+    for (const denied of [{ reconnectRejoice: false }, { platform: 'instagram' }, { branch: branches[0] }]) {
+      assert.match(renderSetup(denied), /Account unavailable/);
+    }
+  });
+
+  await t.test('Rejoice requires one exact Facebook identity with unchanged read scopes before and after consent', () => {
+    const exact = { ...binding, pageId: row.platform_user_id, appLabel: 'Rejoice', pageName: 'Rejoice, the app', instagramId: null };
+    const valid = { scopes, bindings: [exact] };
+    assert.deepEqual(validateRejoiceOptions(valid), valid);
+    for (const patch of [
+      { bindings: [] }, { bindings: [exact, { ...exact, id: 'other' }] }, { scopes: [...scopes, 'pages_manage_posts'] },
+      ...[{ pageId: '9001' }, { pageName: 'Other Page' }, { appLabel: 'Other app' }, { instagramId: '9001' }]
+        .map(change => ({ bindings: [{ ...exact, ...change }] })),
+    ]) assert.throws(() => validateRejoiceOptions({ ...valid, ...patch }));
+  });
 });

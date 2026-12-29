@@ -83,6 +83,9 @@ test('Meta administrator controls on a disposable Hub', async t => {
   const controls = await migration('20261229152412_meta_admin');
   await exec(controls);
   await exec(controls);
+  const reconnect = await migration('20261229201344_rejoice_identity_reconnect');
+  await exec(reconnect);
+  await exec(reconnect);
   for (const [i, [slug]] of pages.entries()) {
     await scalar('INSERT INTO branches (id,slug,website_url) VALUES ($1,$2,$3) RETURNING true',
       [id(i + 1), slug, slug === 'pera' ? 'https://hellopera.com/' : 'https://fixture.invalid']);
@@ -258,5 +261,146 @@ test('Meta administrator controls on a disposable Hub', async t => {
     await exec(`INSERT INTO vault.secrets(name,fixture) VALUES ('trellis_rejoice_meta_next',md5(gen_random_uuid()::text))`);
     await state('blocked');
     await denied('adminRotate', confirmation(owner, await status()));
+  });
+
+  await t.test('Rejoice reconnect grants only private, read-only access to its exact Facebook Page', async () => {
+    const actor = { ...owner, branchId: id(6) };
+    const pageId = '887035347819963', igId = '17841478187689724', pageName = 'Rejoice, the app';
+    const target = { ...actor, bindingId: id(41), pageId, instagramId: null };
+    // Keep the previously approved Pages for isolation checks. Model Rejoice's
+    // legacy user-only credential and linked professional account after rotation.
+    await fault(`
+      DELETE FROM vault.secrets WHERE ${slot};
+      UPDATE social_credentials SET legacy_page_token_encrypted=NULL,
+        platform_user_id=CASE WHEN platform='facebook' THEN '${pageId}' ELSE '${igId}' END,
+        platform_metadata=CASE WHEN platform='facebook' THEN '{"page_id":"${pageId}","page_name":"${pageName}"}'::jsonb
+          ELSE '{"page_id":"${pageId}","instagram_business_account_id":"${igId}"}'::jsonb END
+      WHERE branch_id='${actor.branchId}';
+      CREATE TEMP TABLE before_reconnect AS SELECT * FROM social_credentials;
+      CREATE TEMP TABLE prior_bindings AS SELECT * FROM private.meta_bindings;
+    `, async () => {
+      // Each failed call needs its own savepoint so an expected SQLSTATE
+      // doesn't abort the surrounding rollback-only fixture transaction.
+      async function call(action, data, role = 'service_role', claim = role) {
+        assert.ok(['service_role', 'authenticated', 'anon'].includes(role));
+        await exec('SAVEPOINT probe; SET LOCAL ROLE ' + role);
+        try {
+          await scalar("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify({ role: claim })]);
+          const result = action === 'identity'
+            ? await scalar('SELECT public.get_rejoice_identity($1)', [data])
+            : await scalar('SELECT public.meta_oauth_step($1,$2)', [action, data]);
+          await exec('RESET ROLE; RELEASE probe');
+          return result;
+        } catch (error) {
+          await exec('ROLLBACK TO probe; RELEASE probe');
+          throw error;
+        }
+      }
+      // SELECT INTO STRICT raises NO_DATA_FOUND if a receipt or source disappears.
+      const rejected = (...args) => assert.rejects(call(...args), e => ['42501', 'P0001', 'P0002'].includes(e.code));
+      const options = async who => (await call('options', who)).bindings;
+      const identity = () => call('identity', actor.branchId);
+      const inactive = async state => {
+        const result = await identity();
+        assert.ok(result.state === state && Object.keys(result).length === 1);
+      };
+      const unchangedRows = async () => {
+        for (const [table, snapshot] of [
+          ['social_credentials', 'before_reconnect'], ['private.meta_bindings', 'prior_bindings'],
+        ]) {
+          const exclude = table === 'social_credentials' ? '' : `WHERE branch_id <> '${actor.branchId}'`;
+          assert.equal(await scalar(`SELECT NOT EXISTS (
+            SELECT FROM (SELECT * FROM ${table} ${exclude}) c FULL JOIN ${snapshot} b USING(id)
+            WHERE to_jsonb(c) IS DISTINCT FROM to_jsonb(b))`), true);
+        }
+      };
+
+      for (const role of ['anon', 'authenticated']) {
+        await rejected('identity', actor.branchId, role, 'service_role');
+        await rejected('options', actor, role, 'service_role');
+      }
+      await rejected('identity', actor.branchId, 'service_role', 'authenticated');
+      for (const [actorId, sessionId] of [[13,33],[14,34],[11,32],[11,36]]) {
+        await rejected('options', { ...actor, actorId: id(actorId), sessionId: id(sessionId) });
+      }
+      await rejected('begin', { ...target, platform: 'instagram' });
+      await rejected('begin', { ...target, pageId: pages[0][2] });
+      await rejected('begin', { ...target, bindingId: id(42) });
+      await rejected('begin', { ...target, branchId: id(2) });
+      await rejected('sources', actor);
+      await rejected('approve', { ...actor, pageId, pageName, sourceId: id(41), expectedAppId: app });
+      const [initial] = await options({ ...admin, branchId: actor.branchId });
+      assert.ok(initial.id === target.bindingId && initial.pageId === pageId && initial.pageName === pageName
+        && initial.instagramId === null && !initial.connected && initial.expiresAt === null);
+      await inactive('absent');
+      assert.equal(await scalar("SELECT count(*)::int FROM private.meta_bindings WHERE branch_slug='rejoice'"), 0);
+
+      const cancelled = await call('begin', target);
+      await call('cancel', { ...actor, attemptId: cancelled.attemptId });
+      await rejected('callback', { state: cancelled.state, code: crypto.randomUUID() });
+      const login = async () => {
+        const start = await call('begin', target);
+        const attempt = { ...actor, attemptId: start.attemptId };
+        const callback = { state: start.state, code: crypto.randomUUID() };
+        await call('callback', callback);
+        await rejected('callback', callback);
+        await rejected('claim', { ...attempt, sessionId: id(35) });
+        await rejected('claim', { ...attempt, branchId: id(2) });
+        const claim = await call('claim', attempt);
+        assert.ok(claim.code === callback.code && claim.appId === app && claim.pageId === pageId
+          && claim.pageName === pageName && claim.instagramId === null);
+        await rejected('claim', attempt);
+        return attempt;
+      };
+      await call('fail', await login());
+      await inactive('absent');
+      const grant = { ...await login(), pageId, pageName, instagramId: null, pageToken: crypto.randomUUID(),
+        scopes: ['pages_show_list','pages_read_engagement'], expiresAt: new Date(Date.now() + 3_600_000).toISOString() };
+      for (const change of [
+        { pageName: 'Other' }, { pageId: pages[0][2] }, { instagramId: igId }, { branchId: id(2) },
+        { expiresAt: '2000-01-01T00:00:00Z' }, { scopes: [...grant.scopes, 'pages_manage_posts'] },
+      ]) await rejected('commit', { ...grant, ...change });
+      await inactive('absent');
+      assert.ok((await call('commit', grant)).success);
+      await rejected('commit', grant);
+      const active = await identity();
+      assert.ok(active.state === 'active' && active.page_id === pageId && active.access_token === grant.pageToken);
+      assert.deepEqual(Object.keys(active).sort(), ['access_token','page_id','state']);
+      const [verified] = await options(actor);
+      assert.ok(verified.id === initial.id && verified.connected && verified.pageId === pageId);
+      assert.deepEqual(Object.keys(verified).sort(), ['appLabel','connected','expiresAt','id','instagramId','pageId','pageName']);
+      assert.equal(JSON.stringify(verified).includes(grant.pageToken), false);
+      await unchangedRows();
+
+      // A changed source, unapproved Page, or missing rotation receipt must
+      // suppress the grant even if the stored private token has not expired.
+      for (const change of [
+        "DELETE FROM private.meta_admin_audit WHERE action='adminRotate'",
+        "UPDATE social_credentials SET app_secret_encrypted='changed' WHERE platform='instagram'",
+        "UPDATE social_credentials SET app_secret_encrypted='changed' WHERE app_id<>'999' AND platform='facebook'",
+        "UPDATE social_credentials SET is_valid=false WHERE platform='instagram'",
+        "UPDATE social_credentials SET status='expired' WHERE platform='instagram'",
+        "UPDATE social_credentials SET token_expires_at=now() WHERE platform='instagram'",
+        `UPDATE social_credentials SET legacy_page_token_encrypted=access_token_encrypted WHERE id='${id(41)}'`,
+        `UPDATE social_credentials SET shared_credential_id='${id(41)}' WHERE app_id='999'`,
+        "UPDATE social_credentials SET platform_user_id='999' WHERE platform='instagram'",
+        `UPDATE social_credentials SET platform_user_id='${pageId}' WHERE app_id='999'`,
+        `UPDATE social_credentials SET platform_user_id='${igId}' WHERE app_id='999'`,
+        "UPDATE branches SET is_active=false WHERE slug='rejoice'",
+      ]) {
+        await exec('SAVEPOINT drift; ' + change);
+        await rejected('begin', target);
+        await rejected('identity', actor.branchId);
+        await exec('ROLLBACK TO drift; RELEASE drift');
+      }
+      await rejected('identity', id(2));
+      await exec("UPDATE private.meta_bindings SET expires_at=now()-interval '1 minute' WHERE branch_slug='rejoice'");
+      await inactive('expired');
+      assert.equal((await options(actor))[0].connected, false);
+      const bindingId = await scalar("SELECT id FROM private.meta_bindings WHERE branch_slug='rejoice'");
+      await call('revoke', { ...actor, bindingId });
+      await inactive('revoked');
+      await unchangedRows();
+    });
   });
 });

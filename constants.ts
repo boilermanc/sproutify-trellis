@@ -1,5 +1,6 @@
 import META_OAUTH_SQL from './supabase/migrations/20261229140439_meta_oauth.sql?raw';
 import META_ADMIN_SQL from './supabase/migrations/20261229152412_meta_admin.sql?raw';
+import REJOICE_RECONNECT_SQL from './supabase/migrations/20261229201344_rejoice_identity_reconnect.sql?raw';
 import HARDEN_SOCIAL_CREDENTIALS_SQL from './supabase/migrations/20261229140438_harden_social_credentials.sql?raw';
 import SWEETWATER_TRACE_SQL_SCHEMA from './supabase/migrations/20261119165427_sweetwater_trace_clients.sql?raw';
 import NEWSLETTER_SCHEDULER_AUTH_SQL_SCHEMA from './supabase/migrations/20261116151934_newsletter_scheduler_authorization.sql?raw';
@@ -3111,6 +3112,7 @@ ${SWEETWATER_TRACE_SQL_SCHEMA}
 ${HARDEN_SOCIAL_CREDENTIALS_SQL}
 ${META_OAUTH_SQL}
 ${META_ADMIN_SQL}
+${REJOICE_RECONNECT_SQL}
 ${SWEETWATER_CONTACT_SQL_SCHEMA}
 ${TIKTOK_METRICS_SQL_SCHEMA}
 ${SHARED_X_SQL_SCHEMA}
