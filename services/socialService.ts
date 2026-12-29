@@ -126,6 +126,17 @@ export async function canCheckMetaIdentity(): Promise<boolean> {
 const facebookCheckHelp = new Map([
   ['login_required', 'Meta rejected the saved Facebook login. Reconnect Rejoice before continuing.'],
   ['access_unconfirmed', 'Meta could not confirm access to manage the Rejoice Page.'],
+  ['source_unavailable', 'Trellis could not confirm that the saved Rejoice login is eligible for this check.'],
+  ['grant_invalid', 'Meta could not validate the Facebook grant for Rejoice.'],
+  ['app_mismatch', 'Meta did not confirm the Rejoice app ID for this login.'],
+  ['grant_type', 'Meta did not confirm the expected user or Page grant type.'],
+  ['expiry_unknown', 'Meta did not confirm a time limit for this Facebook grant.'],
+  ['grant_expired', 'Meta reported expired Facebook access for Rejoice.'],
+  ['read_scope', 'The Facebook grant lacks a required Page read permission.'],
+  ['page_scope', 'The Facebook permissions do not confirm the exact Rejoice Page.'],
+  ['user_mismatch', 'Meta did not match the grant to the same Facebook user.'],
+  ['page_missing', 'Meta omitted Rejoice from the Pages available to this login.'],
+  ['management_missing', 'Meta listed Rejoice without confirming management rights for this login.'],
   ['identity_mismatch', 'The Facebook identity check did not match the expected Rejoice account.'],
   ['check_unavailable', 'The Rejoice Facebook check is unavailable. Try again later.'],
 ]);
