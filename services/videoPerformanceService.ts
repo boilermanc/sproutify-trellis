@@ -90,6 +90,7 @@ export async function getYouTubePerformance() {
   const [trellis, project] = await Promise.allSettled([getTrellisReleases(), getProjectUploads()]);
   const warnings: string[] = [];
   const byId = new Map<string, VideoPerformanceRow>();
+  const projectRows = new Map<string, VideoPerformanceRow>();
   if (trellis.status === 'fulfilled') {
     for (const row of trellis.value) byId.set(row.youtube_video_id, row);
   } else {
@@ -103,6 +104,18 @@ export async function getYouTubePerformance() {
     for (const upload of project.value.uploads) {
       // A release can also be in the public feed. Keep its sync history and count it once.
       const release = byId.get(upload.youtube_video_id);
+      // Only the combined view can fill gaps from a separate daily release window.
+      projectRows.set(upload.youtube_video_id, {
+        ...upload,
+        pipeline: null,
+        total_views: upload.total_views ?? null,
+        seven_day_views: upload.seven_day_views ?? null,
+        seven_day_watch_minutes: upload.seven_day_watch_minutes ?? null,
+        latest_retention_pct: upload.latest_retention_pct ?? null,
+        likes: upload.likes ?? null,
+        comments: upload.comments ?? null,
+        synced_at: project.value.fetchedAt,
+      });
       byId.set(upload.youtube_video_id, {
         ...upload,
         total_views: upload.total_views ?? release?.total_views ?? null,
@@ -125,7 +138,7 @@ export async function getYouTubePerformance() {
     projectWindow: project.status === 'fulfilled' ? project.value.window : null,
     rows: {
       all,
-      project: all.filter(row => row.project_format),
+      project: Array.from(projectRows.values()).sort(byViews),
       trellis: trellis.status === 'fulfilled' ? trellis.value.sort(byViews) : [],
     },
     warnings,

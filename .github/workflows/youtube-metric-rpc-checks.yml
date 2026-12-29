@@ -12,10 +12,13 @@ on:
       - 'supabase/functions/youtube-analytics/**'
       - 'supabase/functions/_shared/youtube-project.mjs'
       - 'services/youtubeProjectFeed.ts'
+      - 'services/youtubePerformanceInsights.ts'
       - 'services/videoPerformanceService.ts'
       - 'components/YouTubePerformancePanel.tsx'
+      - 'components/YouTubeProjectInsights.tsx'
       - 'components/YouTubeAccountSelector.tsx'
       - 'tests/youtube-performance-browser.mjs'
+      - 'tests/youtube-performance-insights.test.mjs'
       - 'tests/fixtures/youtube-performance.*'
       - '.github/workflows/youtube-metric-rpc-checks.yml'
 
@@ -42,6 +45,7 @@ jobs:
         with:
           node-version: '22'
       - run: node --test --test-concurrency=1 tests/youtube-metric-batches.test.mjs tests/youtube-channel-workflow.test.mjs tests/youtube-account-analytics.test.mjs tests/youtube-oauth-contract.test.mjs tests/youtube-publication-targeting.test.mjs
+      - run: node --experimental-strip-types --test tests/youtube-performance-insights.test.mjs
       - name: Exercise actual RPC, privileges, replay and concurrent conflicts on disposable PostgreSQL
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
