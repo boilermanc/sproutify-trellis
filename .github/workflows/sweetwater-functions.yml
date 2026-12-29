@@ -1,0 +1,38 @@
+name: Sweetwater function checks
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/sweetwater-functions.yml'
+      - 'supabase/functions/sweetwater-ai-visibility/**'
+      - 'supabase/functions/sweetwater-client-access/**'
+      - 'supabase/functions/sweetwater-signalscout/**'
+      - 'tests/sweetwater-client-access.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  sweetwater:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install locked dependencies for Deno's Node type checks
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.5.6
+      - name: Test portal access with a mock client
+        run: node --experimental-strip-types --test tests/sweetwater-client-access.test.mjs
+      - name: Test SignalScout and AI Visibility without external permissions
+        run: >-
+          deno test --no-lock --cached-only --no-prompt
+          supabase/functions/sweetwater-ai-visibility/handler_test.ts
+          supabase/functions/sweetwater-ai-visibility/public-questions.test.ts
+          supabase/functions/sweetwater-signalscout/handler_test.ts

@@ -112,6 +112,18 @@ unavailable source have distinct displays. The browser receives counts and cutof
 timestamps through the authenticated and branch-scoped `business-overview-counts`
 Edge Function.
 
+Three Sweetwater Technology functions live under `supabase/functions/`.
+`sweetwater-client-access` checks staff permission before assigning a portal
+account to a saved project. `sweetwater-signalscout` checks workspace access
+and reserves search quota before querying Places. `sweetwater-ai-visibility`
+handles public audits, receipt recovery and report delivery.
+
+These functions depend on existing portal tables and roles, SignalScout
+access and reservation RPCs, and the AI Visibility audit schema. The source
+recovery does not provision those dependencies. The
+[Sweetwater function checks](.github/workflows/sweetwater-functions.yml)
+use offline fixtures and require no production credentials.
+
 Overview loads signups, enrollments and billing counts once per branch selection,
 date range or refresh. Orders and customer records can finish later. The
 **First-time buyers** estimate uses ATL Urban Farms only. An incomplete order
