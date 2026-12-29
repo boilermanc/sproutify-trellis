@@ -8,7 +8,7 @@ import { Article } from '../src/data/helpContent';
 import { Type } from '@google/genai';
 import { createBackendGemini } from '../services/aiBackend';
 import { SOCIAL_PLATFORM_META, PLATFORM_ICONS, PLATFORM_COLORS, getSocialUrl } from '../utils';
-import { updateSignalStatus, linkProfileToSocial, publishToSocial, publishToFacebook, publishToTikTok, checkConnections } from '../services/socialService';
+import { updateSignalStatus, linkProfileToSocial, publishToSocial, publishToFacebook, TIKTOK_PUBLISHING_DISABLED, checkConnections } from '../services/socialService';
 import { createScheduledPosts } from '../services/scheduledPostService';
 import { uploadSocialMedia, getPublishedPosts, PublishedPost } from '../lib/supabaseService';
 import { runBrandComplianceAudit } from '../services/aiService';
@@ -117,6 +117,15 @@ const toLocalInput = (d: Date): string => {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
+
+type PublishPlatform = 'instagram' | 'facebook';
+
+const hasCalendarCaption = (draft: DraftPost) =>
+  Object.entries(draft.versions).some(([platform, caption]) => platform !== 'tiktok' && caption?.trim());
+
+// Keep copy-only TikTok captions in the editor after scheduling other platforms.
+const keepTikTokDraft = (draft: DraftPost): DraftPost[] =>
+  draft.versions.tiktok?.trim() ? [{ ...draft, id: draft.id + '_tiktok', versions: { tiktok: draft.versions.tiktok } }] : [];
 
 // Default schedule slot: tomorrow at 9:00am local
 const defaultScheduleAt = (): string => {
@@ -303,7 +312,7 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
 
   // Publish Now (Instagram + Facebook) — confirm modal + in-flight tracking.
   // Tracked per (draft, platform) so a draft can publish to each platform separately.
-  const [publishConfirm, setPublishConfirm] = useState<{ draftId: string; platform: 'instagram' | 'facebook' | 'tiktok' } | null>(null);
+  const [publishConfirm, setPublishConfirm] = useState<{ draftId: string; platform: PublishPlatform } | null>(null);
   const [publishingKey, setPublishingKey] = useState<string | null>(null); // `${draftId}_${platform}` while in flight
 
   // Scheduling controls — drafts land on the calendar AND, for Instagram/Facebook,
@@ -749,8 +758,7 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
     const startIso = scheduleAt ? new Date(scheduleAt).toISOString() : new Date(Date.now() + 86400000).toISOString();
     const dates = buildScheduleDates(startIso, recurrence, recurrenceCount);
 
-    // Build the rows that will actually auto-publish. The DB CHECK constraint on
-    // scheduled_social_posts.platform only allows 'instagram' | 'facebook'.
+    // Only Instagram and Facebook can be queued for automatic publishing.
     const rows: NewScheduledPost[] = [];
     const skipReasons: string[] = [];
     const unresolvedBranchDraftIds = new Set<string>();
@@ -775,7 +783,7 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
         if (!caption) return;
 
         if (plat === 'tiktok') {
-          skipReasons.push(`${brandLabel} → TikTok: not queued through Schedule yet — use Publish Now on the draft instead`);
+          skipReasons.push(`${brandLabel} → ${TIKTOK_PUBLISHING_DISABLED} The caption stays in Drafts`);
           return;
         }
         if (plat !== 'instagram' && plat !== 'facebook') {
@@ -816,7 +824,12 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
 
     // Local Content Calendar reflects every draft whose brand resolved, including
     // x/linkedin-only drafts (they still show for planning, they just won't auto-publish).
-    const calendarDrafts = drafts.filter(d => !unresolvedBranchDraftIds.has(d.id));
+    const calendarDrafts = drafts
+      .filter(d => !unresolvedBranchDraftIds.has(d.id) && hasCalendarCaption(d))
+      .map(d => {
+        const { tiktok, ...versions } = d.versions;
+        return { ...d, versions };
+      });
     const newPosts: DraftPost[] = [];
     calendarDrafts.forEach(draft => {
       const root = baseDraftId(draft.id);
@@ -852,7 +865,7 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
     // an unresolved-branch draft stays put so it can be fixed and retried.
     const handledIds = new Set(calendarDrafts.map(d => d.id));
     setInboundQueue(prev => prev.filter(p => !handledIds.has(p.id)));
-    const remaining = activeDrafts.filter(p => !handledIds.has(p.id));
+    const remaining = activeDrafts.flatMap(p => handledIds.has(p.id) ? keepTikTokDraft(p) : [p]);
     setActiveDrafts(remaining);
     if (remaining.length === 0) setWorkflowStatus('idle');
 
@@ -865,9 +878,10 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
         'success'
       );
     }
-    if (calendarDrafts.length > 0) setActiveTab('pipeline');
+    if (calendarDrafts.length > 0 && remaining.length === 0) setActiveTab('pipeline');
   };
 
+  const schedulableDraftCount = activeDrafts.filter(hasCalendarCaption).length;
   const handleQuickApprove = async (draft: DraftPost) => { await scheduleDrafts([draft]); };
   const handleApproveAll = async () => { await scheduleDrafts(activeDrafts); };
 
@@ -994,24 +1008,24 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
     setArchivedPosts(prev => [{ ...draft, status: 'archived' }, ...prev]);
   };
 
-  // ─── Publish Now (Instagram + Facebook + TikTok) ───────────────────
+  // ─── Publish Now (Instagram + Facebook) ───────────────────
   // Only these platforms are wired to live webhooks today.
-  const WIRED_PUBLISH_PLATFORMS: Array<'instagram' | 'facebook' | 'tiktok'> = ['instagram', 'facebook', 'tiktok'];
-  const PLATFORM_LABEL: Record<'instagram' | 'facebook' | 'tiktok', string> = { instagram: 'Instagram', facebook: 'Facebook', tiktok: 'TikTok' };
+  const WIRED_PUBLISH_PLATFORMS: PublishPlatform[] = ['instagram', 'facebook'];
+  const PLATFORM_LABEL: Record<PublishPlatform, string> = { instagram: 'Instagram', facebook: 'Facebook' };
 
   // Has this draft already been published to the given platform?
   const isPlatformPublished = (draft: DraftPost, platform: string) =>
     (draft.publish_results || []).some(r => r.platform === platform && r.success);
 
   // Open the confirmation modal for a (draft, platform). Publish fires in confirmPublish.
-  const requestPublish = (draft: DraftPost, platform: 'instagram' | 'facebook' | 'tiktok') =>
+  const requestPublish = (draft: DraftPost, platform: PublishPlatform) =>
     setPublishConfirm({ draftId: draft.id, platform });
 
   // Record a successful publish. Tracks per-platform: the draft is kept in the
   // active list (with the platform's result recorded) until EVERY wired platform
   // present on the draft has been published — only then is it removed. This lets a
   // draft be published to Instagram and Facebook separately without one blocking the other.
-  const recordPublish = (draft: DraftPost, platform: 'instagram' | 'facebook' | 'tiktok', postId?: string) => {
+  const recordPublish = (draft: DraftPost, platform: PublishPlatform, postId?: string) => {
     const publishedAt = new Date().toISOString();
     const newResult = { platform, success: true, post_id: postId };
     const mergedResults = [
@@ -1023,7 +1037,9 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
     const present = WIRED_PUBLISH_PLATFORMS.filter(p => draft.versions[p]);
     const allDone = present.every(p => mergedResults.some(r => r.platform === p && r.success));
 
-    if (allDone) {
+    if (allDone && draft.versions.tiktok?.trim()) {
+      setActiveDrafts(prev => prev.flatMap(d => d.id === draft.id ? keepTikTokDraft(d) : [d]));
+    } else if (allDone) {
       // Nothing left to publish — remove from the active list (matches single-platform behavior).
       setActiveDrafts(prev => prev.filter(d => d.id !== draft.id));
       if (activeDrafts.length <= 1) setWorkflowStatus('idle');
@@ -1058,6 +1074,7 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
   const confirmPublish = async () => {
     if (!publishConfirm) return;
     const { draftId, platform } = publishConfirm;
+    if (!WIRED_PUBLISH_PLATFORMS.includes(platform)) { setPublishConfirm(null); return; }
     const draft = activeDrafts.find(d => d.id === draftId);
     if (!draft) { setPublishConfirm(null); return; }
 
@@ -1073,18 +1090,15 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
       onNavigate?.('branches');
       return;
     }
-    // Instagram and TikTok require attached media; Facebook also supports caption-only posts.
+    // Instagram requires media. Facebook also supports caption-only posts.
     if (platform === 'instagram' && !mediaUrl) { addToast?.('Instagram requires media to publish.', 'error'); setPublishConfirm(null); return; }
-    if (platform === 'tiktok' && mediaUrls.length === 0) { addToast?.('TikTok requires media to publish — there is no text-only TikTok post.', 'error'); setPublishConfirm(null); return; }
 
     setPublishingKey(`${draftId}_${platform}`);
-    addToast?.(platform === 'tiktok' ? `Publishing to ${label}… this can take up to ~2 minutes.` : `Publishing to ${label}…`, 'info');
+    addToast?.(`Publishing to ${label}…`, 'info');
 
     const mediaType = draft.media_type || (mediaUrls.length > 1 ? 'carousel' : 'image');
     const result = platform === 'instagram'
       ? await publishToSocial(draft.branch_id, caption, mediaUrl!, null, undefined, { media_type: mediaType, media_urls: mediaUrls })
-      : platform === 'tiktok'
-      ? await publishToTikTok(draft.branch_id, caption, mediaUrls, mediaType, null)
       : await publishToFacebook(draft.branch_id, caption, mediaUrl || null, null);
 
     setPublishingKey(null);
@@ -1105,6 +1119,13 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
       return (
         <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-700 text-[10px] font-black uppercase tracking-wider cursor-default">
           <Check size={12} /> Published
+        </span>
+      );
+    }
+    if (platform === 'tiktok') {
+      return (
+        <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-[10px] font-bold text-slate-600">
+          Publishing disabled
         </span>
       );
     }
@@ -1142,18 +1163,16 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
 
     const hasMedia = getDraftMediaUrls(draft).length > 0;
     const publishing = publishingKey === `${draft.id}_${platform}`;
-    const needsMedia = (platform === 'instagram' || platform === 'tiktok') && !hasMedia;
+    const needsMedia = platform === 'instagram' && !hasMedia;
     const disabled = !hasBranch || needsMedia || publishing;
     const reason = !hasBranch
       ? 'Select a brand to publish'
       : needsMedia
-      ? `${platform === 'tiktok' ? 'TikTok' : 'Instagram'} requires media — import it first`
+      ? `Instagram requires media — import it first`
       : platform === 'instagram'
       ? 'Publish this caption + image to Instagram now'
-      : platform === 'tiktok'
-      ? 'Publish this caption + media to TikTok now (private/SELF_ONLY until audit clears)'
       : 'Publish this caption to Facebook now';
-    const activeClass = platform === 'instagram' ? 'bg-pink-600 hover:bg-pink-700' : platform === 'tiktok' ? 'bg-slate-900 hover:bg-slate-800' : 'bg-blue-600 hover:bg-blue-700';
+    const activeClass = platform === 'instagram' ? 'bg-pink-600 hover:bg-pink-700' : 'bg-blue-600 hover:bg-blue-700';
     return (
       <button
         type="button"
@@ -1303,8 +1322,8 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
         const label = PLATFORM_LABEL[platform];
         const brandName = getBranchForDraft(draft)?.name || 'Brand';
         const publishing = publishingKey === `${draft.id}_${platform}`;
-        const iconBg = platform === 'instagram' ? 'bg-pink-50 border-pink-200' : platform === 'tiktok' ? 'bg-slate-100 border-slate-300' : 'bg-blue-50 border-blue-200';
-        const iconColor = platform === 'instagram' ? 'text-pink-500' : platform === 'tiktok' ? 'text-slate-900' : 'text-blue-600';
+        const iconBg = platform === 'instagram' ? 'bg-pink-50 border-pink-200' : 'bg-blue-50 border-blue-200';
+        const iconColor = platform === 'instagram' ? 'text-pink-500' : 'text-blue-600';
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={() => { if (!publishing) setPublishConfirm(null); }} />
@@ -1318,12 +1337,6 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
               <p className="text-sm font-medium text-slate-600 leading-relaxed mb-6">
                 Publish this post to {label} for <strong className="text-slate-900">{brandName}</strong>? It will go live immediately.
               </p>
-              {platform === 'tiktok' && (
-                <p className="flex items-start gap-2 text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5 mb-6">
-                  <AlertTriangle size={14} className="shrink-0 mt-0.5" />
-                  TikTok posts stay private (SELF_ONLY) until the app clears TikTok's audit — this will not be publicly visible yet. Publishing can also take up to ~2 minutes.
-                </p>
-              )}
               <div className="flex gap-3">
                 <button onClick={() => setPublishConfirm(null)} disabled={publishing} className="flex-1 py-3.5 rounded-2xl border-2 border-slate-200 text-slate-600 font-black text-sm uppercase tracking-wider hover:bg-slate-50 transition disabled:opacity-40">Cancel</button>
                 <button onClick={confirmPublish} disabled={publishing} className="flex-1 py-3.5 rounded-2xl bg-slate-900 text-white font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 hover:bg-emerald-600 transition disabled:opacity-60">
@@ -1473,21 +1486,23 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
                         </div>
                       )}
                       <p className="text-[11px] font-bold text-slate-400 flex-1 min-w-[180px]">
-                        {recurrence === 'none'
-                          ? `Schedules ${activeDrafts.length} post${activeDrafts.length > 1 ? 's (one per brand)' : ''} on the calendar.`
-                          : `Creates ${recurrenceCount} ${recurrence} posts per brand (${recurrenceCount * activeDrafts.length} total).`}
+                        {schedulableDraftCount === 0
+                          ? 'Add a caption for another platform to schedule a post.'
+                          : recurrence === 'none'
+                          ? `Schedules ${schedulableDraftCount} post${schedulableDraftCount > 1 ? 's (one per brand)' : ''} on the calendar.`
+                          : `Creates ${recurrenceCount} ${recurrence} posts per brand (${recurrenceCount * schedulableDraftCount} total).`}
                       </p>
                     </div>
                     <div className="flex items-start gap-2 mb-4 px-4 py-3 rounded-2xl bg-slate-50 border border-slate-100">
                       <Info size={14} className="text-slate-400 shrink-0 mt-0.5" />
                       <p className="text-[11px] font-bold text-slate-400">
-                        Instagram and Facebook drafts are queued to publish automatically — the worker checks for due posts roughly every 10 minutes, so the time is approximate to that window. X and LinkedIn aren't connected yet; those stay on the calendar for you to copy manually.
+                        Instagram and Facebook drafts are queued to publish automatically — the worker checks for due posts roughly every 10 minutes, so the time is approximate to that window. X and LinkedIn stay on the calendar for manual posting. TikTok stays in Drafts for copying.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-4">
-                      <button onClick={handleApproveAll} disabled={isScheduling} className="flex-1 min-w-[160px] py-4 sm:py-6 bg-white border-2 border-slate-200 text-slate-800 rounded-[2rem] font-black text-base sm:text-lg flex items-center justify-center gap-3 shadow-sm hover:border-emerald-500 hover:text-emerald-700 transition disabled:opacity-50">
+                      <button onClick={handleApproveAll} disabled={isScheduling || schedulableDraftCount === 0} className="flex-1 min-w-[160px] py-4 sm:py-6 bg-white border-2 border-slate-200 text-slate-800 rounded-[2rem] font-black text-base sm:text-lg flex items-center justify-center gap-3 shadow-sm hover:border-emerald-500 hover:text-emerald-700 transition disabled:opacity-50">
                         {isScheduling ? <Loader2 size={24} className="text-emerald-500 animate-spin" /> : <CalendarDays size={24} className="text-emerald-500" />}
-                        <span>{isScheduling ? 'Scheduling…' : `Schedule All${activeDrafts.length > 1 ? ` (${activeDrafts.length} brands)` : ''}`}</span>
+                        <span>{isScheduling ? 'Scheduling…' : `Schedule All${schedulableDraftCount > 1 ? ` (${schedulableDraftCount} brands)` : ''}`}</span>
                       </button>
                       <button onClick={copyAllBrands} className="flex-1 min-w-[160px] py-4 sm:py-6 bg-slate-900 text-white rounded-[2rem] font-black text-base sm:text-lg flex items-center justify-center gap-3 shadow-2xl hover:bg-emerald-600 transition">
                         {copiedKey === 'all_brands' ? <Check size={24} className="text-emerald-400" /> : <Copy size={24} className="text-emerald-400" />}
@@ -1515,7 +1530,7 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
                             <button onClick={() => copyAllVariants(draft)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-emerald-100 text-slate-500 hover:text-emerald-700 text-[10px] font-black uppercase tracking-wider transition">
                               {copiedKey === `all_${draft.id}` ? <><Check size={12} /> Copied</> : <><Copy size={12} /> Copy brand</>}
                             </button>
-                            <button onClick={() => handleQuickApprove(draft)} disabled={isScheduling} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-emerald-600 text-[10px] font-black uppercase tracking-wider transition disabled:opacity-50">
+                            <button onClick={() => handleQuickApprove(draft)} disabled={isScheduling || !hasCalendarCaption(draft)} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white hover:bg-emerald-600 text-[10px] font-black uppercase tracking-wider transition disabled:opacity-50">
                               {isScheduling ? <Loader2 size={12} className="animate-spin" /> : <CalendarDays size={12} />} Schedule
                             </button>
                           </div>
@@ -1572,11 +1587,8 @@ const SocialHub: React.FC<SocialHubProps> = ({ selectedBranchSlug, profiles, set
                                 {plat === 'instagram' && getDraftMediaUrls(draft).length === 0 && (
                                   <p className="mt-2 text-[10px] font-bold text-amber-600 flex items-center gap-1.5"><AlertTriangle size={11} /> Import media below — Instagram requires it to publish.</p>
                                 )}
-                                {plat === 'tiktok' && getDraftMediaUrls(draft).length === 0 && (
-                                  <p className="mt-2 text-[10px] font-bold text-amber-600 flex items-center gap-1.5"><AlertTriangle size={11} /> Import media below — TikTok requires it to publish, there is no text-only TikTok post.</p>
-                                )}
                                 {plat === 'tiktok' && (
-                                  <p className="mt-2 text-[10px] font-bold text-slate-400 flex items-center gap-1.5"><Info size={11} /> TikTok posts stay private (SELF_ONLY) until the app clears TikTok's audit.</p>
+                                  <p className="mt-2 text-[10px] font-bold text-slate-400 flex items-center gap-1.5"><Info size={11} /> Copy this caption to post manually in TikTok.</p>
                                 )}
                               </div>
                             );

@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabase';
 import { uploadSocialMedia } from '../lib/supabaseService';
 import { ScheduledPost, NewScheduledPost } from '../types';
+import { TIKTOK_PUBLISHING_DISABLED } from './socialService';
 
 // ─── Post Scheduler Service ────────────────────────────────────────
 // "Bring your own creative": upload images designed elsewhere, caption
@@ -48,6 +49,8 @@ export const uploadPostImage = uploadPostMedia;
 // Bulk insert — a week's worth of drops in one go.
 export async function createScheduledPosts(posts: NewScheduledPost[]): Promise<ScheduledPost[]> {
   if (posts.length === 0) return [];
+  // Reject the whole batch so a caller never reports partial success.
+  if (posts.some(post => post.platform === 'tiktok')) throw new Error(TIKTOK_PUBLISHING_DISABLED);
 
   const rows = posts.map(p => ({
     branch_id: p.branch_id,
@@ -107,17 +110,22 @@ export async function updateScheduledPost(
   id: string,
   patch: Partial<Pick<ScheduledPost, 'caption' | 'platform' | 'scheduled_for' | 'status' | 'media_urls'>>,
 ): Promise<ScheduledPost> {
+  if (patch.platform === 'tiktok') throw new Error(TIKTOK_PUBLISHING_DISABLED);
+  // Match the stored platform atomically, including time-only updates and retries.
+  // Existing TikTok rows can still be read and cancelled via cancelScheduledPost.
   const { data, error } = await supabase
     .from('scheduled_social_posts')
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq('id', id)
+    .in('platform', ['instagram', 'facebook'])
     .select()
-    .single();
+    .maybeSingle();
 
   if (error) {
     throw new Error(`Failed to update scheduled post ${id}: ${error.message}`);
   }
 
+  if (!data) throw new Error('Post unavailable for editing. ' + TIKTOK_PUBLISHING_DISABLED);
   return normalizePost(data);
 }
 

@@ -1,23 +1,12 @@
-# Facebook & TikTok Publishing — Follow-Up Checklist
+# Facebook and TikTok publishing
 
-**Built:** 2026-08-01 · Commits `df6f991`, `d7b6341`, `2453eed`
-**Status:** Facebook is ready to test. TikTok is code-complete but blocked on TikTok's developer portal.
+The repository contains workflow exports. Importing, enabling or publishing from a live workflow requires separate authorization. Check the installed workflow and preserve a rollback copy before replacing it.
 
----
-
-## The short version
-
-| Platform | Code | n8n | Can it post today? |
-|---|---|---|---|
-| Instagram | ✅ live | ✅ active | **Yes** — confirmed post `18129824812648287` |
-| Facebook | ✅ live | ⚠️ needs re-import | **Yes, after the 5-minute task below** |
-| TikTok | ✅ live | ⏳ not imported | **No** — private-only until TikTok audits the app |
-
-Facebook had **never published a single post**. `publishToFacebook()`, the S1 cron worker,
-`WEBHOOK_SPECS.facebook_publish`, the DB constraint, and two brands' active credentials all
-pointed at `trellis-facebook-publish` — and no workflow was serving that webhook. TikTok was
-entirely cosmetic: every reference in the codebase was an icon, a label, or a type union that
-merely permitted the string.
+| Platform | Current repository behavior |
+|---|---|
+| Instagram | The existing publisher and scheduling path are unchanged. |
+| Facebook | B4 reads both n8n Page token response formats. See the offline checks below. |
+| TikTok | Publishing is disabled. Keep B5 inactive. Account verification, token refresh and metrics are separate. |
 
 ---
 
@@ -70,70 +59,30 @@ still does this, open n8n → Executions → that run and send me which node wen
 
 ---
 
-## B. TikTok — portal work, then import
+## B. TikTok publishing is disabled
 
-The pipeline is built and deployed. It cannot post publicly until **you** clear two things
-with TikTok that no amount of code can work around. Both are surfaced in the Platform Setup
-wizard so nobody discovers them mid-campaign.
+Do not activate B5, reconnect its old webhook, or send a test post. The export has only a manual trigger. It stops before reading credentials or contacting TikTok. Private visibility and bounded polling on the dormant path are safeguards for future review. An accepted request with an uncertain result requires manual review to avoid duplicate posts.
 
-### Blocker 1 — App audit (forces every post private)
+The scheduler accepts only Instagram and Facebook. Existing TikTok rows should remain untouched. Check pending rows before considering a future rollout. An old queue must never be released automatically.
 
-Until the app passes TikTok's **Content Posting API audit**:
-- Every post is forced to `SELF_ONLY` (private).
-- The posting TikTok account itself must be set to private at the time of posting.
-- Only 5 users may post per 24 hours.
-- A public attempt returns `403 unaudited_client_can_only_post_to_private_accounts`.
+### Account setup for reporting
 
-General app review runs "several days to two weeks." TikTok publishes **no timeline** for the
-posting audit specifically — start it early.
+1. Map each active Trellis branch to the TikTok profile it actually uses. Obtain confirmation from the profile owner. Leave branches without a profile disconnected.
+2. Use a single owner grant per profile. Sproutify Home owns the shared connection for Sproutify Farm. Verify the owner account and preserve the Farm alias. Assign individual videos to only one branch for reporting.
+3. For a reporting-only rollout, review the OAuth request **before** reconnecting accounts. Login Kit supplies `user.info.basic`. Display API supplies `video.list`. The current default OAuth request also includes `video.publish` and `video.upload`. Prepare a read-only authorization path before expanding access. Never infer consent from a stored status alone.
+4. Validate a matching account ID, a known public video and a subsequent metrics sync for each participating profile. See [TikTok metrics](TIKTOK_METRICS.md). Confirm that the separate T1 refresh and T2 metrics schedules are healthy.
 
-The audit also requires UX we don't have yet: an export screen showing the creator's nickname,
-a privacy dropdown with **no** preselected default, comment/duet/stitch toggles that respect
-the creator's own settings, and the Music Usage Confirmation disclosure. A fully headless
-auto-poster will not pass. Budget a Trellis-side approval screen before submitting.
+Both B5 and T1 disable saved manual, successful and failed execution payloads and progress snapshots. Verify those settings separately on any approved n8n import. Neither the repository merge nor frontend deployment installs workflows.
 
-### Blocker 2 — URL ownership verification (blocks photo posts entirely)
+### Future publishing decision
 
-TikTok only fetches media from a domain **verified in its developer portal**. Our media lives
-on `horvjqqifgrzxesuxtfm.supabase.co` — verification needs a DNS TXT record on `supabase.co`,
-which we don't control. That path is permanently closed.
+[TikTok's Content Sharing Guidelines](https://developers.tiktok.com/docs/en/content-sharing-guidelines) exclude internal utilities limited to uploading to accounts managed by the developer or their team from Direct Post eligibility. An audit alone would not resolve that restriction. Keep publishing in TikTok's native tools while assessing an eligible integration. Do not expand OAuth scopes or use private posts as an approval workaround.
 
-**Fix:** serve media from a domain we own. A `media.sproutify.app` Cloudflare Worker (or CNAME)
-in front of Supabase Storage, verified by DNS TXT. Critical detail: it must **return the bytes
-with HTTP 200**, not a 302 redirect — TikTok explicitly rejects redirects.
+For an eligible use case, review the provider's creator consent, visibility selection and media transfer requirements before designing the release. Verify the actual intended profile and creator approval for each post. Keep the lock until a separate release is approved.
 
-- Photos are `PULL_FROM_URL` **only**, so this is mandatory for image/carousel posts.
-- Video could instead use `FILE_UPLOAD`, which needs no domain verification but must chunk the
-  bytes (5–64 MB per chunk). Not built — say the word and I'll add it.
+### Offline checks
 
-### Portal checklist
-- [ ] Create the app at [developers.tiktok.com](https://developers.tiktok.com/)
-- [ ] Add products: **Login Kit** + **Content Posting API**
-- [ ] Request scopes: `user.info.basic`, `video.publish`, `video.upload`
-- [ ] Register redirect URI: `https://horvjqqifgrzxesuxtfm.supabase.co/functions/v1/social-oauth/callback`
-- [ ] Submit for app review
-- [ ] Request the Content Posting audit
-- [ ] Stand up `media.sproutify.app` and verify it by DNS TXT
-
-### Then in Trellis / n8n
-- [ ] Settings → Platform Setup → TikTok → paste **Client Key** / **Client Secret**
-      (TikTok calls it `client_key`, *not* `client_id` — the most common integration bug)
-- [ ] Connect via OAuth
-- [ ] Import `B5-tiktok-publisher-v1.json`, re-attach both credentials, activate
-- [ ] Import `T1-tiktok-token-refresh.json`, confirm its Supabase credential, activate
-
-### ⚠️ T1 is not optional
-TikTok access tokens expire every **24 hours**, and refresh tokens **rotate** — the refresh
-response can carry a *new* refresh token and the old one stops working. Without T1 running,
-TikTok publishing dies every day and the only cure is reconnecting by hand. Nothing else in
-Trellis needs this; Meta tokens are long-lived.
-
-### Also re-import S1
-`S1-scheduled-post-publisher.json` changed: its platform routing was a two-way IF meaning
-*"Instagram vs everything-else → Facebook"*, so a TikTok row would have silently posted to
-Facebook. It's now an explicit three-way Switch, and it honours a publisher's explicit
-`needs_review` reply (TikTok returns that when it stops polling while a post is still
-processing — retrying could double-post).
+Run `node --test tests/tiktok-publishing.test.mjs tests/tiktok-scheduler-lock.test.mjs tests/tiktok-publish-lock.test.mjs` with the project's dependencies installed. Tests use synthetic data only.
 
 ---
 
@@ -176,11 +125,4 @@ order by b.slug, sc.platform;
 select platform, count(*), max(fetched_at)
 from social_post_insights
 group by platform;
-```
-
-Probe a publish webhook without posting anything (a nonexistent brand id fails at the
-credential lookup, so nothing reaches the network):
-
-```bash
-curl -s -X POST https://n8n.sproutify.app/webhook/trellis-facebook-publish -H "Content-Type: application/json" -d '{"branch_id":"00000000-0000-0000-0000-000000000099","caption":"probe"}'
 ```
