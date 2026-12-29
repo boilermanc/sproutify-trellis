@@ -51,6 +51,14 @@ The Rejoice probe discards the temporary Page credential. The login flow refuses
 
 For a coordinated release, verify the active Hub functions and deploy the matching `test-social-connection` and `social-oauth` handlers with their existing gateway settings before releasing the UI. There is no database migration. To roll back, restore the preceding handlers and UI while keeping the approval audit and credentials intact.
 
+### Shared read permissions and expiry
+
+Meta can return multiple targets in the [permission details](https://developers.facebook.com/docs/graph-api/reference/debug_token/) for a single app. The temporary Rejoice check requires explicit read access to Rejoice on both the user and Page proofs when read permissions cover multiple Pages. It still checks the exact Page profile and calls only the Rejoice Page endpoint and the scoped identity endpoints. It discards the temporary credential. Never use that login to establish another brand's connection.
+
+For a new connection, use a separate login for the approved Page. Preserve existing Page selections and add only the intended Page under **Current Pages only**. Review the two read permissions, then the account owner can select **Save** and **Got it**. Return to Trellis and choose **Verify connection**. If Meta omits the exchange lifetime, require a verified, future user token expiry. Respect the earliest verified deadline. Stop if the lifetime is malformed or the user or Page proofs are incomplete.
+
+**Page identity verified once** means the exact identity passed the read check but the grant could not be safely restricted to this connection. Trellis discards the grant and leaves any previous connection unchanged. Never count that result as a new connection. Do not remove other brands or expand permissions to force a retry.
+
 ## Local verification
 
 - Run `npm run dev:autopilot` and open [Autopilot → Meta setup](http://127.0.0.1:4398/?view=autopilot). It renders the same [identity form](../components/MetaConnectionSetup.tsx) as Platform Setup with a loopback client. The mock server stores grants in memory. No Hub login, Meta popup or publishing action occurs.
