@@ -14,7 +14,7 @@ function load(file, imports, globals = {}) {
   }));
   const exports = {};
   vm.runInNewContext(compiled.get(file), {
-    exports, Request, Response, AbortSignal,
+    exports, Request, Response, AbortSignal, URLSearchParams,
     require(name) {
       assert.ok(Object.hasOwn(imports, name), 'Unexpected import ' + name);
       return imports[name];
@@ -42,14 +42,20 @@ function fixture(endpoint, options = {}) {
     from(table) {
       const filters = {};
       return {
-        select() { return this; },
+        select(fields) { if (table === 'social_credentials') assert.equal(fields, 'id'); return this; },
+        is(key, value) { filters[key] = value; return this; },
         eq(key, value) { filters[key] = value; return this; },
         async maybeSingle() {
           if (table === 'trellis_users' && filters.auth_user_id === 'member') {
             return { data: { role: options.role ?? 'admin', id: 'operator', status: options.status ?? 'active' } };
           }
           if (table === 'branches' && filters.is_active && filters.id === branch && options.active !== false) {
+            if (filters.slug && filters.slug !== options.slug) return { data: null };
             return { data: { id: branch } };
+          }
+          if (table === 'social_credentials' && options.row &&
+            Object.entries(filters).every(([key, value]) => options.row[key] === value)) {
+            return { data: { id: options.row.id } };
           }
           if (table === 'trellis_user_branches' && filters.trellis_user_id === 'operator'
             && filters.branch_id === branch && options.assigned) return { data: { id: 'assignment' } };
@@ -79,7 +85,7 @@ function fixture(endpoint, options = {}) {
     async fetch(url, init) {
       reads.push({ url, init });
       if (options.fetchError) throw Error('fixture-provider');
-      return Response.json(options.graph?.(url) ?? {
+      return Response.json(options.graph?.(url, init) ?? {
         id: '9001', name: 'Farm page', followers_count: 4, instagram_business_account: { id: '9002' },
       });
     },
@@ -88,7 +94,11 @@ function fixture(endpoint, options = {}) {
   const auth = load(shared + 'posthog.ts', { 'https://esm.sh/@supabase/supabase-js@2.90.1': sdk }, globals);
   const reporting = load(shared + 'reporting-branch.ts', { './posthog.ts': auth }, globals);
   const helpers = load(shared + 'social-read.ts', { './posthog.ts': auth, './reporting-branch.ts': reporting }, globals);
-  load('supabase/functions/' + endpoint + '/index.ts', { '../_shared/social-read.ts': helpers }, globals);
+  const imports = { '../_shared/social-read.ts': helpers };
+  if (endpoint === 'test-social-connection') {
+    imports['./rejoice.ts'] = load('supabase/functions/test-social-connection/rejoice.ts', imports, globals);
+  }
+  load('supabase/functions/' + endpoint + '/index.ts', imports, globals);
   return {
     rpc, reads,
     async call({ bearer = 'fixture-user', method = 'POST', body = {} } = {}) {
@@ -137,6 +147,107 @@ test('admin identity checks work independently of the Facebook reporting fields'
   }
 });
 
+// Public target identifiers with synthetic actors, Page lists and grant proofs.
+function legacyUser({ row = {}, grant = {}, page = {}, list, owner = {}, slug = 'rejoice',
+  denied, failNetwork, credentials = {}, role } = {}) {
+  const id = '887035347819963', app_id = '2339658906483600', name = 'Rejoice, the app';
+  const primary = 'fixture-provider', resolved = 'fixture-resolved-page';
+  const proof = { is_valid: true, app_id, user_id: '301', expires_at: 0, data_access_expires_at: 4102444800,
+    scopes: ['pages_show_list', 'pages_read_engagement'], granular_scopes: [{ scope: 'pages_read_engagement', target_ids: [id] }] };
+  const user = { ...proof, type: 'USER', ...grant };
+  const target = { ...proof, type: 'PAGE', profile_id: id, ...page };
+  const f = fixture('test-social-connection', {
+    role, slug, credentials: { ...facebook, credential_id: account, platform_user_id: id, platform_metadata: { page_id: id }, ...credentials },
+    row: { id: account, branch_id: branch, app_id, platform: 'facebook', platform_user_id: id, is_valid: true,
+      status: 'active', shared_credential_id: null, branch_social_account_id: null, legacy_page_token_encrypted: null, ...row },
+    graph(url, init) {
+      const auth = init.headers.Authorization;
+      if (url.includes('v21.0')) return { id: user.user_id, name: 'Personal identity' };
+      if (failNetwork) throw Error(resolved);
+      if (denied === true || (denied === 'page' && auth === 'Bearer ' + resolved)) {
+        return { error: { code: 190, message: resolved } };
+      }
+      if (init.method === 'POST') {
+        const batch = JSON.parse(init.body.get('batch'));
+        const subject = batch[0]?.relative_url;
+        const data = subject === 'debug_token?input_token=' + primary ? user :
+          subject === 'debug_token?input_token=' + resolved ? target : null;
+        return [{ code: 200, body: JSON.stringify({ data }) }];
+      }
+      if (url.endsWith('/me?fields=id')) return { id: '301' };
+      if (url.includes('/me/accounts?')) {
+        if (!url.includes('&after=')) return { data: [{ id: '222' }], paging: { next: 'https://untrusted.invalid/', cursors: { after: 'second' } } };
+        return list ?? { data: [{ id, tasks: ['PROFILE_PLUS_FULL_CONTROL'] }] };
+      }
+      if (url.endsWith('/' + id + '?fields=id,name,access_token')) return { id, name, access_token: resolved };
+      if (url.endsWith('/me?fields=id,name') && auth === 'Bearer ' + resolved) return { id, name, ...owner };
+      return { error: { message: resolved } };
+    },
+  });
+  return f;
+}
+
+test('Rejoice accepts an existing developer USER grant only after Page and management proof', async () => {
+  const f = legacyUser();
+  assert.deepEqual(await f.call(), { status: 200, ok: true, username: 'Rejoice, the app' });
+  assert.equal(f.rpc.length, 1);
+  assert.equal(f.reads.length, 8);
+  assert.equal(f.reads.filter(r => r.init.method === 'POST').length, 2);
+  for (const [index, { url, init }] of f.reads.entries()) {
+    assert.equal(new URL(url).origin, 'https://graph.facebook.com');
+    assert.doesNotMatch(url, /fixture-|untrusted|input_token|access_token=/);
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.Authorization, index === 7 ? 'Bearer fixture-resolved-page' : 'Bearer fixture-provider');
+    if (init.method === 'POST') {
+      const batch = JSON.parse(init.body.get('batch'));
+      assert.equal(batch.length, 1);
+      assert.equal(batch[0].method, 'GET');
+      assert.match(batch[0].relative_url, /^debug_token\?input_token=fixture-/);
+    }
+  }
+});
+
+test('wrong app, shared, wrong branch, scoped, or dedicated Page records never use the developer path', async () => {
+  for (const options of [
+    { slug: 'pera' }, { credentials: { credential_id: branch } }, { credentials: { expected_external_account_id: '222' } },
+    ...[{ app_id: '1' }, { is_valid: false }, { branch_id: account }, { legacy_page_token_encrypted: 'dedicated' },
+      { platform: 'instagram' }, { shared_credential_id: branch }, { branch_social_account_id: account }]
+      .map(row => ({ row })),
+  ]) {
+    const f = legacyUser(options);
+    assert.equal((await f.call()).ok, false);
+    assert.ok(f.reads.length <= 1);
+  }
+  const denied = legacyUser({ role: 'operator' });
+  assert.equal((await denied.call()).status, 403);
+  assert.equal(denied.reads.length + denied.rpc.length, 0);
+});
+
+test('legacy Facebook verification stops on any uncertain proof without leaking provider data', async () => {
+  const managed = { id: '887035347819963', tasks: ['MANAGE'] };
+  for (const options of [
+    { grant: { type: 'PAGE' } }, { grant: { user_id: '302' } }, { grant: { app_id: '1' } },
+    { grant: { is_valid: false } }, { grant: { expires_at: 100 } }, { grant: { scopes: ['pages_show_list'] } },
+    { grant: { granular_scopes: [{ scope: 'pages_show_list', target_ids: ['222'] }] } },
+    { list: { data: [managed, managed] } }, { list: { data: [] } },
+    { list: { data: [{ ...managed, tasks: ['CREATE_CONTENT'] }] } },
+    { list: { data: [managed], paging: { next: 'loop', cursors: { after: 'second' } } } },
+    { page: { profile_id: '222' } }, { page: { user_id: '302' } }, { page: { type: 'USER' } },
+    { page: { app_id: '1' } }, { page: { data_access_expires_at: 1 } }, { page: { scopes: [] } },
+    { grant: { data_access_expires_at: 0 } }, { page: { data_access_expires_at: 0 } },
+    { page: { granular_scopes: [{ scope: 'pages_read_engagement', target_ids: [managed.id, '222'] }] } },
+    { grant: { granular_scopes: [{ scope: 'pages_show_list', target_ids: [managed.id, 'bad'] }] } },
+    { owner: { id: '222' } }, { owner: { name: 'Other Page' } }, { denied: true }, { denied: 'page' }, { failNetwork: true },
+  ]) {
+    const result = await legacyUser(options).call();
+    assert.equal(result.ok, false);
+    if (options.denied === true) assert.equal(result.reason, 'login_required');
+    else if (options.failNetwork || options.denied === 'page') assert.equal(result.reason, 'check_unavailable');
+    else assert.match(result.reason, /^(identity_mismatch|access_unconfirmed|check_unavailable)$/);
+    assert.deepEqual(Object.keys(result).sort(), ['ok','reason','status']);
+  }
+});
+
 test('the legacy Meta check control requires an explicit administrator result', async () => {
   for (const [response, expected] of [
     [{ data: true }, true], [{ data: false }, false], [{ data: 'true' }, false],
@@ -153,6 +264,28 @@ test('the legacy Meta check control requires an explicit administrator result', 
     });
     assert.equal(await api.canCheckMetaIdentity(), expected);
     assert.deepEqual(calls, ['is_trellis_admin']);
+  }
+});
+
+test('only fixed Facebook guidance reaches the identity card', async () => {
+  for (const [platform, reason, expected] of [
+    ['facebook', 'login_required', /rejected the saved Facebook login/],
+    ['facebook', 'identity_mismatch', /did not match/],
+    ['facebook', 'check_unavailable', /unavailable/],
+    ['facebook', 'access_unconfirmed', /confirm access/],
+    ['instagram', 'login_required'], ['facebook', 'arbitrary-provider-error'], ['facebook', '__proto__'],
+  ]) {
+    const api = load('services/socialService.ts', {
+      '../lib/supabase': { supabase: { functions: { invoke: async () => ({
+        data: { ok: false, reason, error: 'arbitrary-provider-error', username: 'private-name' },
+      }) } } },
+      '../constants': { WEBHOOK_SPECS: {} },
+    });
+    const result = await api.testConnection(branch, platform);
+    assert.equal(result.ok, false);
+    if (expected) assert.match(result.guidance, expected);
+    else assert.equal(result.guidance, undefined);
+    assert.doesNotMatch(JSON.stringify(result), /arbitrary-provider-error|private-name/);
   }
 });
 

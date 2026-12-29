@@ -122,14 +122,18 @@ export async function canCheckMetaIdentity(): Promise<boolean> {
 }
 
 // ─── 2b. testConnection ─────────────────────────────────────────────
-// Calls the test-social-connection Edge Function, which makes one minimal
-// authenticated API call using the branch's stored token. Returns whether the
-// live connection actually works (not just whether a row exists).
+// Show only fixed guidance. Never render provider diagnostics or credentials.
+const facebookCheckHelp = new Map([
+  ['login_required', 'Meta rejected the saved Facebook login. Reconnect Rejoice before continuing.'],
+  ['access_unconfirmed', 'Meta could not confirm access to manage the Rejoice Page.'],
+  ['identity_mismatch', 'The Facebook identity check did not match the expected Rejoice account.'],
+  ['check_unavailable', 'The Rejoice Facebook check is unavailable. Try again later.'],
+]);
 export async function testConnection(
   branchId: string,
   platform: SocialPlatform,
   branchSocialAccountId?: string,
-): Promise<{ ok: boolean; username?: string; error?: string }> {
+): Promise<{ ok: boolean; username?: string; error?: string; guidance?: string }> {
   if (!branchId || !platform) {
     return { ok: false, error: 'Branch and platform are required' };
   }
@@ -137,6 +141,9 @@ export async function testConnection(
     body: { branch_id: branchId, platform, branch_social_account_id: branchSocialAccountId },
   });
   if (error || data?.ok !== true) {
+    const guidance = !error && platform === 'facebook' && data?.ok === false
+      ? facebookCheckHelp.get(data.reason) : undefined;
+    if (guidance) return { ok: false, guidance };
     return { ok: false, error: 'Could not verify this account. Check access in Platform Setup.' };
   }
   return {

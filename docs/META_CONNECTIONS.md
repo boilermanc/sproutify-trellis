@@ -29,6 +29,8 @@ In **Setup & Admin → Platform Setup**, find **Rejoice**. Active owners and adm
 
 Facebook must identify itself as the saved Page. Instagram must still belong to that Page and match the saved professional profile. These checks request no follower counts, publish nothing and leave credentials unchanged. A successful check does not establish publishing access. Refresh clears the results. Keep new Page approvals paused if either check fails or is unavailable.
 
+Some older Facebook logins stored a user grant. If direct verification fails, the Rejoice check can test that grant only when there is no separate Page credential. Meta must allow token inspection and confirm the user, app, current management access and exact Page. A temporary Page credential must then identify itself as that Page. The check discards it immediately. A failed inspection alone does not establish expiration. Do not disconnect Instagram, reset the app secret, or grant extra permissions to resolve it.
+
 ## Local verification
 
 - Run `npm run dev:autopilot` and open [Autopilot → Meta setup](http://127.0.0.1:4398/?view=autopilot). It renders the same [identity form](../components/MetaConnectionSetup.tsx) as Platform Setup with a loopback client. The mock server stores grants in memory. No Hub login, Meta popup or publishing action occurs.
