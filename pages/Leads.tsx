@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  AlertCircle,
   Calendar,
   Check,
   ChevronDown,
@@ -24,7 +23,7 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { BranchContext, Lead, LeadEmailEligibility, LeadEmailSequenceEnrollment, LeadPipeline, LeadSequenceMode, NewLeadInput, TimelineEntry } from '../types';
+import { BranchContext, BranchInfo, Lead, LeadEmailEligibility, LeadEmailSequenceEnrollment, LeadPipeline, LeadSequenceMode, NewLeadInput, TimelineEntry } from '../types';
 import LeadTimeline, { formatRelativeTime, summarizeTimelineEntry } from '../components/leads/LeadTimeline';
 import LeadActivityModal, { ActivitySubmission, QuickActivityKind } from '../components/leads/LeadActivityModal';
 import LeadEmailModal from '../components/leads/LeadEmailModal';
@@ -52,7 +51,6 @@ import {
   fetchLeadEmailEligibility,
   fetchLatestLeadActivities,
   fetchLeadStageDates,
-  fetchPipelines,
   LeadExistenceStatus,
   logLeadActivity,
   parseLeadPaste,
@@ -64,7 +62,10 @@ import {
   updateLeadStage,
 } from '../leadService';
 
+import LeadSources from '../components/leads/LeadSources';
+
 interface LeadsProps {
+  onInquiryDirtyChange?: (dirty: boolean) => void;
   branchContext: BranchContext;
   addToast: (message: string, type?: 'success' | 'error' | 'info') => void;
 }
@@ -141,12 +142,27 @@ const renderDeepDiveBadge = (status?: LeadResearchStatus) => {
   return <span title="No deep dive yet" className="inline-flex items-center text-slate-400"><Telescope size={12} /></span>;
 };
 
-const Leads: React.FC<LeadsProps> = ({ branchContext, addToast }) => {
-  const [pipelines, setPipelines] = useState<LeadPipeline[]>([]);
-  const [selectedPipelineId, setSelectedPipelineId] = useState('');
+const Leads: React.FC<LeadsProps> = ({ branchContext, addToast, onInquiryDirtyChange }) => {
+  const branches = useMemo(() => branchContext.allBranches.filter(branch =>
+    branch.is_active && branchContext.activeBranchSlugs.includes(branch.slug)
+  ), [branchContext.activeBranchSlugs, branchContext.allBranches]);
+
+  return (
+    <LeadSources key={branches.map(branch => branch.id).join(',')} branches={branches} onDirtyChange={onInquiryDirtyChange}>
+      {(branch, pipeline) => <CrmPipeline key={pipeline.id} activeBranch={branch} selectedPipeline={pipeline} addToast={addToast} />}
+    </LeadSources>
+  );
+};
+
+const CrmPipeline: React.FC<{
+  activeBranch: BranchInfo;
+  selectedPipeline: LeadPipeline;
+  addToast: LeadsProps['addToast'];
+}> = ({ activeBranch, selectedPipeline, addToast }) => {
+  const selectedPipelineId = selectedPipeline.id;
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [loadingPipelines, setLoadingPipelines] = useState(true);
-  const [loadingLeads, setLoadingLeads] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadingLeads, setLoadingLeads] = useState(true);
   const [statusFilter, setStatusFilter] = useState<LeadStatusFilter>('open');
   const [stageFilter, setStageFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -203,56 +219,11 @@ const Leads: React.FC<LeadsProps> = ({ branchContext, addToast }) => {
   const [importing, setImporting] = useState(false);
   const [importSummary, setImportSummary] = useState<{ created: number; skipped: { line: string; reason: string }[] } | null>(null);
 
-  const scopedBranches = useMemo(() => (
-    branchContext.allBranches.filter(branch => branchContext.activeBranchSlugs.includes(branch.slug))
-  ), [branchContext.activeBranchSlugs, branchContext.allBranches]);
-  const activeBranch = scopedBranches[0] || null;
-  const multipleBranchesSelected = scopedBranches.length > 1;
-  const selectedPipeline = pipelines.find(pipeline => pipeline.id === selectedPipelineId) || null;
-
-  useEffect(() => {
-    let cancelled = false;
-    setPipelines([]);
-    setSelectedPipelineId('');
-    setLeads([]);
-    setTimelines({});
-    setStageFilter('all');
-    setSelectedLeadIds(new Set());
-
-    if (!activeBranch) {
-      setLoadingPipelines(false);
-      return () => { cancelled = true; };
-    }
-
-    setLoadingPipelines(true);
-    fetchPipelines(activeBranch.id)
-      .then(data => {
-        if (cancelled) return;
-        setPipelines(data);
-        setSelectedPipelineId(data[0]?.id || '');
-      })
-      .catch(error => {
-        if (cancelled) return;
-        console.error('Failed to load lead pipelines:', error);
-        addToast('Failed to load lead pipelines.', 'error');
-      })
-      .finally(() => { if (!cancelled) setLoadingPipelines(false); });
-
-    return () => { cancelled = true; };
-  }, [activeBranch?.id, addToast]);
-
   const loadLeads = useCallback(async (silent = false) => {
-    if (!activeBranch || !selectedPipeline) {
-      setLeads([]);
-      return;
-    }
-
     if (!silent) setLoadingLeads(true);
     try {
-      const data = await fetchLeads(activeBranch.id, {
-        status: undefined,
-        stage: undefined,
-      });
+      const data = await fetchLeads(activeBranch.id, selectedPipelineId);
+      setLoadFailed(false);
       setLeads(data);
       try {
         setLatestActivities(await fetchLatestLeadActivities(data.map(lead => lead.id)));
@@ -272,12 +243,12 @@ const Leads: React.FC<LeadsProps> = ({ branchContext, addToast }) => {
         console.error('Failed to load deep dive statuses:', researchError);
       }
     } catch (error) {
-      console.error('Failed to load leads:', error);
+      setLoadFailed(true);
       addToast('Failed to load leads.', 'error');
     } finally {
       if (!silent) setLoadingLeads(false);
     }
-  }, [activeBranch, addToast, selectedPipeline]);
+  }, [activeBranch.id, addToast, selectedPipelineId]);
 
   useEffect(() => { void loadLeads(); }, [loadLeads, refreshNonce]);
 
@@ -825,13 +796,8 @@ const Leads: React.FC<LeadsProps> = ({ branchContext, addToast }) => {
             <Target size={27} />
           </div>
           <div>
-            <h1 className="text-3xl font-black   text-white">Leads</h1>
-            <p className="mt-1 text-xs font-bold uppercase tracking-[0.2em] text-slate-400">
-              {selectedPipeline?.name || (loadingPipelines ? 'Loading pipeline…' : 'No active pipeline')}
-            </p>
-            {multipleBranchesSelected && activeBranch && (
-              <p className="mt-1 text-[11px] text-emerald-300/70">Single-branch view · showing {activeBranch.name}, the first selected branch.</p>
-            )}
+            <h2 className="text-2xl font-black text-white">{selectedPipeline.name}</h2>
+            <p className="mt-1 text-sm font-semibold text-slate-400">{activeBranch.name}</p>
           </div>
         </div>
 
@@ -839,19 +805,6 @@ const Leads: React.FC<LeadsProps> = ({ branchContext, addToast }) => {
           {selectedPipeline && <div className="flex rounded-sm border border-white/10 bg-[#10142E] p-1"><button type="button" onClick={() => setViewMode('list')} className={`flex items-center gap-1.5 rounded-sm px-3 py-2 text-[10px] font-black uppercase tracking-wider ${viewMode === 'list' ? 'bg-emerald-400 text-white' : 'text-slate-500 hover:text-white'}`}><List size={14} />List</button><button type="button" onClick={() => setViewMode('board')} className={`flex items-center gap-1.5 rounded-sm px-3 py-2 text-[10px] font-black uppercase tracking-wider ${viewMode === 'board' ? 'bg-emerald-400 text-white' : 'text-slate-500 hover:text-white'}`}><Columns3 size={14} />Board</button></div>}
           <button type="button" onClick={() => setShowEmailOutbox(true)} disabled={!selectedPipeline} className="flex items-center gap-2 rounded-sm border border-emerald-400/20 bg-emerald-400/[0.06] px-4 py-3 text-xs font-black uppercase tracking-wider text-emerald-200 transition hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-40"><MailCheck size={16} />Email Outbox</button>
           <button type="button" onClick={exportFilteredLeads} disabled={!selectedPipeline || filteredLeads.length === 0} className="flex items-center gap-2 rounded-sm border border-white/10 bg-white/5 px-4 py-3 text-xs font-black uppercase tracking-wider text-slate-200 transition hover:border-emerald-400/30 hover:bg-emerald-400/10 disabled:cursor-not-allowed disabled:opacity-40"><Download size={16} />Export CSV</button>
-          {pipelines.length > 0 && (
-            <label className="relative">
-              <span className="sr-only">Pipeline</span>
-              <select
-                value={selectedPipelineId}
-                onChange={event => { setSelectedPipelineId(event.target.value); setStageFilter('all'); setPage(1); }}
-                className="appearance-none rounded-sm border border-white/10 bg-[#10142E] py-3 pl-4 pr-10 text-xs font-bold text-white outline-none transition focus:border-emerald-400/50"
-              >
-                {pipelines.map(pipeline => <option key={pipeline.id} value={pipeline.id}>{pipeline.name}</option>)}
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-3.5 h-4 w-4 text-slate-400" />
-            </label>
-          )}
           <button
             type="button"
             onClick={openImportModal}
@@ -872,21 +825,10 @@ const Leads: React.FC<LeadsProps> = ({ branchContext, addToast }) => {
         </div>
       </div>
 
-      {!activeBranch ? (
-        <div className="rounded-sm border border-dashed border-white/15 bg-[#10142E] px-6 py-16 text-center">
-          <Target className="mx-auto mb-4 text-slate-600" size={36} />
-          <h2 className="text-lg font-black text-white">Select a branch to view leads</h2>
-          <p className="mx-auto mt-2 max-w-lg text-sm text-slate-400">Leads are single-branch scoped. Choose at least one branch from the global branch selector.</p>
-        </div>
-      ) : loadingPipelines ? (
-        <div className="flex items-center justify-center gap-3 rounded-sm border border-white/10 bg-[#10142E] py-20 text-sm text-slate-400">
-          <Loader2 className="animate-spin text-emerald-300" size={20} /> Loading lead pipelines…
-        </div>
-      ) : pipelines.length === 0 ? (
-        <div className="rounded-sm border border-dashed border-amber-400/25 bg-[#10142E] px-6 py-16 text-center">
-          <AlertCircle className="mx-auto mb-4 text-amber-300" size={36} />
-          <h2 className="text-lg font-black text-white">No pipeline configured for {activeBranch.name}</h2>
-          <p className="mx-auto mt-2 max-w-xl text-sm text-slate-400">A lead pipeline must be seeded for this branch before leads can be managed. Pipeline creation is not available in v1.</p>
+      {loadFailed ? (
+        <div role="alert" className="rounded-lg border border-rose-200 bg-white p-6 text-rose-800">
+          Could not load the complete lead list.
+          <button type="button" className="ml-3 underline" disabled={loadingLeads} onClick={() => void loadLeads()}>Try again</button>
         </div>
       ) : (
         <>

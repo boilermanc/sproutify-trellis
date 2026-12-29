@@ -186,6 +186,14 @@ Playwright is installed outside this project. These fixtures intercept external
 requests and cover key status, save failure/retry, cleared replacement keys,
 chat/brief handoff, brand isolation and mobile layout.
 
+## Lead sources
+
+Open **Audience → Leads** or `?view=leads`. The branch picker limits the available sources. When several are selected, switch between pipelines, [Sweetwater Technology inquiries](docs/SWEETWATER_LEADS.md), [SpectIQ website leads](docs/SPECTIQ_INBOUND_LEADS.md) and [FrontageIQ parcel reviews](docs/FRONTAGEIQ.md#parcel-reviews-in-leads). Only the active source loads contacts. A branch without a configured source appears separately. A pipeline lookup error leaves independent inboxes accessible.
+
+The Farm CRM keeps its own import, export, messaging and stages. Each inbox uses its original storage and permissions. No profile import or marketing subscription is involved. Dashboard open-lead counts still refer to CRM pipelines.
+
+Run `npm run test:leads` for the automated checks. For desktop and mobile verification, start `npm run dev -- --host 127.0.0.1 --port 3167` and run `npm run test:lead-sources-browser`. Set `STUDIO_TEST_URL` for another local origin and `PLAYWRIGHT_MODULE` to an installed Playwright entry if needed. The fixture intercepts external requests and uses synthetic contacts. It checks branch isolation, permissions, phone-only leads, pagination, failed requests, unsaved notes and recovery.
+
 ## Content intelligence workflow
 
 ### Trellis Autopilot · local simulation
