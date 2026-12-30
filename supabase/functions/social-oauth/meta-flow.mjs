@@ -1,9 +1,14 @@
-import { facebookRoute, MetaReadVerifiedError, verifyMetaGrant } from './meta-provider.mjs';
+import { facebookRoute, metaScopes, MetaReadVerifiedError, verifyMetaGrant } from './meta-provider.mjs';
+import { handleFacebookPost } from './facebook-post.mjs';
 
 const uuid = value => typeof value === 'string' && /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i.test(value);
 const validState = value => typeof value === 'string' && value.startsWith('meta.') && uuid(value.slice(5));
 const version = 'v24.0';
 const adminActions = new Set(['adminStatus', 'adminApprove']);
+const publishActions = new Map([
+  ['publishOptions', 'options'], ['publishBegin', 'begin'], ['publishFinish', 'finish'],
+  ['publishCancel', 'cancel'], ['publishDisable', 'disable'],
+]);
 const revision = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const readReasons = new Set([
   'read_missing_list', 'read_extra_permissions', 'read_other_targets',
@@ -45,7 +50,9 @@ export function sessionIdFor(request, userId) {
 
 // Only this route handles Meta. Other providers use the existing GET route.
 // No provider diagnostics, stored tokens or raw RPC results leave this boundary.
-export async function handleMetaRequest(req, { appOrigin, redirectUri, authenticate, step, adminStep, verify = verifyMetaGrant }) {
+export async function handleMetaRequest(req, {
+  appOrigin, redirectUri, authenticate, step, adminStep, verify = verifyMetaGrant, dispatch, publishPaused = false,
+}) {
   const url = new URL(req.url);
   const origin = req.headers.get('origin');
   const headers = {
@@ -80,8 +87,14 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
     const actor = await authenticate(req);
     if (!uuid(actor?.actorId) || !uuid(actor?.sessionId) || !['owner','admin'].includes(actor.role)) return reject(403);
     const input = await req.json();
-    const { action, branchId, platform, bindingId, pageId, instagramId, attemptId } = input;
-    const base = { actorId: actor.actorId, sessionId: actor.sessionId, branchId, platform };
+    const { branchId, platform, bindingId, pageId, instagramId, attemptId } = input;
+    const publishing = publishActions.has(input.action);
+    const action = publishActions.get(input.action) ?? input.action;
+    if (action === 'prepareFacebookPost' || action === 'sendFacebookPost') {
+      return await handleFacebookPost(input, actor, { dispatch, publishPaused, json });
+    }
+    const context = { actorId: actor.actorId, sessionId: actor.sessionId, branchId, platform };
+    const base = publishing ? { ...context, publishing: true } : context;
     if (adminActions.has(action)) {
       // The dedicated app is provisioned outside the browser. Operators can
       // only inspect or approve a server-selected Trellis Page.
@@ -101,17 +114,27 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
         canRotate: false });
     }
     const instagram = platform === 'instagram';
-    if (!uuid(branchId) || (platform !== 'facebook' && !(instagram && action === 'options')) ||
-      !['options','begin','finish','cancel'].includes(action)) return reject();
+    if (!uuid(branchId) || (platform !== 'facebook' && !(instagram && !publishing && action === 'options')) ||
+      (!publishing && !['options','begin','finish','cancel'].includes(action))) return reject();
+    const confirm = publishing && (action === 'begin' || action === 'disable');
     const keys = ['action','branchId','platform', ...(action === 'begin' ? ['bindingId','pageId','instagramId']
+      : action === 'disable' ? ['bindingId','pageId']
       : action === 'options' ? [] : ['attemptId'])];
+    if (confirm) {
+      keys.push('confirmed');
+      if (input.confirmed !== true || !uuid(bindingId) || facebookRoute(pageId)?.requiresApproval !== true) return reject();
+    }
     if (Object.keys(input).some(key => !keys.includes(key))) return reject();
-    const scopes = ['pages_show_list', 'pages_read_engagement', ...(instagram ? ['instagram_basic'] : [])];
+    const scopes = metaScopes(platform, publishing);
+    if (action === 'disable') {
+      const result = await step('disable', { ...base, bindingId, pageId, confirmed: true });
+      return result?.success === true ? json({ success: true }) : reject();
+    }
     if (action === 'options') {
       const { bindings } = await step('options', base);
       if (!Array.isArray(bindings) || bindings.length > (instagram ? 0 : 1) ||
         bindings.some(b => !uuid(b.id) || !matchesRoute(b) || b.appLabel !== facebookRoute(b.pageId).appLabel ||
-        b.instagramId !== null || typeof b.connected !== 'boolean' ||
+        (publishing && !facebookRoute(b.pageId).requiresApproval) || b.instagramId !== null || typeof b.connected !== 'boolean' ||
         (b.expiresAt !== null && !Number.isFinite(Date.parse(b.expiresAt))))) return reject();
       return json({ success: true, scopes, bindings: bindings.map(b => ({
         id: b.id, appLabel: b.appLabel, pageId: b.pageId, pageName: b.pageName,
@@ -120,7 +143,7 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
     }
     if (action === 'begin') {
       if (!uuid(bindingId) || !facebookRoute(pageId) || instagramId !== null) return reject();
-      const target = await step('begin', { ...base, bindingId, pageId, instagramId });
+      const target = await step('begin', { ...base, bindingId, pageId, instagramId, ...(publishing && { confirmed: true }) });
       if (!matchesRoute(target) || target.pageId !== pageId || !validState(target.state) || !uuid(target.attemptId)) return reject();
       const auth = new URL('https://www.facebook.com/' + version + '/dialog/oauth');
       auth.search = new URLSearchParams({ client_id: target.appId, redirect_uri: redirectUri,
@@ -141,10 +164,11 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
     try {
       // Claim checks the source revision. Each Trellis destination also
       // requires a current approval. Only Rejoice renews its own legacy Page.
-      if (!matchesRoute(target) || target.instagramId !== null) throw new Error('META_PAGE_MISMATCH');
+      if (!matchesRoute(target) || target.instagramId !== null || (target.publishing ?? false) !== publishing ||
+        (publishing && !facebookRoute(target.pageId).requiresApproval)) throw new Error('META_PAGE_MISMATCH');
       let businessVerified = false;
       if (facebookRoute(target.pageId).requiresApproval !== false) {
-        const approval = await adminStep('adminStatus', base);
+        const approval = await adminStep('adminStatus', context);
         businessVerified = trellisStatus(approval) && approval.state === 'approved' && approval.pageId === target.pageId;
         if (!businessVerified) throw new Error('META_PAGE_MISMATCH');
       }
@@ -164,7 +188,8 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
       const failed = await step('fail', attempt).catch(() => null);
       if (failed?.success !== true) return reject();
       let reason = saving ? 'save_failed' : failureReasons.get(error instanceof Error ? error.message : '') ?? 'unavailable';
-      if (!saving && error instanceof MetaReadVerifiedError) {
+      if (publishing && reason === 'read_verified_not_saved') reason = 'scope_mismatch';
+      if (!saving && !publishing && error instanceof MetaReadVerifiedError) {
         const detail = error.reason;
         if (readReasons.has(detail)) reason = detail;
       }

@@ -23,6 +23,7 @@ const bindingId = crypto.randomUUID(), attemptId = crypto.randomUUID();
 const state = 'meta.' + crypto.randomUUID();
 const binding = { ...identity, id: bindingId, pageName: 'Frontage IQ', appLabel: 'Trellis', connected: false, expiresAt: null };
 const scopes = ['pages_show_list', 'pages_read_engagement'];
+const publishScopes = [...scopes, 'pages_manage_posts'];
 const privateMarker = 'DO-NOT-REFLECT';
 const expiresAt = new Date(Date.now() + 60_000).toISOString();
 
@@ -258,6 +259,132 @@ test('pending, cancellation, and successful finish use distinct protected transi
   for (const [, data] of calls) {
     assert.equal(data.sessionId, actor.sessionId);
     assert.equal(data.branchId, target.branchId);
+  }
+});
+
+test('each approved publishing login has separate status, explicit confirmation, a purpose-bound claim and no dispatch', async () => {
+  for (const route of [{ ...trellis, appLabel: 'Trellis' }, ...dedicated]) {
+    const selected = { ...route, instagramId: null };
+    const own = { pageId: route.pageId, instagramId: null };
+    const transitions = [];
+    const { post, callback } = fixture({
+      step: async (action, data) => {
+        transitions.push([action, data]);
+        if (action === 'options') return { bindings: [{ ...binding, ...selected, hidden: privateMarker }] };
+        if (action === 'begin') return { ...selected, attemptId, state };
+        if (action === 'claim') return { ...selected, publishing: true };
+        return { success: true, hidden: privateMarker };
+      },
+      adminStep: async (action, data) => {
+        assert.equal(action, 'adminStatus');
+        assert.deepEqual(data, { ...target, actorId: actor.actorId, sessionId: actor.sessionId });
+        return { ...approved, ...selected };
+      },
+      verify: async data => {
+        assert.equal(data.publishing, true);
+        assert.equal(data.businessVerified, true);
+        assert.deepEqual(data.scopes, publishScopes);
+        return { ...selected, pageToken: privateMarker, scopes: publishScopes, expiresAt };
+      },
+      dispatch: async () => transitions.push(['unexpected dispatch']),
+    });
+    const options = await (await post('publishOptions')).json();
+    assert.deepEqual(options, { success: true, scopes: publishScopes,
+      bindings: [{ ...binding, ...own, pageName: route.pageName, appLabel: route.appLabel }] });
+    const login = await (await post('publishBegin', { ...own, bindingId, confirmed: true })).json();
+    assert.equal(login.attemptId, attemptId);
+    const url = new URL(login.authorizationUrl);
+    assert.equal(url.origin + url.pathname, 'https://www.facebook.com/v24.0/dialog/oauth');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      client_id: route.appId, redirect_uri: redirectUri, state, scope: publishScopes.join(','), response_type: 'code',
+    });
+    assert.equal((await callback('state=' + state + '&code=fixture&publishing=false')).status, 200);
+    assert.deepEqual(await (await post('publishFinish', { attemptId })).json(), { success: true, ...own });
+    const disable = { bindingId, pageId: route.pageId, confirmed: true };
+    assert.deepEqual(await (await post('publishDisable', disable)).json(), { success: true });
+    assert.deepEqual(transitions.map(([action]) => action), ['options', 'begin', 'callback', 'claim', 'commit', 'disable']);
+    for (const [action, data] of transitions) {
+      if (action === 'callback') {
+        assert.deepEqual(data, { state, code: 'fixture' });
+        continue;
+      }
+      assert.equal(data.publishing, true);
+      assert.equal(data.sessionId, actor.sessionId);
+      assert.equal(data.branchId, target.branchId);
+      if (action === 'begin' || action === 'disable') assert.equal(data.confirmed, true);
+      if (action === 'commit') assert.deepEqual(data.scopes, publishScopes);
+    }
+  }
+});
+
+test('publishing cannot be enabled by client overrides, another platform, Rejoice or incomplete confirmation', async () => {
+  const { post, calls } = fixture();
+  const begin = { ...identity, bindingId, confirmed: true };
+  const disable = { pageId: identity.pageId, bindingId, confirmed: true };
+  for (const override of [{ confirmed: undefined }, { confirmed: 'true' }, { confirmed: false },
+    { platform: 'instagram' }, { pageId: rejoice.pageId }, { pageId: '999' }, { bindingId: null }, { publishing: true }]) {
+    assert.equal((await post('publishBegin', { ...begin, ...override })).status, 400);
+    assert.equal((await post('publishDisable', { ...disable, ...override })).status, 400);
+  }
+  for (const [action, body] of [
+    ['disable', disable], ['begin', begin], ['options', { publishing: true }], ['publishBegin', { ...begin, scopes }],
+    ['publishOptions', { platform: 'instagram' }], ['publishDisable', begin], ['publishCancel', { attemptId, confirmed: true }],
+    ['publishFinish', { attemptId, scopes: publishScopes }], ['finish', { attemptId, publishing: true }],
+  ]) assert.equal((await post(action, body)).status, 400);
+  assert.equal(calls.length, 0);
+  const legacy = fixture({ step: async () => ({ bindings: [{ ...binding, ...rejoice, appLabel: 'Rejoice' }] }) });
+  assert.equal((await legacy.post('publishOptions')).status, 400);
+});
+
+test('publishing attempts cannot cross purpose, identity, app or approval, including a stale read-only claim', async () => {
+  const claimed = { ...trellis, publishing: true };
+  for (const [action, claim, status] of [
+    ['finish', claimed, approved], ['publishFinish', trellis, approved],
+    ['publishFinish', { ...trellis, publishing: 'true' }, approved],
+    ['publishFinish', { ...rejoice, publishing: true }, approved],
+    ['publishFinish', { ...claimed, appId: dedicated[1].appId }, approved],
+    ['publishFinish', claimed, { ...approved, ...dedicated[0] }],
+    ['publishFinish', claimed, { ...approved, state: 'ready' }],
+  ]) {
+    const actions = [];
+    const { post } = fixture({
+      step: async (name, data) => {
+        actions.push([name, data.publishing]);
+        return name === 'claim' ? claim : { success: true };
+      },
+      adminStep: async () => status,
+      verify: async () => actions.push(['unexpected verification']),
+    });
+    const result = await post(action, { attemptId });
+    assert.deepEqual(await result.json(), { success: false, terminal: true, reason: 'identity_mismatch' });
+    const purpose = action === 'publishFinish' ? true : undefined;
+    assert.deepEqual(actions, [['claim', purpose], ['fail', purpose]]);
+  }
+});
+
+test('pending and cancelled publishing requests stay separate and read-only or broad results never commit', async () => {
+  const waiting = fixture({ step: async (action, data) => {
+    assert.equal(data.publishing, true);
+    return action === 'claim' ? { pending: true } : { success: action === 'cancel' };
+  } });
+  assert.equal((await waiting.post('publishFinish', { attemptId })).status, 409);
+  assert.deepEqual(await (await waiting.post('publishCancel', { attemptId })).json(), { success: true });
+  for (const result of [scopes, [...publishScopes, 'business_management'], null]) {
+    const actions = [];
+    const { post } = fixture({
+      step: async name => {
+        actions.push(name);
+        return name === 'claim' ? { ...trellis, publishing: true } : { success: true };
+      },
+      verify: async () => {
+        if (!result) throw new MetaReadVerifiedError({ extraPermissions: true });
+        return { ...trellis, pageToken: privateMarker, scopes: result, expiresAt };
+      },
+    });
+    const failure = await post('publishFinish', { attemptId });
+    assert.equal(failure.status, 400);
+    assert.deepEqual(await failure.json(), { success: false, terminal: true, reason: result ? 'unavailable' : 'scope_mismatch' });
+    assert.deepEqual(actions, ['claim', 'fail']);
   }
 });
 

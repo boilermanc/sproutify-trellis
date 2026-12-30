@@ -1,11 +1,13 @@
-// Identity verification only. The caller supplies the approved target from
-// server-side state, never an arbitrary Page selected by the callback.
+// Verify grants only. The caller supplies the purpose and approved target
+// from server-side state, never an arbitrary Page selected by the callback.
 const numeric = value => typeof value === 'string' && /^[1-9]\d{0,29}$/.test(value);
 const opaque = value => typeof value === 'string' && /^[\x21-\x7e]+$/.test(value);
 // Meta publishes both classic and new Page Experience task names.
 const management = new Set(['MANAGE', 'PROFILE_PLUS_MANAGE', 'PROFILE_PLUS_FULL_CONTROL']);
+const creation = new Set(['CREATE_CONTENT', 'PROFILE_PLUS_CREATE_CONTENT', 'PROFILE_PLUS_FULL_CONTROL']);
 const validTasks = tasks => Array.isArray(tasks) && tasks.every(task => typeof task === 'string' && task.trim());
-const canManage = tasks => validTasks(tasks) && tasks.some(task => management.has(task));
+const authorized = (tasks, publishing) => validTasks(tasks) && tasks.some(task => management.has(task))
+  && (!publishing || tasks.some(task => creation.has(task)));
 
 // Public identity pins from docs/META_CONNECTIONS.md. Rejoice can renew
 // only its own Page. The four business Pages require their Trellis audit.
@@ -22,6 +24,11 @@ const reservedApps = new Set([...directPages.values()].map(route => route.appId)
 export function facebookRoute(pageId) {
   const route = directPages.get(pageId);
   return route ? { ...route } : null;
+}
+
+export function metaScopes(platform, publishing) {
+  return ['pages_show_list', 'pages_read_engagement', ...(platform === 'instagram' ? ['instagram_basic'] : []),
+    ...(publishing ? ['pages_manage_posts'] : [])];
 }
 
 function requireGrant(condition, code) {
@@ -46,7 +53,7 @@ export class MetaReadVerifiedError extends Error {
 const seconds = (value, pinned) => pinned && typeof value === 'string' && /^[1-9]\d*$/.test(value) ? Number(value) : value;
 const timestamp = value => Number.isSafeInteger(value) && value >= 0 && value <= 8640000000000;
 
-function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pinned) {
+function checkProof(data, { appId, pageId, instagramId, scopes, publishing }, type, now, pinned) {
   const page = type === 'PAGE';
   requireGrant(data?.is_valid === true && !data.error && !data.errors && data.app_id === appId &&
     data.type === type && numeric(data.user_id) && (!page || data.profile_id === pageId), 'META_TOKEN_MISMATCH');
@@ -56,7 +63,7 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
 
   // A dedicated app must have a narrow temporary login before any account
   // or Page lookup. Only the server's Page mapping selects this policy.
-  const singlePageUser = !page && directPages.get(pageId)?.singlePage === true;
+  const singlePageUser = !page && (publishing || directPages.get(pageId)?.singlePage === true);
   const allowed = scope => scopes.includes(scope) || scope === 'public_profile';
   const validScope = scope => typeof scope === 'string' && scope && scope === scope.trim();
   requireGrant(Array.isArray(data.scopes) && data.scopes.every(validScope), 'META_SCOPE_MISMATCH');
@@ -65,11 +72,12 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
   const issues = { missingList: page && !complete, extraPermissions: page && !data.scopes.every(allowed),
     otherTargets: false };
   let storable = page && complete && !issues.extraPermissions;
-  requireGrant(page ? storable || (pinned && data.scopes.includes('pages_read_engagement')) : complete,
+  requireGrant(page ? storable || (!publishing && pinned && data.scopes.includes('pages_read_engagement')) : complete,
     'META_SCOPE_MISMATCH');
   const granular = data.granular_scopes === undefined ? [] : data.granular_scopes;
   requireGrant(Array.isArray(granular), 'META_SCOPE_MISMATCH');
   let targetedRead = false;
+  let targetedWrite = false;
   for (const permission of granular) {
     requireGrant(validScope(permission?.scope), 'META_SCOPE_MISMATCH');
     if (singlePageUser) requireGrant(allowed(permission.scope), 'META_SCOPE_MISMATCH');
@@ -79,6 +87,9 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
     }
     // An incidental public_profile entry on the login can identify the
     // operator. Only its Page permissions have Page targets.
+    if (publishing && ['pages_read_engagement', 'pages_manage_posts'].includes(permission.scope)) {
+      requireGrant(Array.isArray(permission.target_ids) && permission.target_ids.length === 1, 'META_SCOPE_MISMATCH');
+    }
     if (permission.target_ids === undefined || (!page && !scopes.includes(permission.scope))) continue;
     const target = permission.scope === 'instagram_basic' ? instagramId : pageId;
     requireGrant(Array.isArray(permission.target_ids), 'META_SCOPE_MISMATCH');
@@ -91,7 +102,11 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
       issues.otherTargets = true;
     }
     if (permission.scope === 'pages_read_engagement') targetedRead = true;
+    if (permission.scope === 'pages_manage_posts') targetedWrite = true;
   }
+  // No partial or one-time write verification. This also applies to the
+  // temporary Frontage IQ login before any managed Page can be looked up.
+  if (publishing) requireGrant(targetedRead && targetedWrite && (!page || storable), 'META_SCOPE_MISMATCH');
   if (page) requireGrant(pinned ? targetedRead : storable, 'META_SCOPE_MISMATCH');
   return { userId: data.user_id, expiry: Math.min(...expiry.filter(t => t > 0)),
     targetedRead, storable, issues };
@@ -100,7 +115,9 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
 export async function verifyMetaGrant(input, fetchImpl = fetch) {
   const { appId, appSecret, code, redirectUri, platform, pageId, pageName, instagramId, scopes, version } = input;
   const instagram = platform === 'instagram';
-  const required = ['pages_show_list', 'pages_read_engagement', ...(instagram ? ['instagram_basic'] : [])];
+  const publishing = input.publishing === true;
+  const required = metaScopes(platform, publishing);
+  requireGrant(input.publishing === undefined || typeof input.publishing === 'boolean', 'META_INVALID_TARGET');
   requireGrant((instagram || platform === 'facebook') && version === 'v24.0' && numeric(appId) &&
     opaque(appSecret) && opaque(code) && typeof redirectUri === 'string' && redirectUri.startsWith('https://') &&
     numeric(pageId) && typeof pageName === 'string' && pageName.trim() &&
@@ -115,6 +132,7 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   // A reserved app or Page cannot fall through to generic listed-Page
   // validation, even if the operator controls both Pages.
   if (route || reservedApps.has(appId)) requireGrant(pinned, 'META_INVALID_TARGET');
+  if (publishing) requireGrant(pinned && route.requiresApproval === true, 'META_INVALID_TARGET');
 
   const graph = 'https://graph.facebook.com/' + version + '/';
   const signal = AbortSignal.timeout(20000);
@@ -184,7 +202,7 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
         continue;
       }
       requireGrant(!match && isTarget(row), 'META_PAGE_MISMATCH');
-      requireGrant(canManage(row.tasks), 'META_PAGE_ACCESS_REQUIRED');
+      requireGrant(authorized(row.tasks, publishing), 'META_PAGE_ACCESS_REQUIRED');
       match = row;
     }
     if (list.paging === undefined) break;
@@ -204,6 +222,8 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
 
   // A business-owned Page can be absent from an otherwise complete list.
   // Never treat a listed mismatch, task denial or failed scan as absence.
+  // For publishing, checkProof also requires an exact write target on
+  // both grants, and pinned requires the current business approval.
   if (!match) requireGrant(pinned && login.targetedRead, 'META_PAGE_MISSING');
   if (pinned) requireGrant(login.targetedRead, 'META_SCOPE_MISMATCH');
   requireGrant(loginEnd > Date.now() / 1000, 'META_EXPIRED');
@@ -213,13 +233,13 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   }, user);
   requireGrant(isTarget(page) && opaque(page.access_token) &&
     page.access_token !== user, 'META_PAGE_MISMATCH');
-  if (pinned && page.tasks !== undefined) requireGrant(canManage(page.tasks), 'META_PAGE_ACCESS_REQUIRED');
+  if (pinned && page.tasks !== undefined) requireGrant(authorized(page.tasks, publishing), 'META_PAGE_ACCESS_REQUIRED');
   const pageToken = page.access_token;
   const grant = await inspect(pageToken, 'PAGE');
   requireGrant(grant.userId === login.userId, 'META_TOKEN_MISMATCH');
   const owner = await request('me', { fields: 'id,name' }, pageToken);
   requireGrant(isTarget(owner), 'META_PAGE_MISMATCH');
-  if (pinned && owner.tasks !== undefined) requireGrant(canManage(owner.tasks), 'META_PAGE_ACCESS_REQUIRED');
+  if (pinned && owner.tasks !== undefined) requireGrant(authorized(owner.tasks, publishing), 'META_PAGE_ACCESS_REQUIRED');
 
   let username = '';
   if (instagram) {

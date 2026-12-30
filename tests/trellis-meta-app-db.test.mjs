@@ -1,11 +1,13 @@
 // In-memory Hub and Vault only. All credentials, sessions and grants are synthetic.
 // The application and Page IDs are the same public routing constants as production.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { handleMetaRequest } from '../supabase/functions/social-oauth/meta-flow.mjs';
+import { handleFacebookPost } from '../supabase/functions/social-oauth/facebook-post.mjs';
 
 const require = createRequire(process.env.PGLITE_MODULE
   ? resolve(process.env.PGLITE_MODULE, 'package.json') : import.meta.url);
@@ -81,19 +83,21 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
   const stamp = '20261230125600_trellis_meta_app';
   const briefStamp = '20261230143854_trellis_morning_brief';
   const dedicatedStamp = '20261230150519_trellis_sweetwater_pera';
+  const publishingStamp = '20261230160303_trellis_facebook_publishing';
   // Historical deployments run each migration. The Schema Engine replays only
   // the current Meta block, whose last stamp supersedes the two-app constraint.
   const imports = new Map([...schema.matchAll(/import (\w+) from '\.\/supabase\/migrations\/(\w+)\.sql\?raw'/g)]
     .map(([, name, file]) => [name, file]));
-  const metaBlock = schema.match(/\$\{HARDEN_SOCIAL_CREDENTIALS_SQL\}[\s\S]*?\$\{TRELLIS_SWEETWATER_PERA_SQL\}/)?.[0];
+  const metaBlock = schema.match(/\$\{HARDEN_SOCIAL_CREDENTIALS_SQL\}[\s\S]*?\$\{TRELLIS_FACEBOOK_PUBLISHING_SQL\}/)?.[0];
   assert.ok(metaBlock && !schema.includes('TRELLIS_MORNING_BRIEF_SQL'));
   const master = [...metaBlock.matchAll(/\$\{(\w+)\}/g)].map(([, name]) => imports.get(name));
   assert.deepEqual(master, [
     '20261229140438_harden_social_credentials', '20261229140439_meta_oauth',
-    '20261229152412_meta_admin', '20261229201344_rejoice_identity_reconnect', stamp, dedicatedStamp,
+    '20261229152412_meta_admin', '20261229201344_rejoice_identity_reconnect', stamp, dedicatedStamp, publishingStamp,
   ]);
   await exec(await read('./meta-credentials-local.sql'));
   await exec(schema.match(/CREATE TABLE IF NOT EXISTS social_credentials \([\s\S]+?\n\);/i)[0]);
+  await exec(schema.match(/CREATE TABLE IF NOT EXISTS scheduled_social_posts \([\s\S]+?\n\);/i)[0]);
   await exec('ALTER TABLE social_credentials ADD COLUMN shared_credential_id uuid REFERENCES social_credentials(id)');
   for (const name of [
     '20260812172928_add_branch_social_accounts',
@@ -419,7 +423,8 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
       for (const [snapshot, table] of [
         ['before_receipts', 'private.trellis_meta_page_approvals'],
         ['before_logins', 'private.meta_attempts'],
-      ]) assert.ok(await scalar(`SELECT NOT EXISTS (TABLE ${snapshot} EXCEPT TABLE ${table})`));
+      ]) assert.ok(await scalar(`SELECT NOT EXISTS (SELECT FROM ${snapshot} s WHERE NOT EXISTS
+        (SELECT FROM ${table} c WHERE to_jsonb(c) @> to_jsonb(s)))`));
       assert.ok(await scalar(`SELECT NOT EXISTS (SELECT * FROM before_pilot WHERE id <> $1 AND
           (page_token_encrypted IS NOT NULL OR revoked_at IS NOT NULL) EXCEPT TABLE private.meta_bindings)`,
         [former.bindingId]));
@@ -614,6 +619,9 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
 
     await t.test('replaying the current master Meta block twice preserves all four independent grants', async () => {
       await exec('CREATE TEMP TABLE all_grants AS TABLE private.meta_bindings');
+      await exec(await migration(publishingStamp));
+      assert.equal(await scalar('SELECT count(*)::int FROM private.meta_publish_grants'), 0);
+      assert.ok(await scalar("SELECT bool_and(purpose='read') FROM private.meta_attempts"));
       for (let pass = 0; pass < 2; pass++) {
         for (const file of master) await exec(await migration(file));
         for (const [i, route] of apps.entries()) {
@@ -623,7 +631,8 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
       }
       for (const [prior, current] of [
         ['all_grants', 'meta_bindings'], ['prior_receipts', 'trellis_meta_page_approvals'], ['prior_attempts', 'meta_attempts'],
-      ]) assert.ok(await scalar(`SELECT NOT EXISTS (TABLE ${prior} EXCEPT TABLE private.${current})`));
+      ]) assert.ok(await scalar(`SELECT NOT EXISTS (SELECT FROM ${prior} s WHERE NOT EXISTS
+        (SELECT FROM private.${current} c WHERE to_jsonb(c) @> to_jsonb(s)))`));
       assert.ok(await scalar(`SELECT NOT EXISTS (SELECT * FROM prior_routes WHERE page_token_encrypted IS NOT NULL
         EXCEPT TABLE private.meta_bindings)`));
       // Swapping the two names cannot transfer either authorization.
@@ -645,6 +654,10 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
       FROM private.meta_bindings WHERE app_secret_id IS NOT NULL AND revoked_at IS NULL`));
     assert.ok(await scalar('SELECT NOT EXISTS(SELECT FROM private.meta_attempts WHERE code_encrypted IS NOT NULL)'));
     assert.equal(await reads(), 6);
+    await unchanged();
+    await t.test('publishing requires separate Page consent and one approved dispatch', async t => {
+      await exercisePublishing(t, { targets, appSecrets, master, rpc, step, options, denied, scalar, exec, fault, reads });
+    });
     await unchanged();
     await step('revoke', { ...owner, bindingId: targets[0].bindingId });
     await denied(approve(first));
@@ -671,3 +684,290 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
   });
   await exec('ROLLBACK');
 });
+
+// Reuse the upgraded Hub, including all four real read state machines. These
+// probes stop at the service boundary. No provider or scheduler is invoked.
+async function exercisePublishing(t, { targets, appSecrets, master, rpc, step, options, denied, scalar, exec, fault, reads }) {
+  const dispatch = rpc('trellis_facebook_dispatch');
+  const publishScopes = [...scopes, 'pages_manage_posts'];
+  const publish = i => ({ ...actorFor(i), publishing: true });
+  const begin = i => ({ ...targets[i], publishing: true, confirmed: true });
+  const details = i => ({
+    ...actorFor(i), bindingId: targets[i].bindingId, pageId: targets[i].pageId,
+    caption: 'Synthetic review for ' + pages[i][1], imageUrl: null,
+  });
+  const disable = i => ({ ...publish(i), bindingId: targets[i].bindingId, pageId: targets[i].pageId, confirmed: true });
+  const history = () => scalar('SELECT count(*)::int FROM scheduled_social_posts');
+  const connected = async i => (await options(publish(i)))[0]?.connected === true;
+  const tokens = targets.map(() => crypto.randomUUID());
+  const activeReads = async () => {
+    assert.ok(await scalar('SELECT NOT EXISTS (TABLE all_grants EXCEPT TABLE private.meta_bindings)'));
+    for (const [i, target] of targets.entries()) {
+      const [binding] = await options(actorFor(i));
+      assert.ok(binding.connected && binding.id === target.bindingId);
+    }
+  };
+  const wrongActor = { actorId: id(13), sessionId: id(33) };
+  const disabled = { actorId: id(14), sessionId: id(34) };
+  await t.test('read access confers no publish authority, queue entry or browser rights', async () => {
+    const before = await reads();
+    for (const role of ['anon', 'authenticated']) {
+      for (const table of ['private.meta_publish_grants', 'private.meta_facebook_dispatches']) {
+        assert.equal(await scalar("SELECT has_table_privilege($1,$2,'SELECT,INSERT,UPDATE,DELETE')", [role, table]), false);
+      }
+      await denied(step('begin', begin(0), role, 'service_role'));
+      await denied(dispatch('prepare', details(0), role, 'service_role'));
+    }
+    assert.equal(await scalar(`SELECT has_function_privilege('service_role',
+      'private.trellis_publish_grant(uuid,uuid,text)','EXECUTE')`), false);
+    await denied(step('begin', begin(0), 'service_role', 'authenticated'));
+    for (const patch of [
+      wrongActor, disabled, { sessionId: id(36) }, { sessionId: admin.sessionId }, { branchId: id(5) },
+      { branchId: rejoice.branchId }, { bindingId: targets[1].bindingId }, { pageId: targets[1].pageId },
+      { confirmed: false }, { confirmed: undefined }, { platform: 'instagram' },
+    ]) await denied(step('begin', { ...begin(0), ...patch }));
+    for (const i of targets.keys()) {
+      const [b] = await options(publish(i));
+      assert.ok(b.id === targets[i].bindingId && !b.connected && b.expiresAt === null);
+      await denied(dispatch('prepare', details(i)));
+    }
+    await fault(`UPDATE private.meta_bindings SET expires_at=now()-interval '1 minute'
+      WHERE id='${targets[0].bindingId}'`, async () => {
+      assert.deepEqual(await options(publish(0)), []);
+      await denied(step('begin', begin(0)));
+    });
+    assert.equal(await history(), 0);
+    assert.equal(await reads(), before);
+  });
+
+  await t.test('OAuth attempts, claims and grants are purpose-specific, single-use and bound to current read access', async () => {
+    const read = await step('begin', targets[0]);
+    const readAttempt = { ...owner, attemptId: read.attemptId };
+    await step('callback', { state: read.state, code: crypto.randomUUID() });
+    await denied(step('claim', { ...readAttempt, publishing: true }));
+    await step('cancel', readAttempt);
+    for (const i of targets.keys()) {
+      const start = await step('begin', begin(i));
+      const input = { ...publish(i), attemptId: start.attemptId };
+      const wrongPurpose = { ...actorFor(i), attemptId: start.attemptId };
+      const callback = { state: start.state, code: crypto.randomUUID() };
+      assert.equal(start.appId, apps[i].appId);
+      assert.deepEqual(await step('claim', input), { pending: true });
+      await step('callback', callback);
+      await denied(step('callback', callback));
+      const before = await reads();
+      for (const action of ['claim', 'cancel', 'fail']) await denied(step(action, wrongPurpose));
+      await denied(step('claim', { ...input, branchId: targets[(i + 1) % 4].branchId }));
+      await fault(`UPDATE private.meta_bindings SET page_token_encrypted=gen_random_bytes(32)
+        WHERE id='${targets[i].bindingId}'`, () => denied(step('claim', input)));
+      assert.equal(await reads(), before);
+      const claim = await step('claim', input);
+      assert.ok(claim.publishing && claim.code === callback.code && claim.appSecret === appSecrets[i]
+        && claim.appId === apps[i].appId && claim.pageId === targets[i].pageId);
+      await denied(step('claim', input));
+      const grant = { ...grantFor(input, claim), pageToken: tokens[i], scopes: publishScopes };
+      for (const patch of [
+        { publishing: undefined, scopes }, { scopes }, { scopes: [...publishScopes, 'business_management'] },
+        { pageId: targets[(i+1)%4].pageId }, { expiresAt: '2000-01-01T00:00:00Z' },
+      ]) await denied(step('commit', { ...grant, ...patch }));
+      await fault(`UPDATE vault.secrets SET updated_at=updated_at+interval '1 second' WHERE id='${id(50+i)}'`,
+        () => denied(step('commit', grant)));
+      await denied(dispatch('prepare', details(i)));
+      assert.deepEqual(await step('commit', grant), { success: true });
+      await denied(step('commit', grant));
+      assert.ok(await connected(i));
+      assert.ok(await scalar(`SELECT pgp_sym_decrypt(page_token_encrypted,get_encryption_key())=$2
+        FROM private.meta_publish_grants WHERE binding_id=$1 AND revoked_at IS NULL`, [targets[i].bindingId,tokens[i]]));
+    }
+    for (const file of master) await exec(await migration(file));
+    await activeReads();
+    for (const i of targets.keys()) assert.ok(await connected(i));
+    assert.equal(await history(), 0);
+  });
+
+  const digest = createHash('sha256').update('test').digest('hex');
+  const image = (i, extension = 'jpg') => 'https://horvjqqifgrzxesuxtfm.supabase.co/storage/v1/object/public/avatars/social/'
+    + pages[i][0] + '-1700000000000-' + digest + '.' + extension;
+  const prepare = async body => {
+    const review = await dispatch('prepare', body);
+    assert.deepEqual(Object.keys(review).sort(), ['appId','caption','expiresAt','imageUrl','pageId','pageName','reviewId']);
+    assert.ok(review.caption === body.caption && review.pageId === body.pageId && review.imageUrl === body.imageUrl);
+    return { ...body, reviewId: review.reviewId };
+  };
+  const expiredGrant = `UPDATE private.meta_publish_grants SET expires_at=now()-interval '1 minute'
+    WHERE binding_id='${targets[0].bindingId}'`;
+  await t.test('changed media, Page, staff, grant, approval or deadline blocks the review before any claim', async () => {
+    const body = details(0);
+    await denied(dispatch('prepare', body, 'service_role', 'authenticated'));
+    for (const role of ['anon', 'authenticated']) await denied(dispatch('prepare', body, role, 'service_role'));
+    for (const patch of [wrongActor, disabled, { sessionId: id(36) }, { platform: 'instagram' },
+      { branchId: id(2) }, { pageId: targets[1].pageId }, { bindingId: targets[1].bindingId },
+      { caption: ' ' }, { caption: 'x'.repeat(5001) }, { caption: '🪴'.repeat(2501) }, { caption: 'tab\there' },
+      { imageUrl: image(1) }, { imageUrl: image(0) + '?other' },
+      { imageUrl: image(0).replace(digest, 'abc123') }, { imageUrl: image(0).replace(digest, digest.toUpperCase()) },
+      { imageUrl: image(0, 'svg') },
+      { imageUrl: 'https://fixture.invalid/photo.jpg' }, { postId: '1' },
+    ]) await denied(dispatch('prepare', { ...body, ...patch }));
+    for (const ext of ['jpg','jpeg','PNG','webp']) await prepare({ ...body, imageUrl: image(0, ext) });
+    const review = await prepare(body);
+    for (const patch of [admin, { sessionId: id(35) }, { caption: body.caption + '!' }, { imageUrl: image(0) },
+      { reviewId: id(99) }, { pageId: targets[2].pageId }, { branchId: id(3) },
+    ]) await denied(dispatch('claim', { ...review, ...patch }));
+    for (const change of [
+      expiredGrant,
+      `UPDATE trellis_users SET status='disabled' WHERE id='${owner.actorId}'`,
+      `UPDATE private.meta_publish_grants SET expires_at=expires_at-interval '1 minute'`,
+      `UPDATE private.meta_bindings SET verified_at=verified_at-interval '1 minute'`,
+      `UPDATE private.trellis_meta_page_approvals SET approved_at=approved_at-interval '1 minute'`,
+      `UPDATE vault.secrets SET name='retired' WHERE id='${id(50)}'`,
+      `UPDATE private.meta_facebook_dispatches SET created_at=now()-interval '11 minutes',
+        expires_at=now()-interval '1 minute' WHERE id='${review.reviewId}'`,
+    ]) await fault(change, () => denied(dispatch('claim', review)));
+    await fault('SELECT 1', async () => {
+      // A new consent for the same Page is still a different authorization.
+      const start = await step('begin', begin(0));
+      const next = { ...publish(0), attemptId: start.attemptId };
+      await step('callback', { state: start.state, code: crypto.randomUUID() });
+      const claim = await step('claim', next);
+      await step('commit', { ...grantFor(next, claim), scopes: publishScopes,
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString() });
+      assert.ok(await connected(0));
+      assert.ok(await scalar(`SELECT count(*)=2 AND bool_and(g.expires_at<=b.expires_at)
+          AND count(g.page_token_encrypted)=1 AND count(g.revoked_at)=1
+        FROM private.meta_publish_grants g JOIN private.meta_bindings b ON b.id=g.binding_id
+        WHERE b.id=$1`, [body.bindingId]));
+      await denied(dispatch('claim', review));
+    });
+    await denied(dispatch('record', { ...review, postId: null }));
+    assert.equal(await history(), 0);
+  });
+
+  await t.test('interleaved owner and admin reviews yield one claim, one validated receipt and no queued work', async () => {
+    const body = { ...details(0), caption: 'An exact synthetic caption.\nSecond line.' };
+    const review = await prepare(body);
+    const other = await prepare({ ...body, ...admin });
+    assert.notEqual(review.reviewId, other.reviewId);
+    assert.equal(await history(), 0);
+    const claim = await dispatch('claim', review);
+    assert.ok(claim.pageToken === tokens[0] && claim.pageId === body.pageId && claim.appId === apps[0].appId);
+    await denied(dispatch('claim', review));
+    await denied(dispatch('claim', other));
+    await denied(dispatch('prepare', body));
+    const receipt = { ...review, postId: body.pageId + '_9001' };
+    for (const patch of [{ postId: targets[1].pageId + '_9001' }, { postId: '9001' }, { caption: 'changed' }, admin]) {
+      await denied(dispatch('record', { ...receipt, ...patch }));
+    }
+    assert.equal(await history(), 0);
+    for (let i = 0; i < 2; i++) assert.deepEqual(await dispatch('record', receipt), { success: true });
+    await denied(dispatch('record', { ...receipt, postId: null }));
+    await denied(dispatch('claim', other));
+    await denied(dispatch('prepare', body));
+    assert.equal(await history(), 1);
+    assert.ok(await scalar(`SELECT status='published' AND branch_id=$1 AND caption=$2 AND post_id=$3
+      AND published_at IS NOT NULL AND media_urls='[]'::jsonb AND created_by=$4 AND platform='facebook'
+      FROM scheduled_social_posts`, [body.branchId,body.caption,receipt.postId,owner.actorId]));
+  });
+
+  await t.test('an ambiguous receipt consumes the claim permanently without a published row', async () => {
+    const body = details(1);
+    const review = await prepare(body);
+    const duplicate = await prepare(body);
+    assert.ok((await dispatch('claim', review)).pageToken === tokens[1]);
+    const ambiguous = { ...review, postId: null };
+    for (let i = 0; i < 2; i++) assert.deepEqual(await dispatch('record', ambiguous), { success: true });
+    await denied(dispatch('record', { ...review, postId: body.pageId + '_9002' }));
+    await denied(dispatch('claim', duplicate));
+    await denied(dispatch('prepare', body));
+    assert.ok(await scalar(`SELECT status='uncertain' AND post_id IS NULL AND history_id IS NULL
+      FROM private.meta_facebook_dispatches WHERE id=$1`, [review.reviewId]));
+    assert.equal(await history(), 1);
+  });
+
+  await t.test('a photo reupload cannot replace the reviewed URL or bypass a sending or uncertain claim', async () => {
+    const body = { ...details(1), imageUrl: image(1) };
+    const again = { ...body, imageUrl: image(1).replace('1700000000000', '1700000001000') };
+    const review = await prepare(body);
+    const duplicate = await prepare(again);
+    await denied(dispatch('claim', { ...review, imageUrl: again.imageUrl }));
+    assert.ok((await dispatch('claim', review)).pageToken === tokens[1]);
+    await denied(dispatch('claim', duplicate));
+    await denied(dispatch('prepare', again));
+    await denied(dispatch('record', { ...review, imageUrl: again.imageUrl, postId: null }));
+    assert.deepEqual(await dispatch('record', { ...review, postId: null }), { success: true });
+    await denied(dispatch('prepare', again));
+    await denied(dispatch('claim', duplicate));
+    assert.equal(await history(), 1);
+  });
+
+  await t.test('the paused or unconfirmed Edge route cannot claim, and a simulated photo gets one receipt', async () => {
+    const { actorId, sessionId, ...body } = { ...details(2), imageUrl: image(2) };
+    const actor = { actorId, sessionId, role: 'admin' };
+    let sends = 0, claims = 0;
+    const postId = body.pageId + '_9003';
+    const call = (action, fields = {}, publishPaused = false) => handleFacebookPost({ ...body, action, ...fields }, actor, {
+      publishPaused, json: data => data,
+      loadPhoto: async () => new Blob(['test'], { type: 'image/jpeg' }),
+      dispatch: (action, data) => {
+        if (action === 'claim') claims++;
+        return dispatch(action, data);
+      },
+      send: async (url, init) => {
+        sends++;
+        assert.ok(url.endsWith('/' + body.pageId + '/photos') && init.headers.Authorization === 'Bearer ' + tokens[2]);
+        assert.ok(init.body instanceof FormData && !init.body.has('url') && init.body.get('message') === body.caption);
+        const source = init.body.get('source');
+        assert.ok(source instanceof Blob && source.type === 'image/jpeg' && await source.text() === 'test');
+        return Response.json({ post_id: postId });
+      },
+    });
+    const { reviewId } = await call('prepareFacebookPost');
+    const confirmation = { reviewId, confirmed: true };
+    assert.equal((await call('sendFacebookPost', confirmation, true)).success, false);
+    assert.equal((await call('sendFacebookPost', { reviewId })).success, false);
+    assert.deepEqual([claims, sends], [0, 0]);
+    const result = await call('sendFacebookPost', confirmation);
+    assert.ok(result.success && result.postId === postId && !JSON.stringify(result).includes(tokens[2]));
+    assert.equal((await call('sendFacebookPost', confirmation)).success, false);
+    assert.equal(sends, 1);
+    assert.ok(await scalar(`SELECT status='published' AND media_urls=jsonb_build_array($1::text)
+      FROM scheduled_social_posts WHERE post_id=$2`, [body.imageUrl, postId]));
+    assert.equal(await history(), 2);
+  });
+
+  await t.test('disable, revocation and a new read login each invalidate publishing without crossing Pages', async () => {
+    const stale = await prepare(details(3));
+    const pending = await step('begin', begin(3));
+    await step('callback', { state: pending.state, code: crypto.randomUUID() });
+    for (const patch of [wrongActor, { confirmed: false }, { pageId: targets[0].pageId }, { bindingId: targets[0].bindingId }]) {
+      await denied(step('disable', { ...disable(3), ...patch }));
+    }
+    await step('disable', disable(3));
+    await denied(step('claim', { ...publish(3), attemptId: pending.attemptId }));
+    await denied(dispatch('claim', stale));
+    assert.equal(await connected(3), false);
+    assert.ok(await scalar(`SELECT page_token_encrypted IS NULL AND revoked_at IS NOT NULL
+      FROM private.meta_publish_grants WHERE binding_id=$1`, [targets[3].bindingId]));
+    await fault(expiredGrant, async () => {
+      assert.equal(await connected(0), false);
+      await step('disable', disable(0));
+    });
+    await fault('SELECT 1', async () => {
+      await step('revoke', targets[0]);
+      assert.equal(await connected(0), false);
+      await denied(dispatch('prepare', details(0)));
+    });
+    await fault('SELECT 1', async () => {
+      const start = await step('begin', targets[0]);
+      const request = { ...owner, attemptId: start.attemptId };
+      await step('callback', { state: start.state, code: crypto.randomUUID() });
+      const claim = await step('claim', request);
+      await step('commit', grantFor(request, claim));
+      assert.ok((await options())[0].connected);
+      assert.equal(await connected(0), false);
+      await denied(dispatch('prepare', details(0)));
+    });
+    for (const i of [0, 1, 2]) assert.ok(await connected(i));
+    await activeReads();
+    assert.ok(await scalar(`SELECT count(*)=2 AND bool_and(status='published') FROM scheduled_social_posts`));
+  });
+}

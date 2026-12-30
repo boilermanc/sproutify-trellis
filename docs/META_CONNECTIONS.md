@@ -1,6 +1,6 @@
 # Connect an existing Meta Page
 
-Platform Setup requests read access only. Deploying the administrator controls creates no identity, authorization, schedule or publishing permission. The rehearsal uses a separate synthetic client.
+Platform Setup starts with read access. The four Pages below also support a separate, optional publishing login. Deployment alone grants no access and schedules no posts. The rehearsal uses a separate synthetic client.
 
 ## Which Page belongs to which branch
 
@@ -32,6 +32,19 @@ Check that the Frontage IQ and Morning Brief connections retain their original v
 5. Select the approved Page, check the two read permissions and choose **Continue to Meta**. Clint grants consent in Facebook. Follow [Shared read permissions and expiry](#shared-read-permissions-and-expiry) below. Stop on a shared or overbroad grant. No Instagram setup or publishing permission is included.
 
 The [dedicated migration](../supabase/migrations/20261230125600_trellis_meta_app.sql) binds each approval to one Page and a specific Vault record and encrypted revision. Status never decrypts the value. A missing or changed secret blocks use. A malformed value may first be detected during the authorized exchange. Stop and investigate before modifying the entry. Recovering a stale approval requires an explicit decision to retire the affected binding and approve it again. Replacing a secret, revoking a grant or removing prior Facebook selections requires separate approval. Future Rejoice rotation needs its own reviewed procedure. Keep its rotation and reconnect audit intact.
+
+## Manually approved Facebook posts
+
+1. Start from the verified read connection for one of the four Pages above. In its developer app, check that `pages_manage_posts` is available alongside the two read permissions. This permission covers creation, editing and deletion at Meta. Trellis only implements creation. Check the [feed](https://developers.facebook.com/docs/graph-api/reference/page/feed/) and [photos](https://developers.facebook.com/docs/graph-api/reference/page/photos/) requirements and confirm the operator can create content. Development access alone does not prove public visibility.
+2. In **Platform Setup → Facebook Pages → Review setup → Review publishing access**, an active owner or administrator confirms the exact app and Page. Select **Continue to Meta for publishing**. In Facebook, use **Current Pages only** and only the named Page. Stop for extra permissions, additional Pages or removal of prior access. Return to the same Trellis session and select **Verify connection** within five minutes. Check the saved publishing status and expiry. A successful read alone cannot enable publishing.
+3. Choose the same branch in **Post Scheduler**. In its Facebook panel enter the text and optionally upload one JPEG, PNG or WebP up to 8 MiB. Uploading places the photo in public Storage even if the post is abandoned. Only use material approved for public hosting. **Review post** prepares a one-use review for at most ten minutes. Check the exact text, photo and destination before confirming and choosing **Publish now**. Editing requires a new review. A changed photo, session, grant or Page blocks sending.
+4. Check the Page and the published history entry against the returned Page post ID. If delivery is uncertain, stop and reconcile the private dispatch with the Page before any further action. Never work around a hold by editing or reuploading a post. A missing or ambiguous receipt cannot trigger a retry. Only confirmed posts enter scheduler history. This flow has no timed sends, Autopilot or B4 worker access.
+
+### Release and recovery
+
+Before deployment, verify the four app and Page pairs, their read expiries, no pending logins or queued Facebook posts for these branches, and the deployed function revision. Apply the reviewed publishing migration once, then verify the restricted functions, private tables, zero grants and unchanged prior connections. Deploy the matching `social-oauth` bundle before releasing the UI. Keep grants disabled until the deployed revision and Page-specific controls are verified.
+
+Use **Disable publishing access** for the affected Page or set a nonempty `TRELLIS_FACEBOOK_PUBLISHING_PAUSED` on the function to block new sends globally. Neither can recall a request already sent. Local disablement does not revoke the Facebook app itself. Publishing grants are encrypted separately and depend on the exact read connection. Recheck access after a read renewal. For recovery, keep the private tables, receipts and access restrictions intact, pause sends and use the previous compatible UI and function. Never copy these grants to legacy credentials or replay historical migrations over live authorizations.
 
 ## Independent Rejoice checks
 

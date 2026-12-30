@@ -3,9 +3,11 @@ import { z } from 'zod';
 export type MetaTarget = { branchId: string; platform: 'facebook' | 'instagram' };
 type Attempt = MetaTarget & { attemptId: string };
 type Identity = { pageId: string; instagramId: string | null };
+type Login = MetaTarget & Identity & { bindingId: string };
+type Purpose = 'identity' | 'publishing';
 export interface MetaClient {
   options(target: MetaTarget): Promise<MetaOptions>;
-  begin(target: MetaTarget & Identity & { bindingId: string }): Promise<{ attemptId: string }>;
+  begin(target: Login): Promise<{ attemptId: string }>;
   finish(target: Attempt): Promise<Identity>;
   cancel(target: Attempt): Promise<void>;
 }
@@ -46,8 +48,12 @@ const options = z.strictObject({
 export type MetaOptions = z.infer<typeof options>;
 export type MetaBinding = MetaOptions['bindings'][number];
 
-function checkScopes(scopes: string[], platform: MetaTarget['platform']) {
+function checkScopes(scopes: string[], platform: MetaTarget['platform'], purpose: Purpose) {
   const allowed = ['pages_show_list', 'pages_read_engagement'];
+  if (purpose === 'publishing') {
+    if (platform !== 'facebook') throw new Error('Only Facebook Pages support publishing access.');
+    allowed.push('pages_manage_posts');
+  }
   if (platform === 'instagram') allowed.push('instagram_basic');
   if (scopes.length !== allowed.length || !allowed.every(scope => scopes.includes(scope))) {
     throw new Error('Unexpected Meta permissions.');
@@ -55,8 +61,12 @@ function checkScopes(scopes: string[], platform: MetaTarget['platform']) {
 }
 
 export function validateMetaOptions(input: unknown, platform: MetaTarget['platform']): MetaOptions {
+  return parseOptions(input, platform, 'identity');
+}
+
+function parseOptions(input: unknown, platform: MetaTarget['platform'], purpose: Purpose): MetaOptions {
   const result = options.parse(input);
-  checkScopes(result.scopes, platform);
+  checkScopes(result.scopes, platform, purpose);
   if (new Set(result.bindings.map(row => row.id)).size !== result.bindings.length
     || (platform === 'facebook' && result.bindings.some(row => row.instagramId !== null))) {
     throw new Error('Ambiguous Meta binding.');
@@ -65,15 +75,26 @@ export function validateMetaOptions(input: unknown, platform: MetaTarget['platfo
 }
 
 export function validateTrellisOptions(input: unknown, platform: MetaTarget['platform'], slug: string): MetaOptions {
-  const result = validateMetaOptions(input, platform);
+  return parseTrellisOptions(input, platform, slug, 'identity');
+}
+
+function parseTrellisOptions(input: unknown, platform: MetaTarget['platform'], slug: string, purpose: Purpose): MetaOptions {
+  const result = parseOptions(input, platform, purpose);
   const page = trellisPages.find(row => row.slug === slug);
   const [binding] = result.bindings;
+  if (!page || result.bindings.length > 1) throw new Error('Unexpected Trellis identity.');
+  if (!binding) return result;
   // Instagram can show linkage guidance only. It has no approved login yet.
-  if (!page || result.bindings.length > 1 || (binding && (platform !== 'facebook' ||
-    binding.appLabel !== page.appLabel || binding.pageId !== page.pageId || binding.pageName !== page.pageName))) {
+  if (platform !== 'facebook' || !matchesPage(page, binding) ||
+    (purpose === 'publishing' && !z.uuid().safeParse(binding.id).success)) {
     throw new Error('Unexpected Trellis identity.');
   }
   return result;
+}
+
+function matchesPage(page: typeof trellisPages[number], binding: MetaBinding) {
+  return binding.appLabel === page.appLabel && binding.pageId === page.pageId &&
+    binding.pageName === page.pageName && binding.instagramId === null;
 }
 
 export function activeIdentity(binding: MetaBinding) {
@@ -90,10 +111,10 @@ export function confirmMetaIdentity(approved: MetaBinding, result: Identity, fre
     && current.appLabel === approved.appLabel && current.pageName === approved.pageName;
 }
 
-export function validateMetaAuthorization(url: string, target: MetaTarget & Identity, callbackUrl: string): string {
+export function validateMetaAuthorization(url: string, target: MetaTarget & Identity, callbackUrl: string, purpose: Purpose = 'identity'): string {
   const authorization = new URL(url);
   const params = authorization.searchParams;
-  const appId = target.pageId === rejoicePageId ? rejoiceAppId
+  const appId = purpose === 'identity' && target.pageId === rejoicePageId ? rejoiceAppId
     : trellisPages.find(row => row.pageId === target.pageId)?.appId;
   const expected = ['client_id', 'redirect_uri', 'scope', 'state', 'response_type'];
   const state = params.get('state');
@@ -105,7 +126,7 @@ export function validateMetaAuthorization(url: string, target: MetaTarget & Iden
     || params.get('response_type') !== 'code' || params.get('redirect_uri') !== callbackUrl) {
     throw new Error('Invalid Meta authorization destination.');
   }
-  checkScopes(params.get('scope')!.split(/[, ]/), target.platform);
+  checkScopes(params.get('scope')!.split(/[, ]/), target.platform, purpose);
   return authorization.href;
 }
 
@@ -187,8 +208,16 @@ export class MetaTerminalError extends Error {
     this.guidance = guidance;
   }
 
-  static fromFailure(input: unknown) {
+  static fromFailure(input: unknown, purpose: Purpose = 'identity') {
     const parsed = terminalFailure.safeParse(input);
+    if (purpose === 'publishing' && parsed.success) {
+      const reason = parsed.data.reason;
+      if (reason.startsWith('read_')) return null;
+      if (reason === 'management_missing') return new MetaTerminalError(
+        'Meta could not confirm permission to create posts. Check your access to this Page in Meta Business Suite.');
+      if (reason === 'scope_mismatch') return new MetaTerminalError(
+        'Meta did not confirm the exact publishing permissions for this Page. Stop if another Page or extra permissions are selected.');
+    }
     const issue = parsed.success && pageIssues.get(parsed.data.reason);
     if (issue) return new MetaTerminalError(
       'Page identity verified once. ' + issue + ' No new connection was saved. Keep existing permissions unchanged.');
@@ -199,7 +228,8 @@ export class MetaTerminalError extends Error {
 
 // Only the live adapter imports the Hub or opens a provider window. The local
 // preview injects an in-memory client and never initializes the Supabase SDK.
-async function request(action: keyof MetaClient, selection: MetaTarget) {
+type MetaAction = keyof MetaClient | 'publishOptions' | 'publishBegin' | 'publishFinish' | 'publishCancel' | 'publishDisable';
+async function request(action: MetaAction, selection: MetaTarget) {
   const { supabase } = await import('../lib/supabase');
   const { data, error } = await supabase.functions.invoke('social-oauth', {
     body: { ...selection, action },
@@ -207,12 +237,12 @@ async function request(action: keyof MetaClient, selection: MetaTarget) {
   if (error || data?.success !== true) {
     const response = error?.context;
     const failure = response instanceof Response ? await response.json().catch(() => null) : data;
-    if (action === 'finish') {
+    if (action === 'finish' || action === 'publishFinish') {
       if (response instanceof Response && response.status === 409 && waiting.safeParse(failure).success) {
         throw new MetaPendingError();
       }
       if (response instanceof Response && !response.ok) {
-        const terminal = MetaTerminalError.fromFailure(failure);
+        const terminal = MetaTerminalError.fromFailure(failure, action === 'publishFinish' ? 'publishing' : 'identity');
         if (terminal) throw terminal;
       }
     }
@@ -222,35 +252,40 @@ async function request(action: keyof MetaClient, selection: MetaTarget) {
   return result;
 }
 
+async function startLogin(target: Login, purpose: Purpose) {
+  const publishing = purpose === 'publishing';
+  // Open synchronously from the user gesture. Detach the opener before any
+  // navigation, and never infer success from this window closing.
+  const popup = window.open('about:blank', '_blank', 'popup,width=620,height=740');
+  if (!popup) throw new Error('Could not open the Meta login window.');
+  popup.opener = null;
+  let attemptId: string | undefined;
+  try {
+    const selection = publishing ? { ...target, confirmed: true } : target;
+    const result = z.strictObject({ attemptId: z.uuid(), authorizationUrl: z.string() })
+      .parse(await request(publishing ? 'publishBegin' : 'begin', selection));
+    attemptId = result.attemptId;
+    const callback = new URL('/functions/v1/social-oauth/callback', import.meta.env.VITE_SUPABASE_URL);
+    const url = validateMetaAuthorization(result.authorizationUrl, target, callback.href, purpose);
+    if (popup.closed) throw new Error('The login window was closed.');
+    popup.location.replace(url);
+    return { attemptId };
+  } catch (error) {
+    popup.close();
+    if (attemptId) {
+      const { branchId, platform } = target;
+      const attempt = { branchId, platform, attemptId };
+      await request(publishing ? 'publishCancel' : 'cancel', attempt).catch(() => {});
+    }
+    throw error;
+  }
+}
+
 export const metaConnectionService: MetaClient = {
   async options(target) {
     return validateMetaOptions(await request('options', target), target.platform);
   },
-  async begin(target) {
-    // Open synchronously from the user gesture. Detach the opener before any
-    // navigation, and never infer success from this window closing.
-    const popup = window.open('about:blank', '_blank', 'popup,width=620,height=740');
-    if (!popup) throw new Error('Could not open the Meta login window.');
-    popup.opener = null;
-    let attemptId: string | undefined;
-    try {
-      const result = z.strictObject({ attemptId: z.uuid(), authorizationUrl: z.string() })
-        .parse(await request('begin', target));
-      attemptId = result.attemptId;
-      const callback = new URL('/functions/v1/social-oauth/callback', import.meta.env.VITE_SUPABASE_URL);
-      const url = validateMetaAuthorization(result.authorizationUrl, target, callback.href);
-      if (popup.closed) throw new Error('The login window was closed.');
-      popup.location.replace(url);
-      return { attemptId };
-    } catch (error) {
-      popup.close();
-      if (attemptId) {
-        const { branchId, platform } = target;
-        await metaConnectionService.cancel({ branchId, platform, attemptId }).catch(() => {});
-      }
-      throw error;
-    }
-  },
+  begin: target => startLogin(target, 'identity'),
   async finish(target) {
     const { pageId, instagramId } = identity.parse(await request('finish', target));
     return { pageId, instagramId };
@@ -259,3 +294,53 @@ export const metaConnectionService: MetaClient = {
     await request('cancel', target);
   },
 };
+
+// Publishing is a separate permission on an existing Facebook identity.
+// No credential, post text or publishing operation goes through this client.
+export async function fetchFacebookPublishingOptions(branchId: string, slug: string): Promise<MetaOptions> {
+  if (!trellisPages.some(page => page.slug === slug)) throw new Error('Unavailable Facebook Page.');
+  const target = { branchId: z.uuid().parse(branchId), platform: 'facebook' as const };
+  return parseTrellisOptions(await request('publishOptions', target), 'facebook', slug, 'publishing');
+}
+
+export function facebookPublishingAccess(branchId: string, slug: string, approved: MetaBinding) {
+  const target = { branchId, platform: 'facebook' as const };
+  const { id: bindingId, pageId } = approved;
+  function requirePage() {
+    const page = trellisPages.find(row => row.slug === slug);
+    if (!page || !matchesPage(page, approved) || !z.uuid().safeParse(branchId).success || !z.uuid().safeParse(bindingId).success) {
+      throw new Error('Unexpected publishing identity.');
+    }
+  }
+  return {
+    async options() {
+      requirePage();
+      const current = await fetchFacebookPublishingOptions(branchId, slug);
+      if (current.bindings[0]?.id !== bindingId) throw new Error('Publishing identity changed.');
+      return current;
+    },
+    async begin(confirmed: true) {
+      requirePage();
+      if (confirmed !== true || !activeIdentity(approved)) throw new Error('Review the active Facebook identity first.');
+      return startLogin({ ...target, bindingId, pageId, instagramId: null }, 'publishing');
+    },
+    async finish(attemptId: string) {
+      requirePage();
+      const attempt = { ...target, attemptId: z.uuid().parse(attemptId) };
+      const result = identity.parse(await request('publishFinish', attempt));
+      if (result.pageId !== pageId || result.instagramId !== null) throw new Error('Unexpected publishing identity.');
+      return { pageId: result.pageId, instagramId: result.instagramId };
+    },
+    async cancel(attemptId: string) {
+      requirePage();
+      const attempt = { ...target, attemptId: z.uuid().parse(attemptId) };
+      await request('publishCancel', attempt);
+    },
+    async disable(confirmed: true) {
+      requirePage();
+      if (confirmed !== true) throw new Error('Confirm the Page before disabling access.');
+      const selection = { ...target, bindingId, pageId, confirmed };
+      z.strictObject({}).parse(await request('publishDisable', selection));
+    },
+  };
+}

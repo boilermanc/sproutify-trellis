@@ -950,7 +950,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
               <span className="text-[10px] font-black text-emerald-700 uppercase tracking-widest">Platform Setup</span>
             </div>
             <h2 className="text-3xl font-black text-slate-800 tracking-tight">Your Social Connections</h2>
-            <p className="text-sm text-slate-500 font-medium mt-1">Manage each brand separately. Meta setup verifies identity only and leaves legacy credentials unchanged.</p>
+            <p className="text-sm text-slate-500 font-medium mt-1">Manage each brand separately. Verify Facebook identity first, then authorize publishing for an eligible Page.</p>
           </div>
           <div className="flex items-center gap-3">
             <button
@@ -1220,7 +1220,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
         <div className="text-center space-y-3">
           <h2 className="text-3xl font-black text-slate-800 tracking-tight">Connect a Social Platform</h2>
           <p className="text-sm text-slate-500 font-medium max-w-lg mx-auto leading-relaxed">
-            Choose a platform to begin setup for <strong>{selectedBranch?.name}</strong>. Facebook and Instagram use an approved server app for read-only identity verification.
+            Choose a platform to begin setup for <strong>{selectedBranch?.name}</strong>. Facebook publishing requires separate approval after identity verification.
           </p>
         </div>
 
@@ -1238,7 +1238,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
               >
                 {meta && (
                   <span className="absolute top-4 right-4 text-[8px] font-black uppercase bg-white/70 text-slate-500 px-2 py-1 rounded-full">
-                    Read only
+                    {cfg.id === 'facebook' && !unavailable ? 'Separate approvals' : 'Read only'}
                   </span>
                 )}
                 <div className={`w-14 h-14 rounded-2xl ${cfg.bgColor} border ${cfg.borderColor} flex items-center justify-center mb-5 shadow-sm`}>
@@ -1265,7 +1265,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
     }
     return <MetaConnectionSetup branch={selectedBranch} platform={selectedPlatform}
       onBack={backToManage} onComplete={() => {
-        addToast?.(`${selectedBranch.name} identity verified. Publishing remains disabled.`, 'success');
+        addToast?.(`${selectedBranch.name} identity verified. Check publishing access separately.`, 'success');
         backToManage();
       }} />;
   }
