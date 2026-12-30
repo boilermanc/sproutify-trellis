@@ -10,6 +10,8 @@ const target = { branchId: crypto.randomUUID(), platform: 'facebook' };
 const confirmation = { appId: '1914313466690825', pageId: '1508039525731255', revision: 'a'.repeat(64) };
 const display = { ...confirmation, pageName: 'Pera', appLabel: 'Trellis', canRotate: false };
 const ready = { ...display, state: 'ready' };
+const morningPage = { pageName: '24/7 Morning Brief', pageId: '1518246971375845' };
+const morningApp = { appId: '3724311734401210', appLabel: 'Trellis Morning Brief' };
 
 function fixture(verified = actor, response = ready) {
   const calls = [];
@@ -47,14 +49,14 @@ test('the administrator client and handler pass only the server actor and destin
 });
 
 test('the exact Trellis app and selected brand must agree for every administrator status', async () => {
-  for (const [slug, pageName, pageId] of [
+  for (const [slug, pageName, pageId, app] of [
     ['frontageiq', 'Frontage IQ', '1616428924879090'],
-    ['247-morning-brief', '24/7 Morning Brief', '1518246971375845'],
+    ['247-morning-brief', morningPage.pageName, morningPage.pageId, morningApp],
     ['sweetwater-technology', 'Sweetwater Technology', '1451431684722407'],
     ['pera', 'Pera', '1508039525731255'],
   ]) {
     for (const state of ['missing_secret', 'ready', 'approved', 'blocked']) {
-      const expected = { ...display, pageName, pageId, state };
+      const expected = { ...display, ...app, pageName, pageId, state };
       const { client } = fixture(actor, expected);
       const status = await client.status(target.branchId);
       assert.deepEqual(validateAdminStatusForBranch(status, slug), expected);
@@ -63,6 +65,32 @@ test('the exact Trellis app and selected brand must agree for every administrato
       }
     }
   }
+});
+
+test('Morning Brief requires its own app for status and approval, even if the old app was approved', async () => {
+  const pilot = { ...ready, ...morningPage, ...morningApp };
+  const { client, calls } = fixture(actor, pilot);
+  const status = validateAdminStatusForBranch(await client.status(target.branchId), '247-morning-brief');
+  await client.approve(target.branchId, status);
+  assert.deepEqual(calls[1], ['adminApprove', {
+    ...target, actorId: actor.actorId, sessionId: actor.sessionId, pageId: morningPage.pageId,
+    appId: morningApp.appId, revision: pilot.revision,
+  }]);
+  const invalid = [
+    { ...ready, ...morningPage }, { ...ready, ...morningApp },
+    { ...pilot, appLabel: display.appLabel }, { ...pilot, appId: display.appId },
+    { ...pilot, appLabel: morningApp.appLabel + ' ' }, { ...pilot, pageId: display.pageId },
+  ];
+  for (const wrong of invalid) {
+    await assert.rejects(client.approve(target.branchId, wrong));
+    for (const state of ['missing_secret', 'ready', 'approved', 'blocked']) {
+      const bad = { ...wrong, state };
+      assert.throws(() => validateAdminStatusForBranch(bad, '247-morning-brief'));
+      await assert.rejects(createMetaAdminClient(async () => ({ success: true, ...bad })).status(target.branchId));
+      assert.equal((await fixture(actor, bad).post({ action: 'adminStatus', ...target })).status, 400);
+    }
+  }
+  assert.equal(calls.length, 2);
 });
 
 test('authorization and request shape are checked before any administrative RPC', async () => {
@@ -79,6 +107,7 @@ test('authorization and request shape are checked before any administrative RPC'
   for (const patch of [{ actorId: actor.actorId }, { sessionId: actor.sessionId }, { platform: 'instagram' },
     { sourceId: crypto.randomUUID() }, { appSecret: 'fixture' }, { pageToken: 'fixture' }, { scopes: [] },
     { pageId: 123 }, { branchId: 'bad' }, { revision: 'bad' }, { appId: '' }, { action: 'adminStatus' },
+    { pageId: morningPage.pageId }, { appId: morningApp.appId },
     { pageId: '887035347819963' }, { appId: '2339658906483600' }, { pageId: '1234' }, { action: 'adminRotate' }]) {
     assert.equal((await post({ ...body, ...patch })).status, 400);
   }

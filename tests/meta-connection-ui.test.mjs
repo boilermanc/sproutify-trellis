@@ -13,12 +13,13 @@ const callback = 'https://hub.example.invalid/functions/v1/social-oauth/callback
 const scopes = ['pages_show_list', 'pages_read_engagement'];
 const igScopes = [...scopes, 'instagram_basic'];
 const trellisAppId = '1914313466690825';
+const morningAppId = '3724311734401210';
 const rejoiceAppId = '2339658906483600';
 const pages = [
-  ['frontageiq', 'Frontage IQ', '1616428924879090'],
-  ['247-morning-brief', '24/7 Morning Brief', '1518246971375845'],
-  ['sweetwater-technology', 'Sweetwater Technology', '1451431684722407'],
-  ['pera', 'Pera', '1508039525731255'],
+  ['frontageiq', 'Frontage IQ', '1616428924879090', 'Trellis', trellisAppId],
+  ['247-morning-brief', '24/7 Morning Brief', '1518246971375845', 'Trellis Morning Brief', morningAppId],
+  ['sweetwater-technology', 'Sweetwater Technology', '1451431684722407', 'Trellis', trellisAppId],
+  ['pera', 'Pera', '1508039525731255', 'Trellis', trellisAppId],
 ];
 const binding = {
   id: 'approved-1', appLabel: 'Fixture app', pageName: 'Fixture Page', pageId: '910001',
@@ -39,16 +40,18 @@ test('only approved identity scopes and public, unambiguous binding data are dis
 });
 
 test('live Page options are limited to the exact brand identity and Trellis app, with Instagram on hold', () => {
-  for (const [slug, pageName, pageId] of pages) {
-    const row = { ...binding, appLabel: 'Trellis', pageName, pageId, instagramId: null };
+  for (const [slug, pageName, pageId, appLabel] of pages) {
+    const row = { ...binding, appLabel, pageName, pageId, instagramId: null };
     const valid = { scopes, bindings: [row] };
     assert.deepEqual(validateTrellisOptions(valid, 'facebook', slug), valid);
     assert.deepEqual(validateTrellisOptions({ scopes, bindings: [] }, 'facebook', slug).bindings, []);
     assert.deepEqual(validateTrellisOptions({ scopes: igScopes, bindings: [] }, 'instagram', slug).bindings, []);
     assert.throws(() => validateTrellisOptions({ scopes: igScopes, bindings: [row] }, 'instagram', slug));
+    assert.throws(() => validateTrellisOptions({ scopes: [...scopes, 'pages_manage_posts'], bindings: [row] }, 'facebook', slug));
     for (const [other] of pages) if (other !== slug) assert.throws(() => validateTrellisOptions(valid, 'facebook', other));
     for (const bindings of [
       [row, { ...row, id: 'another' }], [{ ...row, pageId: '887035347819963' }], [{ ...row, appLabel: 'Rejoice' }],
+      [{ ...row, appLabel: appLabel === 'Trellis' ? 'Trellis Morning Brief' : 'Trellis' }],
       [{ ...row, appLabel: ' Trellis' }], [{ ...row, pageName: pageName + ' Home' }], [{ ...row, instagramId: '123' }],
     ]) assert.throws(() => validateTrellisOptions({ scopes, bindings }, 'facebook', slug));
   }
@@ -70,8 +73,16 @@ test('login navigation requires the exact client for the selected Facebook Page,
   const rejoice = { ...target, pageId: '887035347819963' };
   assert.equal(validate(rejoiceUrl, rejoice), rejoiceUrl);
   assert.throws(() => validate(url(), rejoice));
-  for (const [,, pageId] of pages) {
-    assert.equal(validate(url(), { ...target, pageId }), url());
+  assert.throws(() => validate(url({ client_id: morningAppId }), rejoice));
+  for (const [,, pageId,, appId] of pages) {
+    const expected = url({ client_id: appId });
+    const swapped = url({ client_id: appId === morningAppId ? trellisAppId : morningAppId });
+    assert.equal(validate(expected, { ...target, pageId }), expected);
+    assert.throws(() => validate(swapped, { ...target, pageId }));
+    assert.throws(() => validate(expected + '&client_id=' + trellisAppId, { ...target, pageId }));
+    for (const scope of ['pages_show_list', scopes.join(',') + ',pages_manage_posts', igScopes.join(',')]) {
+      assert.throws(() => validate(url({ client_id: appId, scope }), { ...target, pageId }));
+    }
     assert.throws(() => validate(rejoiceUrl, { ...target, pageId }));
   }
   assert.throws(() => validate(url(), { ...target, pageId: '9999' }));
@@ -107,6 +118,7 @@ test('verification binds both the callback result and a fresh, unexpired grant t
 async function offlineServer(t, hub = 'throw Error("Unexpected Hub initialization");') {
   const server = await createServer({
     configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    define: { 'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(new URL(callback).origin) },
     optimizeDeps: { noDiscovery: true }, esbuild: { jsx: 'automatic' },
     plugins: [{
       name: 'offline-social', enforce: 'pre',
@@ -119,6 +131,43 @@ async function offlineServer(t, hub = 'throw Error("Unexpected Hub initializatio
   t.after(() => server.close());
   return server;
 }
+
+test('Morning Brief login cancels the attempt before navigating to an old app or broader permissions', async t => {
+  const server = await offlineServer(t, 'export const supabase = { functions: {} };');
+  const { supabase } = await server.ssrLoadModule('/lib/supabase.ts');
+  const { metaConnectionService: api } = await server.ssrLoadModule('/services/metaConnectionService.ts');
+  const oldWindow = globalThis.window;
+  t.after(() => {
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
+  });
+  const input = { ...facebook, bindingId: crypto.randomUUID(), pageId: '1518246971375845', instagramId: null };
+  for (const [clientId, scope, allowed] of [
+    [trellisAppId, scopes.join(','), false], [morningAppId, igScopes.join(','), false],
+    [morningAppId, scopes.join(','), true],
+  ]) {
+    const attemptId = crypto.randomUUID();
+    const authorizationUrl = 'https://www.facebook.com/v24.0/dialog/oauth?' + new URLSearchParams({
+      redirect_uri: callback, response_type: 'code', client_id: clientId, state: 'meta.' + crypto.randomUUID(), scope,
+    });
+    const calls = [];
+    const popup = { close: () => calls.push('closed'), location: { replace: url => calls.push(url) } };
+    globalThis.window = { open: url => { assert.equal(url, 'about:blank'); return popup; } };
+    supabase.functions.invoke = (_, { body }) => {
+      calls.push(body);
+      return { data: body.action === 'begin' ? { success: true, attemptId, authorizationUrl } : { success: true } };
+    };
+    const request = { ...input, action: 'begin' };
+    if (allowed) {
+      assert.deepEqual(await api.begin(input), { attemptId });
+      assert.deepEqual(calls, [request, authorizationUrl]);
+    } else {
+      await assert.rejects(api.begin(input));
+      assert.deepEqual(calls, [request, 'closed', { ...facebook, action: 'cancel', attemptId }]);
+    }
+    assert.equal(popup.opener, null);
+  }
+});
 
 test('automatic verification never overlaps, stops on uncertainty, expiry or cleanup, and resumes only for pending', async t => {
   const timers = new Map();
@@ -308,7 +357,9 @@ test('Platform Setup only offers the four intended identities and never initiali
   const { default: Setup, validateRejoiceOptions } = await server.ssrLoadModule('/components/MetaConnectionSetup.tsx');
   for (const branch of branches) {
     const live = renderToStaticMarkup(createElement(Setup, { branch, platform: 'facebook' }));
-    assert.match(live, pages.some(([slug]) => slug === branch.slug) ? /Trellis app requests read-only access/ : /Account unavailable/);
+    const expected = pages.find(([slug]) => slug === branch.slug);
+    if (expected) assert.ok(live.includes('The ' + expected[3] + ' app requests read-only access'));
+    else assert.match(live, /Account unavailable/);
   }
   const setup = renderToStaticMarkup(createElement(Setup, { branch: branches[0], platform: 'instagram', client: {} }));
   assert.match(setup, /Local rehearsal/);
