@@ -223,7 +223,8 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
               No matching drafts · Clear filters
             </button>}
         </div>}
-        {groups.map(items => <AutopilotReviewCard key={items[0].id} items={items} busy={busy} onDecide={decide} />)}
+        {groups.map(items => <AutopilotReviewCard key={items[0].id} day={snapshot.day}
+          items={items} busy={busy} onDecide={decide} />)}
       </>}
     </div>
   );
