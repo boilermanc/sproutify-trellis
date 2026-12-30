@@ -70,7 +70,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
     finally { await exec('ROLLBACK TO fault; RELEASE fault'); }
   }
   const schema = await read('../constants.ts');
-  const stamp = '20261230190000_trellis_meta_app';
+  const stamp = '20261230125600_trellis_meta_app';
   assert.ok(schema.includes("import TRELLIS_META_APP_SQL from './supabase/migrations/" + stamp + ".sql?raw'"));
   assert.match(schema, /\$\{REJOICE_RECONNECT_SQL\}\s*\$\{TRELLIS_META_APP_SQL\}/);
   await exec(await read('./meta-credentials-local.sql'));
