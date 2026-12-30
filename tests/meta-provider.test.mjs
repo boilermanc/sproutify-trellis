@@ -73,13 +73,15 @@ function fixture(platform = 'facebook', appId = '101', pageId = '201', pageName 
 
 // Public routing pins, synthetic provider responses and independent opaque grants.
 const source = ['887035347819963', 'Rejoice, the app'];
+const rejoiceApp = '2339658906483600';
+const trellisApp = '1914313466690825';
 const destinations = [
   ['1616428924879090', 'Frontage IQ'],
   ['1518246971375845', '24/7 Morning Brief'],
   ['1451431684722407', 'Sweetwater Technology'],
   ['1508039525731255', 'Pera'],
 ];
-function omitted([pageId, pageName] = source, platform = 'facebook', appId = '2339658906483600') {
+function omitted([pageId, pageName] = source, platform = 'facebook', appId = pageId === source[0] ? rejoiceApp : trellisApp) {
   const f = fixture(platform, appId, pageId, pageName);
   f.data.second.data = [];
   f.data.userProof.granular_scopes.push({ scope: 'pages_read_engagement', target_ids: ['999', pageId] });
@@ -106,21 +108,39 @@ test('only the source and four audited Facebook destinations support an omitted 
   }
 });
 
-test('missing Page cannot use a forged approval flag, unpinned target, another app or Instagram', async () => {
+test('reserved Pages and apps reject forged approvals, crossed apps or Instagram before any exchange', async () => {
   for (const target of destinations) {
     for (const flag of [undefined, false, 'true', 1]) {
       const f = omitted(target);
       f.input.businessVerified = flag;
-      await noDirectLookup(f, 'META_PAGE_MISSING');
+      await assert.rejects(f.run(), { message: 'META_INVALID_TARGET' });
+      assert.deepEqual(f.requests, []);
     }
   }
   for (const f of [
     omitted(['123', source[1]]), omitted([source[0], 'Wrong name']),
     omitted([destinations[0][0], destinations[1][1]]), omitted(source, 'facebook', '101'),
     omitted(source, 'instagram'), omitted(destinations[0], 'instagram'),
+    omitted(source, 'facebook', trellisApp), ...destinations.map(target => omitted(target, 'facebook', rejoiceApp)),
   ]) {
     f.input.businessVerified = true;
-    await noDirectLookup(f, 'META_PAGE_MISSING');
+    for (const listed of [false, true]) {
+      if (listed) includeManagedPage(f);
+      await assert.rejects(f.run(), { message: 'META_INVALID_TARGET' });
+      assert.deepEqual(f.requests, []);
+    }
+  }
+});
+
+test('an approved Trellis login rejects Rejoice credentials in either proof, even for listed Pages', async () => {
+  for (const target of destinations) {
+    for (const proof of ['userProof', 'pageProof']) {
+      const f = omitted(target);
+      f.input.businessVerified = true;
+      includeManagedPage(f);
+      f.data[proof].app_id = rejoiceApp;
+      await assert.rejects(f.run(), { message: 'META_TOKEN_MISMATCH' });
+    }
   }
 });
 
@@ -202,22 +222,41 @@ test('a listed, otherwise narrow pinned Page also requires explicit read targets
 test('only a one-time result can leave a fully verified pinned read with a non-isolated Page grant', async () => {
   for (const target of [source, ...destinations]) {
     for (const listed of [true, false]) {
-      for (const broaden of [
-        proof => proof.granular_scopes[1].target_ids.push('999'),
-        proof => proof.granular_scopes[0].target_ids.push('999'),
-        proof => proof.scopes.push('pages_manage_posts'),
-        proof => proof.granular_scopes.push({ scope: 'pages_manage_posts', target_ids: [target[0]] }),
-        proof => { proof.scopes = ['pages_read_engagement']; },
+      for (const [reason, broaden] of [
+        ['read_other_targets', proof => proof.granular_scopes[1].target_ids.push('999')],
+        ['read_other_targets', proof => proof.granular_scopes[0].target_ids.push('999')],
+        ['read_extra_permissions', proof => proof.scopes.push('pages_manage_posts')],
+        ['read_extra_permissions', proof => proof.granular_scopes.push({ scope: 'pages_manage_posts', target_ids: [target[0]] })],
+        ['read_missing_list', proof => { proof.scopes = ['pages_read_engagement']; }],
       ]) {
         const f = omitted(target);
         if (target !== source) f.input.businessVerified = true;
         if (listed) includeManagedPage(f);
         broaden(f.data.pageProof);
-        await assert.rejects(f.run(), error => error.message === 'META_READ_VERIFIED_NOT_SAVED' &&
+        await assert.rejects(f.run(), error => error.message === 'META_READ_VERIFIED_NOT_SAVED' && error.reason === reason &&
           Object.keys(error).length === 0 && !error.cause);
         assert.deepEqual(f.requests.slice(-3), [target[0], '', 'me']);
       }
     }
+  }
+});
+
+test('combined discard reasons describe only the Page proof after exact final identity checks', async () => {
+  for (const [missing, extra, other, reason] of [
+    [true, true, false, 'read_missing_list_extra_permissions'],
+    [true, false, true, 'read_missing_list_other_targets'],
+    [false, true, true, 'read_extra_permissions_other_targets'],
+    [true, true, true, 'read_missing_list_extra_permissions_other_targets'],
+  ]) {
+    const f = omitted(destinations[0]);
+    f.input.businessVerified = true;
+    const proof = f.data.pageProof;
+    if (missing) proof.scopes = ['pages_read_engagement'];
+    if (extra) proof.scopes.push('pages_manage_posts');
+    if (other) proof.granular_scopes[1].target_ids.push('999');
+    await assert.rejects(f.run(), error => error.reason === reason && JSON.stringify(error) === '{}');
+    f.data.owner.id = '999';
+    await assert.rejects(f.run(), error => error.message === 'META_PAGE_MISMATCH' && error.reason === undefined);
   }
 });
 
@@ -228,7 +267,8 @@ test('no one-time result for unaudited or unpinned listed Pages, other apps or I
   ]) {
     includeManagedPage(f);
     f.data.pageProof.granular_scopes[1].target_ids.push('999');
-    await assert.rejects(f.run(), { message: 'META_SCOPE_MISMATCH' });
+    await assert.rejects(f.run(), { message: 'META_INVALID_TARGET' });
+    assert.deepEqual(f.requests, []);
   }
 });
 
@@ -316,10 +356,9 @@ test('only canonical positive exchange seconds are accepted when supplied', asyn
   }
 });
 
-test('absent and string lifetimes stay disabled for other apps, unaudited targets and Instagram', async () => {
+test('absent and string lifetimes stay disabled for unrelated apps and Instagram', async () => {
   for (const lifetime of [undefined, '120']) {
-    for (const f of [omitted(source, 'facebook', '101'), omitted(destinations[0]), omitted(source, 'instagram')]) {
-      includeManagedPage(f);
+    for (const f of [fixture(), fixture('instagram')]) {
       f.data.exchange.expires_in = lifetime;
       await assert.rejects(f.run(), { message: 'META_INVALID_EXCHANGE' });
     }

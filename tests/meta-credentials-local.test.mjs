@@ -378,7 +378,7 @@ test('Meta credential migrations on a fresh, isolated PostgreSQL database', asyn
     });
   }
 
-  await t.test('the HTTP handler round-trips through real SQL without exposing credentials or contacting Meta', async () => {
+  await t.test('the new HTTP handler rejects legacy destination bindings and in-flight logins without contacting Meta', async () => {
     await role('service_role');
     const pageId = '444444444444444', pageName = 'Sweetwater Technology';
     const { bindingId } = await step('approve', { ...approval, branchId: other, pageId, pageName });
@@ -387,12 +387,7 @@ test('Meta credential migrations on a fresh, isolated PostgreSQL database', asyn
     const deps = {
       appOrigin: 'https://trellis.invalid', redirectUri: endpoint + '/callback', step,
       authenticate: async () => ({ actorId: actor.actorId, sessionId: actor.sessionId, role: 'owner' }),
-      verify: async grant => {
-        verifications++;
-        assert.ok(grant.code === 'fixture-http' && grant.appSecret === 'fixture-app' && grant.pageId === pageId);
-        return { pageId, pageName, instagramId: null, scopes: grant.scopes,
-          pageToken: 'fixture-private', expiresAt: new Date(Date.now() + 600_000).toISOString() };
-      },
+      verify: async () => { verifications++; },
     };
     async function request(action, data = {}, status = 200) {
       const response = await handleMetaRequest(new Request(endpoint, {
@@ -404,18 +399,21 @@ test('Meta credential migrations on a fresh, isolated PostgreSQL database', asyn
       assert.ok(!/fixture-(app|private|http)|appSecret|pageToken|_encrypted/.test(JSON.stringify(body)));
       return body;
     }
-    assert.equal((await request('options')).bindings[0].connected, false);
-    const { attemptId, authorizationUrl } = await request('begin', { bindingId, pageId, instagramId: null });
-    const state = new URL(authorizationUrl).searchParams.get('state');
+    await request('options', {}, 400);
+    await request('begin', { bindingId, pageId, instagramId: null }, 400);
+    // Simulate a popup already open when the old backend was replaced.
+    const { attemptId, state } = await step('begin', {
+      ...actor, branchId: other, bindingId, pageId, instagramId: null,
+    });
     assert.equal((await request('finish', { attemptId }, 409)).pending, true);
     const callback = new URL(deps.redirectUri);
     callback.search = new URLSearchParams({ state, code: 'fixture-http' });
     const result = await handleMetaRequest(new Request(callback), deps);
     assert.ok(result.ok && !(await result.text()).includes('fixture-http'));
-    assert.equal((await request('finish', { attemptId })).pageId, pageId);
+    assert.equal((await request('finish', { attemptId }, 400)).reason, 'identity_mismatch');
     await request('finish', { attemptId }, 400);
-    assert.equal(verifications, 1);
-    assert.equal((await request('options')).bindings[0].connected, true);
+    assert.equal(verifications, 0);
+    assert.equal((await step('options', { ...actor, branchId: other })).bindings[0].connected, false);
   });
 
   await t.test('changing the source invalidates pending consent and revocation erases the saved grant', async () => {

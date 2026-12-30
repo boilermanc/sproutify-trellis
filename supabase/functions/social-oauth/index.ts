@@ -269,7 +269,9 @@ Deno.serve(async (req: Request) => {
       return data;
     },
     adminStep: async (action: string, input: Record<string, unknown>) => {
-      const { data, error } = await supabase.rpc("meta_admin_step", { p_action: action, p_data: input });
+      const operation = action === "adminStatus" ? "status" : action === "adminApprove" ? "approve" : null;
+      if (!operation) throw new Error("Meta administration rejected");
+      const { data, error } = await supabase.rpc("trellis_meta_page_step", { p_action: operation, p_data: input });
       if (error || !data) throw new Error("Meta administration rejected");
       return data;
     },
