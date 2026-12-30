@@ -10,7 +10,7 @@
     "dev:autopilot": "vite --host 127.0.0.1 --port 4398 --strictPort --mode autopilot",
     "autopilot:day": "node --experimental-strip-types scripts/autopilot/day.ts",
     "test:autopilot": "node --experimental-strip-types --test tests/autopilot-*.test.mjs",
-    "test:autopilot:db": "node --experimental-strip-types --test tests/daily-autopilot-db.test.mjs",
+    "test:autopilot:db": "node --experimental-strip-types --test --test-concurrency=1 tests/daily-autopilot-db.test.mjs tests/discovery-autopilot-db.test.mjs",
     "build": "vite build",
     "test:leads": "node --test tests/lead-parser.test.mjs tests/lead-timeline.test.mjs tests/lead-activity.test.mjs tests/lead-email.test.mjs tests/lead-sequence.test.mjs tests/lead-quote.test.mjs tests/lead-followups.test.mjs tests/lead-board.test.mjs tests/lead-metrics.test.mjs tests/lead-csv.test.mjs tests/lead-bulk.test.mjs tests/lead-unsubscribe-lost.test.mjs tests/leads-light-theme.test.mjs tests/sweetwater-alerts.test.mjs tests/frontageiq-inbound-leads.test.mjs",
     "test:lead-sources-browser": "node tests/lead-sources-browser.mjs",

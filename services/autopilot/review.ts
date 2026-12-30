@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isDiscoveryUrl } from './discoverySources.ts';
 import { BRAND_NAMES } from './types.ts';
 
 export const REVIEW_BRANDS: Record<string, string> = {
@@ -29,12 +30,30 @@ const card = z.strictObject({
   fonts: z.strictObject({ display: z.literal('Georgia'), label: z.enum(['Consolas','Segoe UI']) }),
 });
 export const editorialCardSchema = card.omit({ id: true, caption: true });
+
+export function reviewOrigin({ brand, topicId }: { brand: string; topicId: string }): 'fresh' | 'library' {
+  return topicId.startsWith('topic_' + brand + '_fresh_') ? 'fresh' : 'library';
+}
+
+const source = z.strictObject({
+  title: text, path: text, evidence: text,
+  url: z.string().max(5000).optional(), observedAt: z.iso.datetime().optional(),
+});
+
+// A library record cannot acquire a live link. A discovered record must
+// retain both its pinned brand reference and its verified public source.
+function sourceMatches(row: { brand: string; topicId: string; source: z.infer<typeof source> }) {
+  if (!isBrandEvidence(row.brand, row.source.path)) return false;
+  const { url, observedAt } = row.source;
+  if (reviewOrigin(row) === 'library') return url === undefined && observedAt === undefined;
+  return !!observedAt && !!url && url.startsWith('https://') && isDiscoveryUrl(row.brand, url);
+}
+
 const item = z.strictObject({
   id: z.uuid(), revision: count, status, brand: text, channel: z.enum(['facebook','instagram']),
-  topicId: text, question: text, caption: text, card,
-  source: z.strictObject({ title: text, path: text, evidence: text }),
+  topicId: text, question: text, caption: text, card, source,
 }).refine(row => Object.hasOwn(REVIEW_BRANDS, row.brand)
-  && isBrandEvidence(row.brand, row.source.path)
+  && sourceMatches(row)
   && (row.channel === 'facebook' || Object.hasOwn(BRAND_NAMES, row.brand))
   && (row.channel !== 'instagram' || row.caption.length <= 2200)
   && row.topicId.startsWith('topic_' + row.brand + '_')
@@ -44,8 +63,8 @@ const item = z.strictObject({
 export const snapshotSchema = z.strictObject({
   day, today: day, paused: z.boolean(), notices: z.array(text),
   history: z.array(z.strictObject({ day, total: count, reviewed: count, held: count })),
-  items: z.array(item).max(10),
-}).refine(s => new Set(s.items.map(i => i.brand + '/' + i.channel)).size === s.items.length
+  items: z.array(item).max(20),
+}).refine(s => new Set(s.items.map(i => i.brand + '/' + i.channel + '/' + reviewOrigin(i))).size === s.items.length
   && new Set(s.items.map(i => i.id)).size === s.items.length);
 
 export type ReviewItem = z.infer<typeof item>;

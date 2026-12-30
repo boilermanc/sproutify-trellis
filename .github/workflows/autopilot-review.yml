@@ -11,6 +11,8 @@ on:
       - 'services/autopilot/**'
       - 'scripts/autopilot/**'
       - 'supabase/migrations/*autopilot*.sql'
+      - 'supabase/functions/autopilot-discovery/**'
+      - 'supabase/functions/_shared/trend-radar.mjs'
       - 'tests/*autopilot*.test.mjs'
 permissions:
   contents: read

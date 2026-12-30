@@ -2,27 +2,48 @@
 
 ## Signed-in daily review
 
-Sign in to Trellis as an active **owner or administrator**, then open **Content Studio → Autopilot** or `/?view=autopilot`. The **Publishing off** badge applies to this review workflow. A review decision never authorizes a post. This feature makes no billable model or provider calls, reads no social credentials and writes nothing to the publishing queue. Manual publishing in other modules remains separate.
+Sign in to Trellis as an active **owner or administrator**, then open **Content Studio → Autopilot** or `/?view=autopilot`. **Publishing off** applies to this workflow. A review decision never authorizes a post. Autopilot reads no social credentials and writes nothing to the publishing queue. Manual publishing in other modules remains separate.
 
-The Hub prepares drafts at **11:00 UTC daily** (6 a.m. EST or 7 a.m. EDT). It uses the date in `America/New_York` and runs without an open browser. Each active brand gets one new audience question per day from a finite set of reviewed sources.
+The Hub uses the date in `America/New_York` and runs without an open browser. Each eligible brand normally gets one audience question per day.
+
+| Daily run | What happens |
+|---|---|
+| **10:30 UTC** (5:30 a.m. EST or 6:30 a.m. EDT) | **Discovery** starts inactive. After administrator activation, the worker checks public sources and prepares drafts from each brand's reviewed evidence. |
+| **11:00 UTC** (6 a.m. EST or 7 a.m. EDT) | The **library** supplies a reviewed topic for each eligible brand still missing drafts. It also runs when discovery is inactive. |
+
+Discovery can make one billable Gemini 3.1 Flash-Lite request per eligible brand, up to seven per day. The [worker](../supabase/functions/autopilot-discovery/writer.ts) applies a **$0.25 daily estimate ceiling**. Before generation the Hub reserves $0.005 per eligible call, up to $0.035 at the current seven-brand limit. Missing usage reports leave the reservation in place. Provider billing determines actual charges. The worker never retries a billable request. Review actions and library preparation make no model calls.
 
 | Brands | Drafts per brand | Daily total |
 |---|---|---|
 | ATL Urban Farms, Rekkrd, Rejoice | One Facebook caption and one Instagram caption with shared artwork | 6 |
 | Frontage IQ, 24/7 Morning Brief, Sweetwater Technology, Pera | One Facebook caption with artwork | 4 |
 
-With all seven brands active, the initial 147 topics cover **21 days and 210 drafts**. Pera uses the `pera` branch for [hellopera.com](https://hellopera.com/). Pera Home is excluded. An inactive brand, an incomplete pair or a depleted source pack can reduce the total. Check the notices above the drafts. The system leaves gaps when it runs out of usable material.
+With all seven brands active, a full day normally has **10 channel drafts**. If library drafts already exist when discovery runs, both sets remain reviewable, up to **20 drafts**. Earlier decisions stay attached to their original drafts. The initial library alone covers 21 full days with 147 topics and 210 drafts. Pera uses the `pera` branch for [hellopera.com](https://hellopera.com/). Pera Home is excluded. Check notices when a brand is inactive or usable material runs out.
 
-1. Filter by brand and status. Compare the captions, enlarge the artwork and check the source evidence and revision beneath the card. The references describe the cited snapshots. Verify time-sensitive claims independently, especially for Morning Brief.
+### Check the evidence
+
+Every topic includes a reference to a specific version of the brand's own material. Discovery also checks [approved public feeds](../supabase/functions/autopilot-discovery/feeds.ts) for context. ATL Urban Farms and 24/7 Morning Brief use local National Weather Service forecasts. Rejoice uses U.S. Naval Observatory daylight times. Frontage IQ uses an aggregate Forsyth County residential permit count. Rekkrd, Sweetwater Technology and Pera use topic cues from Craft Recordings, Google Workspace Updates and the Library of Congress's Folklife Today, respectively.
+
+The **Discovery** filter includes three kinds of draft.
+
+- **Fresh draft** uses public context. Follow the linked source and check the evidence. **Checked** shows when the worker checked that source in Eastern time. Verify publication dates and time-sensitive claims independently, especially for Morning Brief.
+- **Brand evidence only** uses a model draft based on the reviewed brand material when no usable public update was available.
+- **Editorial fallback** uses a [reviewed alternative](../supabase/functions/autopilot-discovery/backup.ts) when the model was unavailable or its copy failed checks.
+
+The last two show a **Brand website** link for reference. Neither claims a new website observation. **Library** identifies a draft from the original topic pack. Hold a draft if the evidence falls short.
+
+### Review a day
+
+1. **All sources** shows discovery drafts first, then library drafts. Filter by brand, **Discovery** or **Library**, and status. Source counts reflect the selected brand. Status counts also reflect the selected source. Each channel counts separately, even when two captions share artwork. Compare the captions, enlarge the graphic and check the evidence.
 2. Use **Mark reviewed** or **Hold** on each channel. **Reopen** and **Release hold** return that draft to pending. Each change records the operator, session, item and revision. If another reviewer edited the item or a response is uncertain, select **Refresh** before deciding again.
-3. **Run history** shows totals and current decisions for each day across brands. Select a date to review earlier drafts. **Today → Prepare today** fills missing drafts across all brands, even if a filter is applied. Repeating it preserves existing work and decisions. It cannot backfill previous dates or create future batches.
-4. **Pause preparation** stops new batches globally. Existing drafts remain reviewable. **Resume preparation** allows the next daily run. To fill gaps immediately, select **Prepare today** after resuming.
+3. **Run history** shows totals and current decisions for each day across brands. Select a date to review earlier drafts. **Today → Prepare today** fills gaps from the library across all brands, even with filters applied. It preserves existing work and decisions, runs no discovery and cannot backfill earlier dates or prepare future batches.
+4. **Pause preparation** stops both runs globally and invalidates unfinished discovery results. Calls already sent can still incur charges. Existing drafts remain reviewable. **Resume preparation** permits the next enabled runs. It leaves an inactive discovery timer inactive. To fill gaps immediately, select **Prepare today** after resuming.
 
 ## Release and recovery
 
 ### Verify offline
 
-Use Node 22.18 or newer. The [database test](../tests/daily-autopilot-db.test.mjs) uses a disposable in-memory Hub, synthetic sessions, a simulated timer and the actual editorial pack. Follow the [PGlite setup](MIGRATION_HISTORY_RECOVERY.md) for `@electric-sql/pglite@0.5.8` and `PGLITE_MODULE` if needed.
+Use Node 22.18 or newer. The [review](../tests/daily-autopilot-db.test.mjs) and [discovery](../tests/discovery-autopilot-db.test.mjs) database tests use a disposable in-memory Hub, synthetic sessions, simulated timers and the actual editorial pack. Follow the [PGlite setup](MIGRATION_HISTORY_RECOVERY.md) for `@electric-sql/pglite@0.5.8` and `PGLITE_MODULE` if needed.
 
 ```sh
 npm run test:autopilot
@@ -31,14 +52,22 @@ npm exec -- tsc --noEmit --allowJs false
 npm run build
 ```
 
-Check the signed-in route on desktop and mobile with an isolated test account or mocked RPC. Verify the graphic, filters, one held and one reviewed caption, stale edit recovery, history and pause/resume. The local simulator below exercises a different workflow.
+Check the signed-in route on desktop and mobile with an isolated test account or mocked RPC. Verify both origins, source links and times, filters, one held and one reviewed caption, stale edit recovery, history and pause/resume. The local simulator below exercises a different workflow.
 
-### Install the approved release
+### Install the review library on a new Hub
 
 1. Confirm the exact reviewed revision, previous working UI build and the Trellis Hub binding in Supabase Switchboard. Before any write, verify the seven active branch identities, owner/admin session access, UTC `pg_cron` configuration and any existing job named `trellis-autopilot-daily-review`. Stop on a conflicting job or unexpected existing data. Use the repository's authorized migration workflow.
 2. Apply only the [daily review migration](../supabase/migrations/20261230194540_autopilot_daily_review.sql) for this change. Confirm one active job with schedule `0 11 * * *` and command `SELECT private.autopilot_prepare()`. Check that only authenticated callers can execute `public.autopilot_review`, its session checks deny non-administrators, and browser roles have no table or private function privileges. The timer is inert until a source pack exists.
 3. Deploy the compatible UI. When the authorized release includes the first batch, use the same revision's [seedSql()](../scripts/autopilot/seed.ts) on a trusted release machine. Pass the generated SQL privately to the authorized Hub operation. Keep the pack out of logs, the frontend bundle and migration history. The seed installs the verified pack and prepares today's missing drafts in one transaction unless paused. Repeating the same seed is safe. A different pack is rejected.
 4. Verify **Daily review** and **Run history** with an authorized session. Expect seven questions, ten pending drafts on a fresh full day, and no new delivery jobs. Check the next timer run independently of the initial seed. If the count falls short, inspect notices, pause state, branch identities and source coverage before retrying.
+
+### Stage and activate Phase 2 discovery
+
+1. Verify the reviewed Hub revision, the existing library and its timer, the prior working UI and a recovery point for the review data. Confirm UTC `pg_cron`, `pg_net`, the seven branch identities and the authorized server-side model configuration. Keep credentials, request headers and raw provider responses out of reports.
+2. Apply the [discovery migration](../supabase/migrations/20261230201309_autopilot_discovery.sql) after the review migration. It stages `trellis-autopilot-discovery` **inactive** at `30 10 * * *` with command `SELECT private.autopilot_discover()`. Reapplying preserves the operator's switch. Confirm the timer's owner, database and state. Keep the 11:00 library job unchanged. Preserve the installed source pack and previous decisions.
+3. Deploy the matching [Edge worker](../supabase/functions/autopilot-discovery/handler.ts) and UI before activation. Verify the worker accepts the Hub's one-use request format and rejects a missing request code. Confirm only the service role can claim a run, reserve the cost and submit results. Verify the UI still reads the existing library through `public.autopilot_review`.
+4. With explicit authorization for billable calls, a database administrator can activate only the verified discovery timer. Check the global pause separately. Activation permits the next scheduled run. Even a manual start requires the timer to be active.
+5. Verify completion in `private.autopilot_discovery_runs` for the New York date. A worker HTTP 202 only acknowledges receipt. Check for `finished`, the created count, any missing brands, model call count and estimated cost in millionths of a dollar. Compare with **Daily review** after both runs. Confirm prior decisions remain intact and no delivery jobs were created.
 
 ### Add more topics
 
@@ -46,9 +75,10 @@ Before exhaustion, review new questions, evidence, captions and cards against th
 
 ### Pause first if a release fails
 
-1. Select **Today → Pause preparation**, then **Refresh** and confirm the paused state. If the UI is unavailable, use the same authenticated owner/admin session through the Hub review RPC with action `pause` and empty data. Verify `paused: true` with `snapshot`. If that cannot be confirmed, stop the release and obtain authorization for a database operator to suspend only the named review timer.
-2. Roll back the UI to the recorded working revision if needed. Keep the private source pack, drafts, review decisions, audit history and access controls intact. Avoid dropping the schema, rerunning old migrations or changing other scheduled jobs.
-3. Correct the issue in a reviewed forward change and repeat the offline checks. Confirm the Hub identity, timer, history and paused state. Resume only after the repair is authorized and verified. If the timer was suspended separately, have the authorized operator restore its original schedule before resuming.
+1. Select **Today → Pause preparation**, then **Refresh** and confirm the paused state. If the UI is unavailable, use the same authenticated owner/admin session through the Hub review RPC with action `pause` and empty data. Verify `paused: true` with `snapshot`. If that cannot be confirmed, stop the release and obtain authorization for a database operator to suspend just the two named Autopilot timers.
+2. A discovery request has five minutes to be claimed. Once claimed, the worker has five minutes to finish. If a run failed or expired, keep its record. Never replay a request, clear the daily limit or assume a missing usage report means no charge. Check the library run for missing brands.
+3. For a discovery-only failure, an authorized administrator can disable the discovery timer and confirm it is inactive before resuming library preparation. **Prepare today** can fill remaining gaps. Keep a UI that understands fresh evidence and both draft origins. The original library-only client rejects mixed days.
+4. Preserve the private source pack, run records, drafts, decisions, audit history and access controls. Correct the issue in a reviewed forward change and repeat the offline checks. Verify the Hub, both schedules, pause state and prior decisions before any authorized reactivation.
 
 ## Local simulator only
 
