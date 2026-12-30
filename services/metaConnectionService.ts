@@ -12,12 +12,15 @@ export interface MetaClient {
 
 // Public identity pins only. The server independently verifies the branch,
 // administrator approval, and provider grant for this exact Page.
-export const trellisAppId = '1914313466690825';
+const trellis = { appId: '1914313466690825', appLabel: 'Trellis', singlePage: false } as const;
 export const trellisPages = [
-  { slug: 'frontageiq', pageName: 'Frontage IQ', pageId: '1616428924879090' },
-  { slug: '247-morning-brief', pageName: '24/7 Morning Brief', pageId: '1518246971375845' },
-  { slug: 'sweetwater-technology', pageName: 'Sweetwater Technology', pageId: '1451431684722407' },
-  { slug: 'pera', pageName: 'Pera', pageId: '1508039525731255' },
+  { slug: 'frontageiq', pageName: 'Frontage IQ', pageId: '1616428924879090', ...trellis },
+  {
+    slug: '247-morning-brief', pageName: '24/7 Morning Brief', pageId: '1518246971375845',
+    appId: '3724311734401210', appLabel: 'Trellis Morning Brief', singlePage: true,
+  },
+  { slug: 'sweetwater-technology', pageName: 'Sweetwater Technology', pageId: '1451431684722407', ...trellis },
+  { slug: 'pera', pageName: 'Pera', pageId: '1508039525731255', ...trellis },
 ] as const;
 export const rejoicePageId = '887035347819963';
 const rejoiceAppId = '2339658906483600';
@@ -59,7 +62,7 @@ export function validateTrellisOptions(input: unknown, platform: MetaTarget['pla
   const [binding] = result.bindings;
   // Instagram can show linkage guidance only. It has no approved login yet.
   if (!page || result.bindings.length > 1 || (binding && (platform !== 'facebook' ||
-    binding.appLabel !== 'Trellis' || binding.pageId !== page.pageId || binding.pageName !== page.pageName))) {
+    binding.appLabel !== page.appLabel || binding.pageId !== page.pageId || binding.pageName !== page.pageName))) {
     throw new Error('Unexpected Trellis identity.');
   }
   return result;
@@ -83,7 +86,7 @@ export function validateMetaAuthorization(url: string, target: MetaTarget & Iden
   const authorization = new URL(url);
   const params = authorization.searchParams;
   const appId = target.pageId === rejoicePageId ? rejoiceAppId
-    : trellisPages.some(row => row.pageId === target.pageId) ? trellisAppId : undefined;
+    : trellisPages.find(row => row.pageId === target.pageId)?.appId;
   const expected = ['client_id', 'redirect_uri', 'scope', 'state', 'response_type'];
   const state = params.get('state');
   if (authorization.origin !== 'https://www.facebook.com' || authorization.username || authorization.password

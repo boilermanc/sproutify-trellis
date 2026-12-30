@@ -85,10 +85,10 @@ function Controls({ branchId, branchSlug, client = metaAdminService, onApproved 
         </div>
       </dl>
       {status.state === 'blocked' && <p className="rounded-xl bg-amber-50 p-3 text-amber-950">
-        Setup is blocked. Ask an administrator to check the Trellis app configuration and confirm that this Page belongs to this brand.
+        Setup is blocked. Ask an administrator to check the {status.appLabel} app configuration and confirm that this Page belongs to this brand.
       </p>}
       {status.state === 'missing_secret' && <p role="status" className="rounded-xl bg-amber-50 p-3 text-amber-950">
-        Page approval is paused. Ask an administrator to securely configure the Trellis app secret on the server, then refresh status. Never enter a secret here.
+        Page approval is paused. Ask an administrator to securely configure the {status.appLabel} app secret on the server, then refresh status. Never enter a secret here.
       </p>}
       {status.state === 'approved' && <div className="space-y-2">
         <p>This Page is approved in Trellis. Review the separate Facebook login to continue.</p>

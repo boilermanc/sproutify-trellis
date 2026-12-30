@@ -12,6 +12,8 @@ const identity = { pageId: '1616428924879090', instagramId: null };
 const trellisApp = '1914313466690825';
 const trellis = { ...identity, pageName: 'Frontage IQ', appId: trellisApp };
 const approved = { ...trellis, state: 'approved', appLabel: 'Trellis', revision: 'a'.repeat(64), canRotate: false };
+const morning = { pageId: '1518246971375845', pageName: '24/7 Morning Brief', appId: '3724311734401210', instagramId: null };
+const morningApproval = { ...approved, ...morning, appLabel: 'Trellis Morning Brief' };
 const rejoice = { appId: '2339658906483600', pageId: '887035347819963', pageName: 'Rejoice, the app', instagramId: null };
 const bindingId = crypto.randomUUID(), attemptId = crypto.randomUUID();
 const state = 'meta.' + crypto.randomUUID();
@@ -114,10 +116,80 @@ test('Rejoice self-reconnect remains independent of dedicated Trellis app approv
   assert.deepEqual(calls, ['options', 'begin', 'claim', 'commit']);
 });
 
+test('Morning Brief uses its own approval, app and read-only login through commit', async () => {
+  const calls = [];
+  let stateOfApproval = 'ready';
+  const { post } = fixture({
+    adminStep: async (action, data) => {
+      calls.push(action);
+      if (action === 'adminStatus') return { ...morningApproval, state: stateOfApproval };
+      assert.equal(data.appId, morning.appId);
+      assert.equal(data.pageId, morning.pageId);
+      stateOfApproval = 'approved';
+      return { success: true };
+    },
+    step: async action => {
+      calls.push(action);
+      if (action === 'options') return { bindings: [{ ...binding, ...morning, appLabel: morningApproval.appLabel }] };
+      if (action === 'begin') return { ...morning, state, attemptId };
+      if (action === 'claim') return morning;
+      return { success: true };
+    },
+    verify: async data => {
+      assert.equal(data.businessVerified, true);
+      assert.equal(data.appId, morning.appId);
+      assert.deepEqual(data.scopes, scopes);
+      return { ...morning, pageToken: privateMarker, scopes, expiresAt };
+    },
+  });
+  const own = { pageId: morning.pageId, instagramId: null };
+  const status = await (await post('adminStatus')).json();
+  assert.equal(status.appLabel, morningApproval.appLabel);
+  assert.equal(status.appId, morning.appId);
+  assert.equal((await post('adminApprove', { pageId: status.pageId, appId: status.appId, revision: status.revision })).status, 200);
+  assert.equal((await (await post('options')).json()).bindings[0].appLabel, morningApproval.appLabel);
+  const login = await (await post('begin', { bindingId, ...own })).json();
+  const url = new URL(login.authorizationUrl);
+  assert.equal(url.searchParams.get('client_id'), morning.appId);
+  assert.equal(url.searchParams.get('scope'), scopes.join(','));
+  assert.deepEqual(await (await post('finish', { attemptId })).json(), { success: true, ...own });
+  assert.deepEqual(calls, ['adminStatus', 'adminApprove', 'options', 'begin', 'claim', 'adminStatus', 'commit']);
+});
+
+test('Morning Brief refuses stale labels, shared approvals and another Page’s authorization', async () => {
+  for (const wrong of [
+    { ...morningApproval, appLabel: 'Trellis' }, { ...morningApproval, appId: trellisApp },
+    { ...morningApproval, appId: rejoice.appId }, { ...morningApproval, appLabel: undefined },
+    { ...morningApproval, state: 'ready' }, approved,
+  ]) {
+    const actions = [];
+    const { post } = fixture({
+      adminStep: async () => wrong,
+      step: async action => {
+        actions.push(action);
+        return action === 'claim' ? { ...morning, businessVerified: true } : { success: true };
+      },
+      verify: async () => actions.push('verify'),
+    });
+    const result = await post('finish', { attemptId });
+    assert.deepEqual(await result.json(), { success: false, terminal: true, reason: 'identity_mismatch' });
+    assert.deepEqual(actions, ['claim', 'fail']);
+  }
+  let approvals = 0;
+  const { post } = fixture({ adminStep: async () => { approvals++; return { success: true }; } });
+  for (const [pageId, appId] of [[morning.pageId, trellisApp], [morning.pageId, rejoice.appId],
+    [trellis.pageId, morning.appId], [rejoice.pageId, morning.appId]]) {
+    assert.equal((await post('adminApprove', { pageId, appId, revision: approved.revision })).status, 400);
+  }
+  assert.equal(approvals, 0);
+});
+
 test('wrong app, wrong Page and unknown routes never reach the dialog or grant verifier', async () => {
   for (const wrong of [
     { ...trellis, appId: rejoice.appId }, { ...rejoice, appId: trellisApp }, { ...trellis, appId: '123' },
     { ...trellis, pageId: '123' }, { ...trellis, pageName: 'Pera' },
+    { ...morning, appId: trellisApp }, { ...morning, appId: rejoice.appId }, { ...morning, appLabel: 'Trellis' },
+    { ...trellis, appId: morning.appId }, { ...rejoice, appId: morning.appId },
   ]) {
     const calls = [];
     const { post } = fixture({
@@ -184,7 +256,7 @@ test('provider failures, identity swaps, broader permissions and expired grants 
 });
 
 test('only the audited app and exact approved Facebook target can use direct business verification', async () => {
-  for (const override of [{}, { state: 'ready' }, { state: 'missing_secret' }, { revision: null }, { appId: rejoice.appId },
+  for (const override of [{}, morningApproval, { state: 'ready' }, { state: 'missing_secret' }, { revision: null }, { appId: rejoice.appId },
     { pageName: 'Pera' }, { pageId: '1508039525731255', pageName: 'Pera' }, { appLabel: 'Rejoice' }, { canRotate: true }]) {
     const transitions = [];
     let statusInput, providerInput;

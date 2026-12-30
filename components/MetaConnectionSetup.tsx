@@ -3,7 +3,7 @@ import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
 import MetaAdminControls from './MetaAdminControls';
 import {
   activeIdentity, confirmMetaIdentity, metaConnectionService, MetaPendingError, MetaTerminalError,
-  rejoicePageId, trellisAppId, trellisPages, validateMetaOptions, validateTrellisOptions,
+  rejoicePageId, trellisPages, validateMetaOptions, validateTrellisOptions,
   watchMetaVerification, type MetaClient, type MetaOptions, type MetaTarget,
 } from '../services/metaConnectionService';
 
@@ -34,17 +34,18 @@ export function validateRejoiceOptions(input: unknown): MetaOptions {
 
 // A change of destination discards the entire form, including consent.
 export default function MetaConnectionSetup(props: Props) {
+  const page = props.client ? undefined : trellisPages.find(row => row.slug === props.branch.slug);
   if ((props.branch.slug === 'rejoice') !== !!props.reconnectRejoice ||
     (props.reconnectRejoice && props.platform !== 'facebook') ||
-    (!props.client && !props.reconnectRejoice && !trellisPages.some(page => page.slug === props.branch.slug))) {
+    (!props.client && !props.reconnectRejoice && !page)) {
     return <button type="button" onClick={props.onBack}>Account unavailable. Back to connections</button>;
   }
   return <Fragment key={JSON.stringify([props.branch.id, props.branch.slug, props.platform])}>
-    <Setup {...props} />
+    <Setup {...props} page={page} />
   </Fragment>;
 }
 
-function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice }: Props) {
+function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice, page }: Props & { page?: typeof trellisPages[number] }) {
   const fixture = !!client;
   const api = client ?? metaConnectionService;
   const target = { branchId: branch.id, platform };
@@ -221,7 +222,7 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice 
           ? 'Renew read-only access to Rejoice, the app. Trellis keeps its saved publishing and Instagram credentials. Stop if Meta asks to remove accounts or expand permissions.'
           : fixture ? 'Simulate a read-only login for this brand and channel. Publishing stays off.'
           : instagram ? 'Instagram requires a separately verified professional account linked to this brand’s Facebook Page.'
-          : 'The Trellis app requests read-only access to this Facebook Page. Each brand needs separate approval and login. Publishing stays off.'}</p>
+          : `The ${page?.appLabel} app requests read-only access to this Facebook Page. Each brand needs separate approval and login. Publishing stays off.`}</p>
       </div>
       {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
       {busy && <p role="status" className="text-sm font-semibold">Checking connection…</p>}
@@ -242,7 +243,7 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice 
               <span className="min-w-0 break-words text-sm leading-6">
                 <strong className="block">Facebook Page · {row.pageName}</strong>
                 Page ID {row.pageId}{instagram && row.instagramId && ' · Instagram ID ' + row.instagramId}
-                <span className="block">Meta sign-in app · {row.appLabel}{!fixture && !reconnectRejoice && ' · App ID ' + trellisAppId}</span>
+                <span className="block">Meta sign-in app · {row.appLabel}{page && ' · App ID ' + page.appId}</span>
                 <span className="block text-xs font-semibold text-slate-600">
                   {instagram && !row.instagramId ? 'No approved Instagram link' :
                     activeIdentity(row) ? 'Identity verified until ' + new Date(row.expiresAt!).toLocaleString() : 'Login required'}
@@ -264,6 +265,8 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice 
               </div> : attemptId ? <div className="space-y-3">
                 {watching && <p role="status" className="text-sm">{fixture
                   ? 'Simulated login started. Trellis will verify this fixture automatically.'
+                  : page?.singlePage
+                  ? `Select only ${page.pageName}. Stop if another Page is selected or Meta asks for extra permissions. Return to this tab within five minutes for automatic verification.`
                   : 'Keep existing Pages selected and add only the intended Page. Finish signing in within five minutes, then return to this tab. Trellis checks automatically.'}</p>}
                 <div className="flex flex-wrap gap-2">
                   {watching
@@ -274,7 +277,8 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice 
                   <button type="button" className="min-h-11 px-4 text-sm font-semibold underline" disabled={busy} onClick={cancel}>Cancel attempt</button>
                 </div>
               </div> : <>
-                <p className="text-sm text-slate-600">Facebook shows the app name {binding.appLabel} during login. The Page keeps its existing owner.</p>
+                <p className="text-sm text-slate-600">Facebook shows the app name {binding.appLabel} during login. The Page keeps its existing owner.
+                  {page?.singlePage && ` Select only ${page.pageName}. Stop if another Page is selected or Meta asks for extra permissions.`}</p>
                 <label className="flex min-h-11 items-center gap-3 text-sm font-semibold">
                   <input type="checkbox" className="h-5 w-5 shrink-0 accent-emerald-700" disabled={busy} checked={consent} onChange={e => setConsent(e.target.checked)} />
                   <span className="min-w-0 break-words">Verify only {binding.pageName} · Page {binding.pageId}{instagram && ' · Instagram ' + binding.instagramId} for {branch.name} using the {binding.appLabel} app.</span>

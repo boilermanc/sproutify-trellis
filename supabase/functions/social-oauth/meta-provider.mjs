@@ -9,23 +9,20 @@ const canManage = tasks => validTasks(tasks) && tasks.some(task => management.ha
 
 // Public identity pins from docs/META_CONNECTIONS.md. Rejoice can renew
 // only its own Page. The four business Pages require their Trellis audit.
-const rejoiceApp = '2339658906483600';
-const trellisApp = '1914313466690825';
-const rejoicePage = '887035347819963';
+const trellis = { appId: '1914313466690825', appLabel: 'Trellis', requiresApproval: true };
+const morningApp = '3724311734401210';
 const directPages = new Map([
-  [rejoicePage, 'Rejoice, the app'],
-  ['1616428924879090', 'Frontage IQ'],
-  ['1518246971375845', '24/7 Morning Brief'],
-  ['1451431684722407', 'Sweetwater Technology'],
-  ['1508039525731255', 'Pera'],
+  ['887035347819963', { pageName: 'Rejoice, the app', appId: '2339658906483600', appLabel: 'Rejoice', requiresApproval: false }],
+  ['1616428924879090', { ...trellis, pageName: 'Frontage IQ' }],
+  ['1518246971375845', { pageName: '24/7 Morning Brief', appId: morningApp, appLabel: 'Trellis Morning Brief', requiresApproval: true }],
+  ['1451431684722407', { ...trellis, pageName: 'Sweetwater Technology' }],
+  ['1508039525731255', { ...trellis, pageName: 'Pera' }],
 ]);
+const reservedApps = new Set([...directPages.values()].map(route => route.appId));
 
 export function facebookRoute(pageId) {
-  const pageName = directPages.get(pageId);
-  if (!pageName) return null;
-  return pageId === rejoicePage
-    ? { appId: rejoiceApp, appLabel: 'Rejoice', pageName }
-    : { appId: trellisApp, appLabel: 'Trellis', pageName };
+  const route = directPages.get(pageId);
+  return route ? { ...route } : null;
 }
 
 function requireGrant(condition, code) {
@@ -58,11 +55,13 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
   requireGrant(expiry.every(timestamp) && expiry.some(t => t > 0), page ? 'META_PAGE_EXPIRY' : 'META_USER_EXPIRY');
   requireGrant(expiry.every(t => t === 0 || t > now), 'META_EXPIRED');
 
-  // The transient user token may already cover other Pages. Only an
-  // identity-only Page token can leave this function for encrypted storage.
+  // The Morning Brief app is dedicated to one Page. Reject excess access
+  // even on its temporary login, before any account or Page lookup.
+  const singlePageUser = !page && appId === morningApp;
   const allowed = scope => scopes.includes(scope) || scope === 'public_profile';
   const validScope = scope => typeof scope === 'string' && scope && scope === scope.trim();
   requireGrant(Array.isArray(data.scopes) && data.scopes.every(validScope), 'META_SCOPE_MISMATCH');
+  if (singlePageUser) requireGrant(data.scopes.every(allowed), 'META_SCOPE_MISMATCH');
   const complete = scopes.every(s => data.scopes.includes(s));
   const issues = { missingList: page && !complete, extraPermissions: page && !data.scopes.every(allowed),
     otherTargets: false };
@@ -74,16 +73,20 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
   let targetedRead = false;
   for (const permission of granular) {
     requireGrant(validScope(permission?.scope), 'META_SCOPE_MISMATCH');
+    if (singlePageUser) requireGrant(allowed(permission.scope), 'META_SCOPE_MISMATCH');
     if (page && !allowed(permission.scope)) {
       storable = false;
       issues.extraPermissions = true;
     }
+    // An incidental public_profile entry on the login can identify the
+    // operator. Only its Page permissions have Page targets.
     if (permission.target_ids === undefined || (!page && !scopes.includes(permission.scope))) continue;
     const target = permission.scope === 'instagram_basic' ? instagramId : pageId;
     requireGrant(Array.isArray(permission.target_ids), 'META_SCOPE_MISMATCH');
     const ids = permission.target_ids.map(id => Number.isSafeInteger(id) ? String(id) : id);
     requireGrant(ids.length && ids.every(numeric), 'META_SCOPE_MISMATCH');
     if (scopes.includes(permission.scope)) requireGrant(ids.includes(target), 'META_SCOPE_MISMATCH');
+    if (singlePageUser) requireGrant(ids.every(id => id === pageId), 'META_SCOPE_MISMATCH');
     if (page && ids.some(id => id !== target)) {
       storable = false;
       issues.otherTargets = true;
@@ -108,10 +111,11 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   const isTarget = row => row.id === pageId && typeof row.name === 'string' && row.name.trim() === pageName.trim();
   const route = facebookRoute(pageId);
   const pinned = !instagram && route?.appId === appId && route.pageName === pageName &&
-    (pageId === rejoicePage || input.businessVerified === true);
+    (input.appLabel === undefined || input.appLabel === route.appLabel) &&
+    (route.requiresApproval === false || input.businessVerified === true);
   // A reserved app or Page cannot fall through to generic listed-Page
   // validation, even if the operator controls both Pages.
-  if (route || appId === rejoiceApp || appId === trellisApp) requireGrant(pinned, 'META_INVALID_TARGET');
+  if (route || reservedApps.has(appId)) requireGrant(pinned, 'META_INVALID_TARGET');
 
   const graph = 'https://graph.facebook.com/' + version + '/';
   const signal = AbortSignal.timeout(20000);

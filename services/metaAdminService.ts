@@ -1,12 +1,13 @@
 import { z } from 'zod';
-import { trellisAppId, trellisPages } from './metaConnectionService.ts';
+import { trellisPages } from './metaConnectionService.ts';
 
 const statusSchema = z.strictObject({
-  appId: z.literal(trellisAppId), appLabel: z.literal('Trellis'),
+  appId: z.string(), appLabel: z.string(),
   pageId: z.string(), pageName: z.string(),
   state: z.enum(['blocked', 'missing_secret', 'ready', 'approved']),
   canRotate: z.literal(false), revision: z.string().regex(/^[0-9a-f]{64}$/),
-}).refine(input => trellisPages.some(page => page.pageId === input.pageId && page.pageName === input.pageName));
+}).refine(input => trellisPages.some(page => page.pageId === input.pageId && page.pageName === input.pageName &&
+  page.appId === input.appId && page.appLabel === input.appLabel));
 const statusResponse = statusSchema.safeExtend({ success: z.literal(true) });
 
 export type MetaAdminStatus = z.infer<typeof statusSchema>;

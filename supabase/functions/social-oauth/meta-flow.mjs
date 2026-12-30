@@ -21,11 +21,13 @@ const failureReasons = new Map([
 
 function matchesRoute(data) {
   const route = facebookRoute(data?.pageId);
-  return !!route && data.appId === route.appId && data.pageName === route.pageName;
+  return !!route && data.appId === route.appId && data.pageName === route.pageName
+    && (data.appLabel === undefined || data.appLabel === route.appLabel);
 }
 
 function trellisStatus(data) {
-  return matchesRoute(data) && facebookRoute(data.pageId).appLabel === 'Trellis' && data.appLabel === 'Trellis'
+  const route = facebookRoute(data?.pageId);
+  return route?.requiresApproval === true && matchesRoute(data) && data.appLabel === route.appLabel
     && data.canRotate === false && revision(data.revision)
     && ['blocked','missing_secret','ready','approved'].includes(data.state);
 }
@@ -88,7 +90,7 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
       if (!uuid(branchId) || platform !== 'facebook' || Object.keys(input).some(key => !keys.includes(key))) return reject();
       if (!read) {
         const route = facebookRoute(pageId);
-        if (route?.appLabel !== 'Trellis' || route.appId !== input.appId || !revision(input.revision)) return reject();
+        if (route?.requiresApproval !== true || route.appId !== input.appId || !revision(input.revision)) return reject();
         const result = await adminStep(action, { ...base, pageId, appId: input.appId, revision: input.revision });
         return result?.success === true ? json({ success: true }) : reject();
       }
@@ -141,7 +143,7 @@ export async function handleMetaRequest(req, { appOrigin, redirectUri, authentic
       // requires a current approval. Only Rejoice renews its own legacy Page.
       if (!matchesRoute(target) || target.instagramId !== null) throw new Error('META_PAGE_MISMATCH');
       let businessVerified = false;
-      if (facebookRoute(target.pageId).appLabel === 'Trellis') {
+      if (facebookRoute(target.pageId).requiresApproval !== false) {
         const approval = await adminStep('adminStatus', base);
         businessVerified = trellisStatus(approval) && approval.state === 'approved' && approval.pageId === target.pageId;
         if (!businessVerified) throw new Error('META_PAGE_MISMATCH');
