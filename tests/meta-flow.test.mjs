@@ -12,9 +12,13 @@ const identity = { pageId: '1616428924879090', instagramId: null };
 const trellisApp = '1914313466690825';
 const trellis = { ...identity, pageName: 'Frontage IQ', appId: trellisApp };
 const approved = { ...trellis, state: 'approved', appLabel: 'Trellis', revision: 'a'.repeat(64), canRotate: false };
-const morning = { pageId: '1518246971375845', pageName: '24/7 Morning Brief', appId: '3724311734401210', instagramId: null };
-const morningApproval = { ...approved, ...morning, appLabel: 'Trellis Morning Brief' };
+const dedicated = [
+  { pageId: '1518246971375845', pageName: '24/7 Morning Brief', appId: '3724311734401210', appLabel: 'Trellis Morning Brief' },
+  { pageId: '1451431684722407', pageName: 'Sweetwater Technology', appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology' },
+  { pageId: '1508039525731255', pageName: 'Pera', appId: '1489421586671603', appLabel: 'Trellis Pera' },
+];
 const rejoice = { appId: '2339658906483600', pageId: '887035347819963', pageName: 'Rejoice, the app', instagramId: null };
+const routes = [trellis, rejoice, ...dedicated];
 const bindingId = crypto.randomUUID(), attemptId = crypto.randomUUID();
 const state = 'meta.' + crypto.randomUUID();
 const binding = { ...identity, id: bindingId, pageName: 'Frontage IQ', appLabel: 'Trellis', connected: false, expiresAt: null };
@@ -116,58 +120,67 @@ test('Rejoice self-reconnect remains independent of dedicated Trellis app approv
   assert.deepEqual(calls, ['options', 'begin', 'claim', 'commit']);
 });
 
-test('Morning Brief uses its own approval, app and read-only login through commit', async () => {
+for (const route of dedicated) {
+  test(route.pageName + ' uses its own approval, app and read-only login through commit', () => checkLogin(route));
+  test(route.pageName + ' refuses stale labels and another Page’s approval', () => checkApproval(route));
+}
+
+async function checkLogin(route) {
+  const { appLabel, ...page } = route;
+  const selected = { ...page, instagramId: null };
   const calls = [];
   let stateOfApproval = 'ready';
   const { post } = fixture({
     adminStep: async (action, data) => {
       calls.push(action);
-      if (action === 'adminStatus') return { ...morningApproval, state: stateOfApproval };
-      assert.equal(data.appId, morning.appId);
-      assert.equal(data.pageId, morning.pageId);
+      if (action === 'adminStatus') return { ...approved, ...route, state: stateOfApproval };
+      assert.equal(data.appId, route.appId);
+      assert.equal(data.pageId, route.pageId);
       stateOfApproval = 'approved';
       return { success: true };
     },
     step: async action => {
       calls.push(action);
-      if (action === 'options') return { bindings: [{ ...binding, ...morning, appLabel: morningApproval.appLabel }] };
-      if (action === 'begin') return { ...morning, state, attemptId };
-      if (action === 'claim') return morning;
+      if (action === 'options') return { bindings: [{ ...binding, ...route }] };
+      if (action === 'begin') return { ...page, state, attemptId };
+      if (action === 'claim') return selected;
       return { success: true };
     },
     verify: async data => {
       assert.equal(data.businessVerified, true);
-      assert.equal(data.appId, morning.appId);
+      assert.equal(data.appId, route.appId);
       assert.deepEqual(data.scopes, scopes);
-      return { ...morning, pageToken: privateMarker, scopes, expiresAt };
+      return { ...selected, pageToken: privateMarker, scopes, expiresAt };
     },
   });
-  const own = { pageId: morning.pageId, instagramId: null };
+  const own = { pageId: route.pageId, instagramId: null };
   const status = await (await post('adminStatus')).json();
-  assert.equal(status.appLabel, morningApproval.appLabel);
-  assert.equal(status.appId, morning.appId);
+  assert.equal(status.appLabel, appLabel);
+  assert.equal(status.appId, route.appId);
   assert.equal((await post('adminApprove', { pageId: status.pageId, appId: status.appId, revision: status.revision })).status, 200);
-  assert.equal((await (await post('options')).json()).bindings[0].appLabel, morningApproval.appLabel);
+  assert.equal((await (await post('options')).json()).bindings[0].appLabel, appLabel);
   const login = await (await post('begin', { bindingId, ...own })).json();
   const url = new URL(login.authorizationUrl);
-  assert.equal(url.searchParams.get('client_id'), morning.appId);
+  assert.equal(url.searchParams.get('client_id'), route.appId);
   assert.equal(url.searchParams.get('scope'), scopes.join(','));
   assert.deepEqual(await (await post('finish', { attemptId })).json(), { success: true, ...own });
   assert.deepEqual(calls, ['adminStatus', 'adminApprove', 'options', 'begin', 'claim', 'adminStatus', 'commit']);
-});
+}
 
-test('Morning Brief refuses stale labels, shared approvals and another Page’s authorization', async () => {
+async function checkApproval(route) {
+  const approval = { ...approved, ...route };
   for (const wrong of [
-    { ...morningApproval, appLabel: 'Trellis' }, { ...morningApproval, appId: trellisApp },
-    { ...morningApproval, appId: rejoice.appId }, { ...morningApproval, appLabel: undefined },
-    { ...morningApproval, state: 'ready' }, approved,
+    { ...approval, appLabel: 'Trellis' }, { ...approval, appLabel: undefined }, { ...approval, state: 'ready' },
+    ...routes.filter(other => other !== route).flatMap(other => [
+      { ...approved, ...other }, { ...approval, appId: other.appId },
+    ]),
   ]) {
     const actions = [];
     const { post } = fixture({
       adminStep: async () => wrong,
       step: async action => {
         actions.push(action);
-        return action === 'claim' ? { ...morning, businessVerified: true } : { success: true };
+        return action === 'claim' ? { ...route, instagramId: null, businessVerified: true } : { success: true };
       },
       verify: async () => actions.push('verify'),
     });
@@ -175,21 +188,28 @@ test('Morning Brief refuses stale labels, shared approvals and another Page’s 
     assert.deepEqual(await result.json(), { success: false, terminal: true, reason: 'identity_mismatch' });
     assert.deepEqual(actions, ['claim', 'fail']);
   }
+}
+
+test('crossed Page and app approvals never reach the database', async () => {
   let approvals = 0;
   const { post } = fixture({ adminStep: async () => { approvals++; return { success: true }; } });
-  for (const [pageId, appId] of [[morning.pageId, trellisApp], [morning.pageId, rejoice.appId],
-    [trellis.pageId, morning.appId], [rejoice.pageId, morning.appId]]) {
-    assert.equal((await post('adminApprove', { pageId, appId, revision: approved.revision })).status, 400);
+  for (const route of routes) {
+    for (const other of routes) {
+      if (route === other && route !== rejoice) continue;
+      const body = { pageId: route.pageId, appId: other.appId, revision: approved.revision };
+      assert.equal((await post('adminApprove', body)).status, 400);
+    }
   }
   assert.equal(approvals, 0);
 });
 
 test('wrong app, wrong Page and unknown routes never reach the dialog or grant verifier', async () => {
   for (const wrong of [
-    { ...trellis, appId: rejoice.appId }, { ...rejoice, appId: trellisApp }, { ...trellis, appId: '123' },
+    { ...trellis, appId: '123' },
     { ...trellis, pageId: '123' }, { ...trellis, pageName: 'Pera' },
-    { ...morning, appId: trellisApp }, { ...morning, appId: rejoice.appId }, { ...morning, appLabel: 'Trellis' },
-    { ...trellis, appId: morning.appId }, { ...rejoice, appId: morning.appId },
+    ...dedicated.map(route => ({ ...route, instagramId: null, appLabel: 'Trellis' })),
+    ...routes.flatMap(route => routes.filter(other => other !== route)
+      .map(other => ({ ...route, instagramId: null, appId: other.appId }))),
   ]) {
     const calls = [];
     const { post } = fixture({
@@ -256,7 +276,7 @@ test('provider failures, identity swaps, broader permissions and expired grants 
 });
 
 test('only the audited app and exact approved Facebook target can use direct business verification', async () => {
-  for (const override of [{}, morningApproval, { state: 'ready' }, { state: 'missing_secret' }, { revision: null }, { appId: rejoice.appId },
+  for (const override of [{}, ...dedicated, { state: 'ready' }, { state: 'missing_secret' }, { revision: null }, { appId: rejoice.appId },
     { pageName: 'Pera' }, { pageId: '1508039525731255', pageName: 'Pera' }, { appLabel: 'Rejoice' }, { canRotate: true }]) {
     const transitions = [];
     let statusInput, providerInput;

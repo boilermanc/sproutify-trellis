@@ -75,20 +75,19 @@ function fixture(platform = 'facebook', appId = '101', pageId = '201', pageName 
 const source = ['887035347819963', 'Rejoice, the app'];
 const rejoiceApp = '2339658906483600';
 const trellisApp = '1914313466690825';
-const morningApp = '3724311734401210';
-const morning = ['1518246971375845', '24/7 Morning Brief'];
-const destinations = [
-  ['1616428924879090', 'Frontage IQ'],
-  morning,
-  ['1451431684722407', 'Sweetwater Technology'],
-  ['1508039525731255', 'Pera'],
+const dedicated = [
+  { page: ['1518246971375845', '24/7 Morning Brief'], appId: '3724311734401210' },
+  { page: ['1451431684722407', 'Sweetwater Technology'], appId: '1172297758736016' },
+  { page: ['1508039525731255', 'Pera'], appId: '1489421586671603' },
 ];
+const destinations = [['1616428924879090', 'Frontage IQ'], ...dedicated.map(row => row.page)];
+const routes = [{ page: source, appId: rejoiceApp }, { page: destinations[0], appId: trellisApp }, ...dedicated];
 function omitted([pageId, pageName] = source, platform = 'facebook', appId) {
-  const expectedApp = pageId === source[0] ? rejoiceApp : pageId === morning[0] ? morningApp : trellisApp;
-  const f = fixture(platform, appId ?? expectedApp, pageId, pageName);
+  const route = routes.find(row => row.page[0] === pageId);
+  const f = fixture(platform, appId ?? route?.appId ?? trellisApp, pageId, pageName);
   f.data.second.data = [];
   f.data.userProof.granular_scopes.push({ scope: 'pages_read_engagement', target_ids: ['999', pageId] });
-  if (pageId === morning[0]) {
+  if (dedicated.includes(route)) {
     f.data.userProof.scopes = [...f.input.scopes, 'public_profile'];
     f.data.userProof.granular_scopes = f.input.scopes.map(scope => ({ scope, target_ids: [pageId] }));
     f.data.list.data = [];
@@ -128,10 +127,11 @@ test('reserved Pages and apps reject forged approvals, crossed apps or Instagram
   for (const f of [
     omitted(['123', source[1]]), omitted([source[0], 'Wrong name']),
     omitted([destinations[0][0], destinations[1][1]]), omitted(source, 'facebook', '101'),
-    omitted(source, 'instagram'), omitted(destinations[0], 'instagram'),
-    omitted(source, 'facebook', trellisApp), ...destinations.map(target => omitted(target, 'facebook', rejoiceApp)),
-    omitted(morning, 'facebook', trellisApp), omitted(morning, 'instagram'),
-    ...[source, ...destinations.filter(t => t !== morning), ['123', morning[1]]].map(t => omitted(t, 'facebook', morningApp)),
+    ...routes.map(({ page }) => omitted(page, 'instagram')),
+    ...routes.flatMap(({ page, appId }) => [
+      omitted(['123', page[1]], 'facebook', appId),
+      ...routes.filter(row => row.appId !== appId).map(row => omitted(row.page, 'facebook', appId)),
+    ]),
   ]) {
     f.input.businessVerified = true;
     for (const listed of [false, true]) {
@@ -142,66 +142,70 @@ test('reserved Pages and apps reject forged approvals, crossed apps or Instagram
   }
 });
 
-test('Morning Brief rejects a broad temporary login before any account or Page lookup', async () => {
+for (const { page } of dedicated) {
+  test(page[1] + ' rejects a broad temporary login before any account or Page lookup', () => checkLogin(page));
+  test(page[1] + ' rejects stale labels, multi-Page grants and denied management', () => checkPage(page));
+}
+
+async function checkLogin(page) {
   for (const listed of [false, true]) {
     for (const broaden of [
       proof => proof.scopes.push('pages_manage_posts'),
       proof => proof.scopes.push('email'),
-      proof => proof.granular_scopes.push({ scope: 'pages_manage_posts', target_ids: [morning[0]] }),
+      proof => proof.granular_scopes.push({ scope: 'pages_manage_posts', target_ids: [page[0]] }),
       proof => proof.granular_scopes.push({ scope: 'business_management' }),
       proof => proof.granular_scopes.find(p => p.scope === 'pages_show_list').target_ids.push(destinations[0][0]),
       proof => proof.granular_scopes.find(p => p.scope === 'pages_read_engagement').target_ids.push(Number(destinations[0][0])),
     ]) {
-      const f = omitted(morning);
+      const f = omitted(page);
       f.input.businessVerified = true;
+      f.input.singlePage = false; // A caller cannot opt out of the server policy.
       if (listed) includeManagedPage(f);
       broaden(f.data.userProof);
       await assert.rejects(f.run(), { message: 'META_SCOPE_MISMATCH' });
       assert.deepEqual(f.requests, ['oauth/access_token', '']);
     }
-    const f = omitted(morning);
+    const f = omitted(page);
     f.input.businessVerified = true;
     if (listed) includeManagedPage(f);
     f.data.userProof.granular_scopes.push({ scope: 'public_profile', target_ids: [f.data.userProof.user_id] });
     assert.ok(f.isSelected((await f.run()).pageToken));
   }
-});
+}
 
-test('Morning Brief requires its own app in both proofs and discards grants listing Frontage IQ', async () => {
-  const mislabeled = omitted(morning);
+async function checkPage(page) {
+  const mislabeled = omitted(page);
   mislabeled.input.businessVerified = true;
   mislabeled.input.appLabel = 'Trellis';
   await assert.rejects(mislabeled.run(), { message: 'META_INVALID_TARGET' });
   assert.deepEqual(mislabeled.requests, []);
   for (const listed of [false, true]) {
-    for (const proof of ['userProof', 'pageProof']) {
-      const f = omitted(morning);
-      f.input.businessVerified = true;
-      if (listed) includeManagedPage(f);
-      f.data[proof].app_id = trellisApp;
-      await assert.rejects(f.run(), { message: 'META_TOKEN_MISMATCH' });
-    }
-    const f = omitted(morning);
+    const f = omitted(page);
     f.input.businessVerified = true;
     if (listed) includeManagedPage(f);
     f.data.pageProof.granular_scopes[1].target_ids.push(destinations[0][0]);
     await assert.rejects(f.run(), { message: 'META_READ_VERIFIED_NOT_SAVED', reason: 'read_other_targets' });
   }
-  const denied = omitted(morning);
+  const denied = omitted(page);
   denied.input.businessVerified = true;
   includeManagedPage(denied);
   denied.data.second.data[0].tasks = ['ANALYZE'];
   await noDirectLookup(denied, 'META_PAGE_ACCESS_REQUIRED');
-});
+}
 
-test('an approved Trellis login rejects Rejoice credentials in either proof, even for listed Pages', async () => {
-  for (const target of destinations) {
-    for (const proof of ['userProof', 'pageProof']) {
-      const f = omitted(target);
-      f.input.businessVerified = true;
-      includeManagedPage(f);
-      f.data[proof].app_id = rejoiceApp;
-      await assert.rejects(f.run(), { message: 'META_TOKEN_MISMATCH' });
+test('each Page requires its own app in both proofs for both listed and omitted Pages', async () => {
+  for (const route of routes) {
+    for (const other of routes) {
+      if (other === route) continue;
+      for (const listed of [false, true]) {
+        for (const proof of ['userProof', 'pageProof']) {
+          const f = omitted(route.page);
+          f.input.businessVerified = route.page !== source;
+          if (listed) includeManagedPage(f);
+          f.data[proof].app_id = other.appId;
+          await assert.rejects(f.run(), { message: 'META_TOKEN_MISMATCH' });
+        }
+      }
     }
   }
 });
