@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CalendarDays, History, Lock, Pause, Play, RefreshCw } from 'lucide-react';
 import AutopilotReviewCard, { groupReviewItems, REVIEW_STATUS } from '../components/AutopilotReviewCard';
 import {
-  REVIEW_BRANDS, reviewAutopilot, type ReviewClient, type ReviewItem, type ReviewSnapshot,
+  REVIEW_BRANDS, reviewAutopilot, reviewOrigin, type ReviewClient, type ReviewItem, type ReviewSnapshot,
 } from '../services/autopilot/review.ts';
 
 type StatusFilter = 'all' | ReviewItem['status'];
+type OriginFilter = 'all' | ReturnType<typeof reviewOrigin>;
 const filters: StatusFilter[] = ['all', 'pending', 'held', 'reviewed'];
+const origins: OriginFilter[] = ['all', 'fresh', 'library'];
+const originLabels = { all: 'All sources', fresh: 'Discovery', library: 'Library' };
 const runTime = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
 });
@@ -14,9 +17,28 @@ const dateFormat = new Intl.DateTimeFormat('en-US', {
   timeZone: 'UTC', month: 'short', day: 'numeric', year: 'numeric',
 });
 
+// Origin counts cover the selected brand. Status counts narrow to the chosen
+// origin. Count individual channel drafts, even when they share artwork.
+export function reviewSelection(items: ReviewItem[], brand: string, origin: OriginFilter, status: StatusFilter) {
+  const originCounts = { all: 0, fresh: 0, library: 0 };
+  const statusCounts = { all: 0, pending: 0, reviewed: 0, held: 0 };
+  const visible = items.filter(item => {
+    if (brand && item.brand !== brand) return false;
+    const source = reviewOrigin(item);
+    originCounts.all++;
+    originCounts[source]++;
+    if (origin !== 'all' && origin !== source) return false;
+    statusCounts.all++;
+    statusCounts[item.status]++;
+    return status === 'all' || status === item.status;
+  });
+  return { originCounts, statusCounts, groups: groupReviewItems(visible) };
+}
+
 export default function AutopilotReview({ client = reviewAutopilot }: { client?: ReviewClient; key?: string } = {}) {
   const [snapshot, setSnapshot] = useState<ReviewSnapshot | null>(null);
   const [brand, setBrand] = useState('');
+  const [origin, setOrigin] = useState<OriginFilter>('all');
   const [filter, setFilter] = useState<StatusFilter>('all');
   const [history, setHistory] = useState(false);
   const [busy, setBusy] = useState(true);
@@ -38,8 +60,8 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
       if (request.current !== token) return;
       setSnapshot(result);
       retryDay.current = result.day === result.today ? undefined : result.day;
-      if (action === 'prepare') setFeedback('Preparation complete. Existing drafts and decisions were preserved.');
-      if (action === 'resume') setFeedback('Daily preparation resumed. Use Prepare today to fill any gaps now.');
+      if (action === 'prepare') setFeedback('Library check complete. Existing drafts and decisions were preserved.');
+      if (action === 'resume') setFeedback('Daily preparation resumed. Prepare today can fill gaps from the library.');
       if (action === 'decide' && data.status) setFeedback('Draft saved as ' + REVIEW_STATUS[data.status].toLowerCase() + '.');
     } catch (err) {
       if (request.current !== token) return;
@@ -64,13 +86,16 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
     return () => { request.current = null; };
   }, [run]);
 
+  function clearFilters() {
+    setBrand('');
+    setOrigin('all');
+    setFilter('all');
+  }
+
   function chooseDay(day?: string) {
     if (busy || !snapshot || (day && (day > snapshot.today || !/^\d{4}-\d{2}-\d{2}$/.test(day)))) return;
     setHistory(false);
-    if (history) {
-      setFilter('all');
-      setBrand('');
-    }
+    if (history) clearFilters();
     void run('snapshot', day ? { day } : {});
   }
 
@@ -79,9 +104,7 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
   }
 
   const today = snapshot?.day === snapshot?.today;
-  const drafts = snapshot?.items.filter(item => !brand || item.brand === brand) ?? [];
-  const byStatus = (status: StatusFilter) => status === 'all' ? drafts : drafts.filter(item => item.status === status);
-  const groups = groupReviewItems(byStatus(filter));
+  const { groups, originCounts, statusCounts } = reviewSelection(snapshot?.items ?? [], brand, origin, filter);
 
   return (
     <div className="tr-page mx-auto max-w-[1440px] space-y-5 pb-8">
@@ -148,7 +171,7 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
             </div>
             {today && <div className="flex flex-wrap items-center gap-2">
               {!snapshot.paused && <button type="button" className="tr-btn-ghost rounded-lg px-3 py-2" disabled={busy}
-                title="Fill missing drafts for all brands without replacing existing drafts" onClick={() => void run('prepare')}>
+                title="Fill missing drafts for all brands from the library only" onClick={() => void run('prepare')}>
                 Prepare today
               </button>}
               <button type="button" className="tr-btn-ghost rounded-lg px-3 py-2" disabled={busy}
@@ -160,19 +183,31 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
           <p className={'px-4 pb-3 text-sm ' + (snapshot.paused ? 'font-semibold text-amber-800' : 'text-trellis-muted')}>
             {!today ? 'Viewing a past date. Select Today to manage preparation.'
               : snapshot.paused ? 'Preparation paused for all brands. You can still review existing drafts.'
-              : 'Daily preparation runs at ' + runTime.format(new Date(snapshot.today + 'T11:00:00Z')) +
-                '. Prepare today fills missing drafts across all brands.'}
+              : 'When enabled, discovery starts at ' + runTime.format(new Date(snapshot.today + 'T10:30:00Z')) +
+                '. The library fills gaps at ' + runTime.format(new Date(snapshot.today + 'T11:00:00Z')) +
+                '. Prepare today uses only the library across all brands.'}
           </p>
-          <div className="grid grid-cols-2 border-t border-trellis-line px-2 sm:flex" role="group" aria-label="Review status">
-            {filters.map(status => (
-              <button key={status} type="button" aria-pressed={filter === status} onClick={() => setFilter(status)}
-                className={'tr-tab justify-center px-2 sm:px-4 ' + (filter === status ? 'tr-tab-active' : '')}>
-                {status === 'all' ? 'All drafts' : REVIEW_STATUS[status]}
-                <span className={'rounded-md px-2 py-0.5 text-xs ' + (status === filter ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100')}>
-                  {byStatus(status).length}
-                </span>
-              </button>
-            ))}
+          <div className="flex flex-col gap-2 border-t border-trellis-line px-2 pt-2 xl:flex-row xl:items-end xl:justify-between">
+            <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1 sm:flex xl:mb-2" role="group" aria-label="Draft source">
+              {origins.map(value => (
+                <button key={value} type="button" aria-pressed={origin === value} onClick={() => setOrigin(value)}
+                  className={'min-h-11 rounded-md px-1 text-xs font-semibold sm:px-3 sm:text-sm ' +
+                    (origin === value ? 'bg-trellis-brand text-white' : 'text-slate-700 hover:bg-white')}>
+                  {originLabels[value]} <span className="tabular-nums">{originCounts[value]}</span>
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-2 sm:flex" role="group" aria-label="Review status">
+              {filters.map(status => (
+                <button key={status} type="button" aria-pressed={filter === status} onClick={() => setFilter(status)}
+                  className={'tr-tab justify-center px-2 sm:px-3 ' + (filter === status ? 'tr-tab-active' : '')}>
+                  {status === 'all' ? 'All statuses' : REVIEW_STATUS[status]}
+                  <span className={'rounded-md px-2 py-0.5 text-xs ' + (status === filter ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100')}>
+                    {statusCounts[status]}
+                  </span>
+                </button>
+              ))}
+            </div>
           </div>
         </section>
         {snapshot.notices.length > 0 && <div className="flex gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
@@ -184,7 +219,7 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
         </div>
         {groups.length === 0 && <div className="tr-empty rounded-2xl">
           {snapshot.items.length === 0 ? 'No drafts were prepared for this date.' :
-            <button type="button" className="tr-btn-ghost rounded-lg" onClick={() => { setBrand(''); setFilter('all'); }}>
+            <button type="button" className="tr-btn-ghost rounded-lg" onClick={clearFilters}>
               No matching drafts · Clear filters
             </button>}
         </div>}

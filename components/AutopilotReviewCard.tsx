@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  BookOpen, Check, Copy, Download, Facebook, Instagram, Maximize2, Pause, Undo2, X,
+  BookOpen, Check, Copy, Download, ExternalLink, Facebook, Instagram, Maximize2, Pause, Undo2, X,
 } from 'lucide-react';
-import { REVIEW_BRANDS, type ReviewItem } from '../services/autopilot/review.ts';
+import { REVIEW_BRANDS, reviewOrigin, type ReviewItem } from '../services/autopilot/review.ts';
+import { BRAND_SITES, isDiscoveryUrl } from '../services/autopilot/discoverySources.ts';
 import { CARD_SIZE, drawCard } from '../utils/cardRenderer';
 
 type Actions = {
@@ -11,6 +12,10 @@ type Actions = {
 };
 
 export const REVIEW_STATUS = { pending: 'Pending', held: 'On hold', reviewed: 'Reviewed' };
+const observedTime = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York', year: 'numeric', month: 'short', day: 'numeric',
+  hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+});
 const statusColor = {
   pending: 'bg-slate-100 text-slate-600',
   held: 'bg-amber-100 text-amber-900',
@@ -27,7 +32,8 @@ export function groupReviewItems(items: ReviewItem[]) {
     group.push(item);
     groups.set(key, group);
   }
-  return Array.from(groups.values());
+  return Array.from(groups.values()).sort((a, b) =>
+    Number(reviewOrigin(b[0]) === 'fresh') - Number(reviewOrigin(a[0]) === 'fresh'));
 }
 
 function ChannelReview({ item, busy, onDecide, canReview }: Actions & {
@@ -36,7 +42,7 @@ function ChannelReview({ item, busy, onDecide, canReview }: Actions & {
   const [feedback, setFeedback] = useState('');
   const facebook = item.channel === 'facebook';
   const channel = facebook ? 'Facebook' : 'Instagram';
-  const name = REVIEW_BRANDS[item.brand] + ' ' + channel;
+  const name = REVIEW_BRANDS[item.brand] + ' ' + channel + (reviewOrigin(item) === 'fresh' ? ' discovery' : ' library');
   const reviewed = item.status === 'reviewed';
   const held = item.status === 'held';
 
@@ -80,6 +86,11 @@ function ChannelReview({ item, busy, onDecide, canReview }: Actions & {
 
 export default function AutopilotReviewCard({ items, busy, onDecide }: Actions & { key?: string; items: ReviewItem[] }) {
   const { brand, card, source, question, topicId } = items[0];
+  const discovery = reviewOrigin(items[0]) === 'fresh';
+  const link = discovery && source.url && isDiscoveryUrl(brand, source.url) ? source.url : null;
+  const publicObservation = link !== null && link !== BRAND_SITES[brand];
+  const origin = !discovery ? 'Library' : publicObservation ? 'Fresh draft'
+    : source.evidence.includes('Editorial fallback from brand evidence.') ? 'Editorial fallback' : 'Brand evidence only';
   const canvas = useRef<HTMLCanvasElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [ready, setReady] = useState(false);
@@ -105,14 +116,18 @@ export default function AutopilotReviewCard({ items, busy, onDecide }: Actions &
 
   return (
     <article className="tr-card grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 rounded-2xl p-4 shadow-sm [overflow-wrap:anywhere] sm:grid-cols-[minmax(180px,26%)_minmax(0,1fr)] sm:p-5"
-      aria-label={REVIEW_BRANDS[brand] + ' idea'}>
+      aria-label={REVIEW_BRANDS[brand] + ' · ' + origin}>
       <header className="sm:col-start-2">
-        <p className="tr-label text-trellis-brand">{REVIEW_BRANDS[brand]}</p>
+        <p className="flex flex-wrap items-center gap-2">
+          <span className="tr-label text-trellis-brand">{REVIEW_BRANDS[brand]}</span>
+          <span className={'rounded-md px-2 py-1 text-xs font-semibold ' +
+            (publicObservation ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-700')}>{origin}</span>
+        </p>
         <h2 className="tr-section-title mt-1 leading-snug">{question}</h2>
       </header>
       <div className="mx-auto w-full max-w-[340px] sm:row-span-3 sm:row-start-1">
         <button type="button" className="group relative block aspect-[4/5] w-full overflow-hidden rounded-xl bg-slate-100 text-sm"
-          aria-label={'Enlarge ' + REVIEW_BRANDS[brand] + ' graphic'} disabled={!ready} onClick={enlarge}>
+          aria-label={'Enlarge ' + REVIEW_BRANDS[brand] + ' graphic · ' + origin} disabled={!ready} onClick={enlarge}>
           <canvas ref={canvas} {...CARD_SIZE} className={ready ? 'block h-full w-full' : 'hidden'} role="img" aria-label={title} />
           {ready ? <span className="absolute right-2 top-2 rounded-lg bg-white/95 p-2 text-slate-800 shadow group-hover:bg-white">
             <Maximize2 size={16} />
@@ -139,6 +154,18 @@ export default function AutopilotReviewCard({ items, busy, onDecide }: Actions &
         <BookOpen className="mt-0.5 shrink-0 text-emerald-700" size={17} />
         <div>
           <p><strong>Source · {source.title}</strong> — {source.evidence}</p>
+          {link && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <a href={link} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+                className="inline-flex min-h-8 items-center gap-1 font-semibold text-trellis-brand underline underline-offset-2">
+                {publicObservation ? new URL(link).hostname : 'Brand website'} <ExternalLink size={14} aria-hidden="true" />
+                <span className="sr-only">Open source in a new tab</span>
+              </a>
+              {publicObservation && source.observedAt && <span className="text-xs text-trellis-muted">
+                Checked <time dateTime={source.observedAt}>{observedTime.format(new Date(source.observedAt))}</time>
+              </span>}
+            </div>
+          )}
           <code className="mt-1 block break-all text-xs text-trellis-muted">{source.path}</code>
         </div>
       </footer>
