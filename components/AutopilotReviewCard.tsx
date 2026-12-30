@@ -1,10 +1,12 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen, Check, Copy, Download, ExternalLink, Facebook, Instagram, Maximize2, Pause, Undo2, X,
 } from 'lucide-react';
 import { REVIEW_BRANDS, reviewOrigin, type ReviewItem } from '../services/autopilot/review.ts';
 import { BRAND_SITES, isDiscoveryUrl } from '../services/autopilot/discoverySources.ts';
 import { CARD_SIZE, drawCard } from '../utils/cardRenderer';
+import { artworkFor, loadArtwork } from '../services/autopilot/artwork.ts';
+import { drawAutopilotArtwork } from '../utils/autopilotArtwork';
 
 type Actions = {
   busy: boolean;
@@ -84,7 +86,9 @@ function ChannelReview({ item, busy, onDecide, canReview }: Actions & {
   );
 }
 
-export default function AutopilotReviewCard({ items, busy, onDecide }: Actions & { key?: string; items: ReviewItem[] }) {
+export default function AutopilotReviewCard({ items, day, busy, onDecide }: Actions & {
+  key?: string; items: ReviewItem[]; day: string;
+}) {
   const { brand, card, source, question, topicId } = items[0];
   const discovery = reviewOrigin(items[0]) === 'fresh';
   const link = discovery && source.url && isDiscoveryUrl(brand, source.url) ? source.url : null;
@@ -93,23 +97,47 @@ export default function AutopilotReviewCard({ items, busy, onDecide }: Actions &
     : source.evidence.includes('Editorial fallback from brand evidence.') ? 'Editorial fallback' : 'Brand evidence only';
   const canvas = useRef<HTMLCanvasElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [ready, setReady] = useState(false);
+  const visual = useMemo(() => artworkFor({ brand, topicId, question, card }, day), [brand, topicId, question, card, day]);
+  const [rendered, setRendered] = useState<{ card: typeof card; visual: typeof visual; ok: boolean } | null>(null);
+  const current = rendered?.card === card && rendered.visual === visual;
+  const ready = current && rendered.ok;
   const [png, setPng] = useState('');
-  const title = [card.logoText, card.eyebrow, card.statement, card.subline].filter(Boolean).join(' · ');
+  const title = [card.logoText, card.eyebrow, card.statement, visual?.description ?? card.subline].filter(Boolean).join(' · ');
 
   useEffect(() => {
-    try {
-      const ctx = canvas.current?.getContext('2d');
-      if (!ctx) throw new Error('Canvas unavailable');
-      drawCard(ctx, card, CARD_SIZE.width, CARD_SIZE.height);
-      setReady(true);
-    } catch {
-      setReady(false);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    let active = true;
+    async function render() {
+      try {
+        const ctx = canvas.current?.getContext('2d');
+        if (!ctx) throw new Error('Canvas unavailable');
+        if (visual) {
+          const image = await loadArtwork(visual, controller.signal);
+          if (!active) return;
+          drawAutopilotArtwork(ctx, card, image);
+        } else {
+          drawCard(ctx, card, CARD_SIZE.width, CARD_SIZE.height);
+        }
+        setRendered({ card, visual, ok: true });
+      } catch {
+        if (active) setRendered({ card, visual, ok: false });
+      } finally {
+        window.clearTimeout(timeout);
+      }
     }
-  }, [card]);
+    void render();
+    const preview = dialog.current;
+    return () => {
+      active = false;
+      window.clearTimeout(timeout);
+      controller.abort();
+      preview?.close();
+    };
+  }, [card, visual]);
 
   function enlarge() {
-    if (!canvas.current || !dialog.current) return;
+    if (!ready || !canvas.current || !dialog.current) return;
     setPng(canvas.current.toDataURL('image/png'));
     dialog.current.showModal();
   }
@@ -122,6 +150,9 @@ export default function AutopilotReviewCard({ items, busy, onDecide }: Actions &
           <span className="tr-label text-trellis-brand">{REVIEW_BRANDS[brand]}</span>
           <span className={'rounded-md px-2 py-1 text-xs font-semibold ' +
             (publicObservation ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-700')}>{origin}</span>
+          <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
+            {visual?.kind ?? 'Type card'}
+          </span>
         </p>
         <h2 className="tr-section-title mt-1 leading-snug">{question}</h2>
       </header>
@@ -131,13 +162,16 @@ export default function AutopilotReviewCard({ items, busy, onDecide }: Actions &
           <canvas ref={canvas} {...CARD_SIZE} className={ready ? 'block h-full w-full' : 'hidden'} role="img" aria-label={title} />
           {ready ? <span className="absolute right-2 top-2 rounded-lg bg-white/95 p-2 text-slate-800 shadow group-hover:bg-white">
             <Maximize2 size={16} />
-          </span> : 'Graphic unavailable. Refresh before reviewing.'}
+          </span> : <span role="status">{current ? 'Graphic unavailable. Refresh before reviewing.' : 'Preparing graphic…'}</span>}
         </button>
+        {visual && <p className="mt-2 text-xs leading-relaxed text-trellis-muted">
+          <strong>{visual.credit}</strong> · {visual.description}
+        </p>}
         <dialog ref={dialog} aria-label={REVIEW_BRANDS[brand] + ' graphic'} onClose={() => setPng('')}
           className="m-auto w-[min(90vw,64dvh)] rounded-xl bg-white shadow-xl backdrop:bg-slate-950/75">
-          {png && <img src={png} alt={title} className="block w-full" />}
+          {ready && png && <img src={png} alt={title} className="block w-full" />}
           <div className="flex items-center justify-between p-2">
-            <a className="tr-btn-ghost rounded-md px-3 py-2" href={png || undefined} download={topicId + '.png'}>
+            <a className="tr-btn-ghost rounded-md px-3 py-2" href={ready && png || undefined} download={topicId + '.png'}>
               <Download size={16} /> Save PNG
             </a>
             <button type="button" className="tr-btn-ghost rounded-md px-3 py-2" onClick={() => dialog.current?.close()}>

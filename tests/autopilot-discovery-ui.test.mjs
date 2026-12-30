@@ -89,8 +89,20 @@ test('the review screen orders fresh ideas first and filters by channel counts, 
   assert.deepEqual(held.groups.flat().map(row => row.channel), ['instagram']);
   assert.equal(reviewSelection(drafts, 'rekkrd', 'library', 'held').groups.length, 0);
   const render = group => renderToStaticMarkup(createElement(Card, {
-    items: group, busy: false, onDecide: () => assert.fail('Unexpected decision'),
+    items: group, day, busy: false, onDecide: () => assert.fail('Unexpected decision'),
   }));
+  const record = structuredClone(held.groups[0]);
+  record[0].question = 'Where do you keep your record collection?';
+  const illustrated = render(record);
+  assert.match(illustrated, />AI illustration</);
+  assert.match(illustrated, /Trellis original illustration/);
+  assert.match(illustrated, /Preparing graphic/);
+  assert.match(illustrated, /<button[^>]+disabled=""[^>]*><svg[^>]+lucide-check/);
+  assert.match(illustrated, /Release hold/);
+  const photo = render([{ ...fresh.find(draft => draft.brand === 'atlurbanfarms'), question: 'Which seedling needs light?' }]);
+  assert.match(photo, />Brand photo</);
+  assert.match(photo, /ATL Urban Farms gallery/);
+  assert.doesNotMatch(photo, /AI illustration/);
   const brandOnly = render(held.groups[0]);
   assert.match(brandOnly, /Brand evidence only/);
   assert.match(brandOnly, /Brand website/);

@@ -22,7 +22,18 @@ With all seven brands active, a full day normally has **10 channel drafts**. If 
 
 ### Writing and repeat checks
 
-The [voice guide](../supabase/functions/autopilot-discovery/voice.ts) sets the audience, tone, concrete details and channel treatment for each brand. One request asks for two different ideas within the same token limit. Only the first acceptable idea can enter review. The Facebook and Instagram adaptations for a paired brand deliberately share one subject and one 1080 × 1350 Card Studio graphic. The artwork uses type and brand colors. The worker does not generate photos or upload media.
+The [voice guide](../supabase/functions/autopilot-discovery/voice.ts) sets the audience, tone, concrete details and channel treatment for each brand. One request asks for two different ideas within the same token limit. Only the first acceptable idea can enter review. The Facebook and Instagram adaptations for a paired brand deliberately share one subject and one 1080 × 1350 graphic.
+
+### Phase 3 artwork
+
+Open **Autopilot → Discovery**, check the image credit and caption together, then enlarge the card to **Save PNG**. A review decision applies only to that channel's draft. No decision can schedule or send a post. Cards are rendered from the saved draft when viewed. The scheduled writer still runs without a browser and makes no image requests or uploads.
+
+The [first collection](../services/autopilot/artwork.ts) applies to the December 30, 2026 discovery batch and subsequent review days. Earlier drafts and the December 30 library retain their original type cards. The same saved question, headline, brand and date select the same image across both channels. The collection may reuse an image. An unmatched subject gets a branded type card. If a matched image fails to load, verify or render, **Mark reviewed** and download stay unavailable. Hold the draft and check the image before proceeding.
+
+- **Brand photo** uses the public ATL Urban Farms gallery. The original files under `email-assets/atlurbanfarms/gallery/` were `1796767245122_kih4kt_ATL-greenhouse-brightened.jpg` and `1785874174479_greenhouse__1_.png`. The WebPs contain no customer data.
+- **AI illustration** covers 13 original illustrations created for Trellis and the existing Rejoice opening artwork (`assets/rejoice-dawn.jpg`). Illustrations do not establish a real location, event, property condition or product feature. Verify claims separately against the draft evidence.
+
+Use only cleared public artwork. Keep the files under `public/autopilot/<brand>/`, check their centered 1080 × 912 crops and pin SHA-256 values in [imageDigests.ts](../services/autopilot/imageDigests.ts). The browser checks same-origin WebP bytes before drawing. It never takes an image URL from a model or source page. Preserve existing assets and rules. Add new collections with a future effective review date and update the date, brand, layout and integrity tests. To recover from a bad release, redeploy the preceding frontend build. No database or worker rollback is required.
 
 The [writer](../supabase/functions/autopilot-discovery/writer.ts) checks both options and the brand’s editorial alternatives against recent questions, answers, captions and headlines, including drafts on hold. It also reserves the library questions for the later daily run. All 90 days of available history participate in local checks even when the prompt contains only a shorter list. Word overlap and [brand-specific subject cues](../supabase/functions/autopilot-discovery/topics.ts) catch common paraphrases. They cannot recognize every possible rewording. The database still rejects exact duplicates from older runs. When no acceptable option remains, the library can fill a gap with an unused complete topic.
 
