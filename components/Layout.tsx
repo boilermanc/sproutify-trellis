@@ -65,7 +65,7 @@ const NAV_GROUPS = [
   },
   {
     id: 'content-studio', label: 'Content Studio', defaultOpen: false, items: [
-      ...(localAutopilot ? [{ id: 'autopilot', label: 'Autopilot', icon: Workflow }] : []),
+      { id: 'autopilot', label: 'Autopilot', icon: Workflow },
       { id: 'social-hub', label: 'Social Hub', icon: Share2 },
       { id: 'content-intelligence', label: 'Content Intelligence', icon: BrainCircuit },
       { id: 'reddit-growth', label: 'Reddit Ads', icon: MessageCircle },
@@ -105,7 +105,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
   const studioView = CONTENT_STUDIO_VIEWS[activeView];
   const simulation = localAutopilot && activeView === 'autopilot';
   const singleBranchView = Boolean(studioView?.branchRequired);
-  const showBranchPicker = !studioView || studioView.branchRequired;
+  const showBranchPicker = activeView !== 'autopilot' && (!studioView || studioView.branchRequired);
   const [isBranchPickerOpen, setIsBranchPickerOpen] = useState(false);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [sageOpen, setSageOpen] = useState(false);
@@ -238,7 +238,7 @@ const Layout: React.FC<LayoutProps> = ({ children, activeView, onViewChange, use
                         key={item.id}
                         onClick={() => {
                           if (simulation) setIsMobileNavOpen(false);
-                          else if (item.id === 'autopilot') window.open('/?view=autopilot', '_blank', 'noopener');
+                          else if (localAutopilot && item.id === 'autopilot') window.open('/?view=autopilot', '_blank', 'noopener');
                           else onViewChange(item.id as ViewState);
                         }}
                         className={`group flex min-h-11 w-full items-center gap-3 border-l-2 px-3 py-2.5 text-left text-sm font-medium transition-colors ${

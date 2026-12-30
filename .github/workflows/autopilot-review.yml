@@ -1,0 +1,34 @@
+name: Autopilot daily review
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/autopilot-review.yml'
+      - 'App.tsx'
+      - 'components/Layout.tsx'
+      - 'components/Autopilot*.tsx'
+      - 'pages/Autopilot*.tsx'
+      - 'services/autopilot/**'
+      - 'scripts/autopilot/**'
+      - 'supabase/migrations/*autopilot*.sql'
+      - 'tests/*autopilot*.test.mjs'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run test:autopilot
+      - name: Exercise the review database with temporary accounts
+        run: |
+          npm install --prefix "$RUNNER_TEMP/autopilot" --no-save --no-audit --no-fund --ignore-scripts @electric-sql/pglite@0.5.8
+          PGLITE_MODULE="$RUNNER_TEMP/autopilot/node_modules/@electric-sql/pglite" npm run test:autopilot:db
+      - run: npm exec -- tsc --noEmit --allowJs false
+      - run: npm run build
