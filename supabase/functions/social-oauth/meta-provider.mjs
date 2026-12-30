@@ -7,8 +7,10 @@ const management = new Set(['MANAGE', 'PROFILE_PLUS_MANAGE', 'PROFILE_PLUS_FULL_
 const validTasks = tasks => Array.isArray(tasks) && tasks.every(task => typeof task === 'string' && task.trim());
 const canManage = tasks => validTasks(tasks) && tasks.some(task => management.has(task));
 
-// Public identity pins from docs/META_CONNECTIONS.md. Only the server's
-// audited business approval can extend the source Page's direct check.
+// Public identity pins from docs/META_CONNECTIONS.md. Rejoice can renew
+// only its own Page. The four business Pages require their Trellis audit.
+const rejoiceApp = '2339658906483600';
+const trellisApp = '1914313466690825';
 const rejoicePage = '887035347819963';
 const directPages = new Map([
   [rejoicePage, 'Rejoice, the app'],
@@ -18,8 +20,29 @@ const directPages = new Map([
   ['1508039525731255', 'Pera'],
 ]);
 
+export function facebookRoute(pageId) {
+  const pageName = directPages.get(pageId);
+  if (!pageName) return null;
+  return pageId === rejoicePage
+    ? { appId: rejoiceApp, appLabel: 'Rejoice', pageName }
+    : { appId: trellisApp, appLabel: 'Trellis', pageName };
+}
+
 function requireGrant(condition, code) {
   if (!condition) throw new Error(code);
+}
+
+// Only a completed read can report why its PAGE grant was discarded.
+// Keep the original error code and carry no provider fields or credentials.
+export class MetaReadVerifiedError extends Error {
+  #reason;
+  constructor({ missingList, extraPermissions, otherTargets }) {
+    super('META_READ_VERIFIED_NOT_SAVED');
+    const issues = [missingList && 'missing_list', extraPermissions && 'extra_permissions',
+      otherTargets && 'other_targets'].filter(Boolean);
+    this.#reason = issues.length ? 'read_' + issues.join('_') : 'read_verified_not_saved';
+  }
+  get reason() { return this.#reason; }
 }
 
 // Only canonical positive decimal strings or numeric integers. Numeric
@@ -41,7 +64,9 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
   const validScope = scope => typeof scope === 'string' && scope && scope === scope.trim();
   requireGrant(Array.isArray(data.scopes) && data.scopes.every(validScope), 'META_SCOPE_MISMATCH');
   const complete = scopes.every(s => data.scopes.includes(s));
-  let storable = page && complete && data.scopes.every(allowed);
+  const issues = { missingList: page && !complete, extraPermissions: page && !data.scopes.every(allowed),
+    otherTargets: false };
+  let storable = page && complete && !issues.extraPermissions;
   requireGrant(page ? storable || (pinned && data.scopes.includes('pages_read_engagement')) : complete,
     'META_SCOPE_MISMATCH');
   const granular = data.granular_scopes === undefined ? [] : data.granular_scopes;
@@ -49,19 +74,25 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
   let targetedRead = false;
   for (const permission of granular) {
     requireGrant(validScope(permission?.scope), 'META_SCOPE_MISMATCH');
-    if (page && !allowed(permission.scope)) storable = false;
+    if (page && !allowed(permission.scope)) {
+      storable = false;
+      issues.extraPermissions = true;
+    }
     if (permission.target_ids === undefined || (!page && !scopes.includes(permission.scope))) continue;
     const target = permission.scope === 'instagram_basic' ? instagramId : pageId;
     requireGrant(Array.isArray(permission.target_ids), 'META_SCOPE_MISMATCH');
     const ids = permission.target_ids.map(id => Number.isSafeInteger(id) ? String(id) : id);
     requireGrant(ids.length && ids.every(numeric), 'META_SCOPE_MISMATCH');
     if (scopes.includes(permission.scope)) requireGrant(ids.includes(target), 'META_SCOPE_MISMATCH');
-    if (page && ids.some(id => id !== target)) storable = false;
+    if (page && ids.some(id => id !== target)) {
+      storable = false;
+      issues.otherTargets = true;
+    }
     if (permission.scope === 'pages_read_engagement') targetedRead = true;
   }
   if (page) requireGrant(pinned ? targetedRead : storable, 'META_SCOPE_MISMATCH');
   return { userId: data.user_id, expiry: Math.min(...expiry.filter(t => t > 0)),
-    targetedRead, storable };
+    targetedRead, storable, issues };
 }
 
 export async function verifyMetaGrant(input, fetchImpl = fetch) {
@@ -75,8 +106,12 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   requireGrant(Array.isArray(scopes) && scopes.length === required.length &&
     required.every(scope => scopes.includes(scope)), 'META_SCOPE_MISMATCH');
   const isTarget = row => row.id === pageId && typeof row.name === 'string' && row.name.trim() === pageName.trim();
-  const pinned = !instagram && appId === '2339658906483600' && directPages.get(pageId) === pageName &&
+  const route = facebookRoute(pageId);
+  const pinned = !instagram && route?.appId === appId && route.pageName === pageName &&
     (pageId === rejoicePage || input.businessVerified === true);
+  // A reserved app or Page cannot fall through to generic listed-Page
+  // validation, even if the operator controls both Pages.
+  if (route || appId === rejoiceApp || appId === trellisApp) requireGrant(pinned, 'META_INVALID_TARGET');
 
   const graph = 'https://graph.facebook.com/' + version + '/';
   const signal = AbortSignal.timeout(20000);
@@ -195,7 +230,7 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   requireGrant(end > Date.now() / 1000, 'META_EXPIRED');
   // The only outcome for an independently verified but broad Page grant
   // is a fixed reason. The caller never receives any part of the credential.
-  requireGrant(grant.storable, 'META_READ_VERIFIED_NOT_SAVED');
+  if (!grant.storable) throw new MetaReadVerifiedError(grant.issues);
   return {
     pageToken, pageId, pageName: pageName.trim(), instagramId: instagram ? instagramId : null,
     username, expiresAt: new Date(end * 1000).toISOString(), scopes: required,

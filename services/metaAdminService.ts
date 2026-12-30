@@ -1,18 +1,26 @@
 import { z } from 'zod';
+import { trellisAppId, trellisPages } from './metaConnectionService.ts';
 
-const id = z.string().regex(/^[1-9]\d{0,29}$/);
 const statusSchema = z.strictObject({
-  appId: id, appLabel: z.string().min(1).max(120),
-  pageId: id, pageName: z.string().min(1).max(120),
-  state: z.enum(['blocked', 'needs_rotation', 'staged', 'ready', 'approved']),
-  canRotate: z.boolean(), revision: z.string().regex(/^[0-9a-f]{64}$/),
-});
+  appId: z.literal(trellisAppId), appLabel: z.literal('Trellis'),
+  pageId: z.string(), pageName: z.string(),
+  state: z.enum(['blocked', 'missing_secret', 'ready', 'approved']),
+  canRotate: z.literal(false), revision: z.string().regex(/^[0-9a-f]{64}$/),
+}).refine(input => trellisPages.some(page => page.pageId === input.pageId && page.pageName === input.pageName));
+const statusResponse = statusSchema.safeExtend({ success: z.literal(true) });
 
 export type MetaAdminStatus = z.infer<typeof statusSchema>;
 export interface MetaAdminClient {
   status(branchId: string): Promise<MetaAdminStatus>;
-  rotate(branchId: string, status: MetaAdminStatus): Promise<void>;
   approve(branchId: string, status: MetaAdminStatus): Promise<void>;
+}
+
+export function validateAdminStatusForBranch(input: unknown, slug: string): MetaAdminStatus {
+  const status = statusSchema.parse(input);
+  if (!trellisPages.some(page => page.slug === slug && page.pageId === status.pageId)) {
+    throw new Error('Unexpected Page for this brand.');
+  }
+  return status;
 }
 
 type Transport = (body: Record<string, string>) => Promise<unknown>;
@@ -25,22 +33,18 @@ async function invoke(body: Record<string, string>) {
 
 export function createMetaAdminClient(send: Transport): MetaAdminClient {
   const target = (branchId: string) => ({ branchId: z.uuid().parse(branchId), platform: 'facebook' });
-  async function confirm(action: 'adminApprove' | 'adminRotate', branchId: string, input: MetaAdminStatus) {
-    const { state, canRotate, pageId, appId, revision } = statusSchema.parse(input);
-    if (action === 'adminRotate' ? state !== 'staged' || !canRotate : state !== 'ready') {
-      throw new Error('Refresh the administrator status before continuing.');
-    }
-    const result = await send({ ...target(branchId), action, pageId, appId, revision });
-    z.strictObject({ success: z.literal(true) }).parse(result);
-  }
   return {
     async status(branchId) {
       const result = await send({ ...target(branchId), action: 'adminStatus' });
-      const { success, ...status } = statusSchema.extend({ success: z.literal(true) }).parse(result);
+      const { success, ...status } = statusResponse.parse(result);
       return status;
     },
-    rotate: (branchId, status) => confirm('adminRotate', branchId, status),
-    approve: (branchId, status) => confirm('adminApprove', branchId, status),
+    async approve(branchId, input) {
+      const { state, pageId, appId, revision } = statusSchema.parse(input);
+      if (state !== 'ready') throw new Error('Refresh the administrator status before continuing.');
+      const result = await send({ ...target(branchId), action: 'adminApprove', pageId, appId, revision });
+      z.strictObject({ success: z.literal(true) }).parse(result);
+    },
   };
 }
 

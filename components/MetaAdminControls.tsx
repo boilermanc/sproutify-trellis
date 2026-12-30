@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { RefreshCw, ShieldCheck } from 'lucide-react';
-import { metaAdminService, type MetaAdminClient, type MetaAdminStatus } from '../services/metaAdminService';
+import { metaAdminService, validateAdminStatusForBranch, type MetaAdminClient, type MetaAdminStatus } from '../services/metaAdminService';
 
 interface Props {
   branchId: string;
+  branchSlug: string;
   client?: MetaAdminClient;
   onApproved: () => void;
 }
@@ -11,15 +12,14 @@ interface Props {
 const action = 'min-h-11 rounded-xl px-4 py-2 font-bold text-white disabled:bg-slate-200 disabled:text-slate-600';
 
 export default function MetaAdminControls(props: Props) {
-  return <Fragment key={props.branchId}><Controls {...props} /></Fragment>;
+  return <Fragment key={JSON.stringify([props.branchId, props.branchSlug])}><Controls {...props} /></Fragment>;
 }
 
-function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
+function Controls({ branchId, branchSlug, client = metaAdminService, onApproved }: Props) {
   const [status, setStatus] = useState<MetaAdminStatus>();
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
-  const [applied, setApplied] = useState(false);
   const mounted = useRef(false);
   const saving = useRef(false);
 
@@ -30,7 +30,7 @@ function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
     setStatus(undefined);
     setError('');
     client.status(branchId).then(result => {
-      if (current) setStatus(result);
+      if (current) setStatus(validateAdminStatusForBranch(result, branchSlug));
     }).catch(() => {
       if (current) setError('Could not load the app and Page. Check your administrator access and refresh status.');
     }).finally(() => { if (current) setBusy(false); });
@@ -38,25 +38,17 @@ function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
       current = false;
       mounted.current = false;
     };
-  }, [branchId, client, refresh]);
+  }, [branchId, branchSlug, client, refresh]);
 
   async function save() {
-    if (!status || busy || saving.current) return;
-    const rotate = status.state === 'staged' && status.canRotate;
-    if (!rotate && status.state !== 'ready') return;
+    if (status?.state !== 'ready' || busy || saving.current) return;
     saving.current = true;
     setBusy(true);
     try {
-      if (rotate) await client.rotate(branchId, status);
-      else await client.approve(branchId, status);
+      await client.approve(branchId, status);
       if (!mounted.current) return;
       setStatus(undefined);
-      if (rotate) {
-        setApplied(true);
-        setRefresh(n => n + 1);
-      } else {
-        onApproved();
-      }
+      onApproved();
     } catch {
       if (!mounted.current) return;
       setStatus(undefined);
@@ -79,13 +71,10 @@ function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
     </div>
     {busy && <p role="status">{saving.current ? 'Saving changes…' : 'Checking app and Page…'}</p>}
     {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-rose-900">{error}</p>}
-    {applied && <p role="status" className="rounded-xl bg-emerald-50 p-3 text-emerald-900">
-      Trellis applied the replacement. Verify both existing Rejoice connections before approving a Page.
-    </p>}
     {status && <>
       <dl className="grid gap-3 rounded-2xl bg-slate-50 p-4 sm:grid-cols-2">
         <div className="min-w-0">
-          <dt className="text-xs font-semibold text-slate-600">Existing Meta app</dt>
+          <dt className="text-xs font-semibold text-slate-600">Dedicated Meta app</dt>
           <dd className="break-words font-bold text-slate-900">{status.appLabel}</dd>
           <dd className="break-all text-xs tabular-nums">App ID {status.appId}</dd>
         </div>
@@ -96,19 +85,16 @@ function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
         </div>
       </dl>
       {status.state === 'blocked' && <p className="rounded-xl bg-amber-50 p-3 text-amber-950">
-        Setup is blocked. Check the Rejoice connections and confirm that this Page belongs to this brand before continuing.
+        Setup is blocked. Ask an administrator to check the Trellis app configuration and confirm that this Page belongs to this brand.
       </p>}
-      {status.state === 'needs_rotation' && <p className="rounded-xl bg-amber-50 p-3 text-amber-950">
-        Page approval is paused. The owner must coordinate a secret reset with Meta and stage a verified replacement securely on the server.
-      </p>}
-      {status.state === 'staged' && !status.canRotate && <p className="rounded-xl bg-amber-50 p-3 text-amber-950">
-        A replacement is staged. Only a Trellis owner can apply it.
+      {status.state === 'missing_secret' && <p role="status" className="rounded-xl bg-amber-50 p-3 text-amber-950">
+        Page approval is paused. Ask an administrator to securely configure the Trellis app secret on the server, then refresh status. Never enter a secret here.
       </p>}
       {status.state === 'approved' && <div className="space-y-2">
         <p>This Page is approved in Trellis. Review the separate Facebook login to continue.</p>
         <button type="button" className={action + ' bg-emerald-700'} disabled={busy} onClick={onApproved}>Review login</button>
       </div>}
-      {(status.state === 'ready' || (status.state === 'staged' && status.canRotate)) &&
+      {status.state === 'ready' &&
         <Fragment key={refresh}>
           <MetaAdminConfirmation status={status} disabled={busy} onConfirm={save} />
         </Fragment>}
@@ -122,33 +108,25 @@ function Controls({ branchId, client = metaAdminService, onApproved }: Props) {
 export function MetaAdminConfirmation({ status, disabled, onConfirm }: { status: MetaAdminStatus; disabled: boolean; onConfirm: () => void }) {
   const [typed, setTyped] = useState('');
   const [checked, setChecked] = useState(false);
-  const rotate = status.state === 'staged';
-  const expected = rotate ? 'REJOICE' : status.pageName;
-  const confirmed = checked && typed === expected;
+  if (status.state !== 'ready') return null;
+  const confirmed = checked && typed === status.pageName;
 
   return <fieldset className="min-w-0 space-y-3" disabled={disabled}>
-    <legend className="font-bold text-slate-900">{rotate ? 'Apply the staged replacement' : 'Approve this Page in Trellis'}</legend>
-    {rotate
-      ? <p className="rounded-xl bg-amber-50 p-3 text-amber-950">
-        This updates the app secret in Trellis for both existing Rejoice connections and may interrupt Facebook and Instagram access.
-        The reset at Meta is a separate step.
-      </p>
-      : <p>Approval lets this brand request access to this Page. You will still need to select the Page and give consent in Meta.</p>}
+    <legend className="font-bold text-slate-900">Approve this Page in Trellis</legend>
+    <p>Approval lets this brand request read access to this Page. You will still need to select the Page and give consent in Meta.</p>
     <label className="flex min-h-11 items-start gap-3">
       <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-700" checked={checked}
         onChange={event => setChecked(event.target.checked)} />
-      <span>{rotate
-        ? 'I have approval for this change and verified the staged replacement with Meta for the Rejoice app.'
-        : `I verified both Rejoice connections. In Meta Business Suite, I confirmed I have full access to this Page and matched its exact name and ID to ${status.pageName} (${status.pageId}).`}</span>
+      <span className="min-w-0 break-words">In Meta Business Suite, I confirmed I have full access to this Page and matched its exact name and ID to {status.pageName} ({status.pageId}).</span>
     </label>
-    <label className="block break-words font-semibold">Type {expected} to confirm
+    <label className="block break-words font-semibold">Type {status.pageName} to confirm
       <input type="text" className="mt-1 block min-h-11 w-full rounded-xl border border-slate-300 px-3 text-base font-normal"
         value={typed} autoComplete="off" autoCapitalize="off" spellCheck={false} maxLength={120}
         onChange={event => setTyped(event.target.value)} />
     </label>
-    <button type="button" className={action + (rotate ? ' bg-slate-900 hover:bg-slate-800' : ' bg-emerald-700 hover:bg-emerald-800')}
+    <button type="button" className={action + ' bg-emerald-700 hover:bg-emerald-800'}
       disabled={!confirmed || disabled} onClick={() => { if (confirmed) onConfirm(); }}>
-      {rotate ? 'Apply replacement' : 'Approve Page'}
+      Approve Page
     </button>
   </fieldset>;
 }

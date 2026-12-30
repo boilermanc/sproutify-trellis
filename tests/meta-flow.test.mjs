@@ -1,16 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleMetaRequest, sessionIdFor } from '../supabase/functions/social-oauth/meta-flow.mjs';
+import { MetaReadVerifiedError } from '../supabase/functions/social-oauth/meta-provider.mjs';
 
 const appOrigin = 'https://trellis.example';
 const endpoint = 'https://hub.example/functions/v1/social-oauth';
 const redirectUri = endpoint + '/callback';
 const actor = { actorId: crypto.randomUUID(), sessionId: crypto.randomUUID(), role: 'owner' };
 const target = { branchId: crypto.randomUUID(), platform: 'facebook' };
-const identity = { pageId: '101', instagramId: null };
+const identity = { pageId: '1616428924879090', instagramId: null };
+const trellisApp = '1914313466690825';
+const trellis = { ...identity, pageName: 'Frontage IQ', appId: trellisApp };
+const approved = { ...trellis, state: 'approved', appLabel: 'Trellis', revision: 'a'.repeat(64), canRotate: false };
+const rejoice = { appId: '2339658906483600', pageId: '887035347819963', pageName: 'Rejoice, the app', instagramId: null };
 const bindingId = crypto.randomUUID(), attemptId = crypto.randomUUID();
 const state = 'meta.' + crypto.randomUUID();
-const binding = { ...identity, id: bindingId, pageName: 'Frontage IQ', appLabel: 'Example', connected: false, expiresAt: null };
+const binding = { ...identity, id: bindingId, pageName: 'Frontage IQ', appLabel: 'Trellis', connected: false, expiresAt: null };
 const scopes = ['pages_show_list', 'pages_read_engagement'];
 const privateMarker = 'DO-NOT-REFLECT';
 const expiresAt = new Date(Date.now() + 60_000).toISOString();
@@ -19,12 +24,13 @@ function fixture(overrides = {}) {
   const calls = [];
   const config = {
     appOrigin, redirectUri, authenticate: async () => actor,
+    adminStep: async action => action === 'adminStatus' ? approved : { success: true },
     step: async (action, data) => {
       calls.push([action, data]);
       switch (action) {
-        case 'options': return { bindings: [{ ...binding, hidden: privateMarker }] };
-        case 'begin': return { state, attemptId, appId: '123', hidden: privateMarker };
-        case 'claim': return { ...identity, pageName: binding.pageName };
+        case 'options': return { bindings: data.platform === 'instagram' ? [] : [{ ...binding, ...trellis, hidden: privateMarker }] };
+        case 'begin': return { ...trellis, state, attemptId, hidden: privateMarker };
+        case 'claim': return trellis;
         default: return { success: true, hidden: privateMarker };
       }
     },
@@ -64,21 +70,71 @@ test('browser cannot submit app provisioning, actor overrides or callback grants
   assert.equal(calls.length, 0);
 });
 
-test('only approved display fields reach setup and IG cannot start without its own verified ID', async () => {
+test('only approved display fields reach setup and IG cannot start or finish a login', async () => {
   const { post, calls } = fixture();
   assert.deepEqual(await (await post('options')).json(), { success: true, bindings: [binding], scopes });
   const ig = await (await post('options', { platform: 'instagram' })).json();
-  assert.deepEqual(ig.bindings, [binding]);
+  assert.deepEqual(ig.bindings, []);
   assert.equal((await post('begin', { bindingId, ...identity, platform: 'instagram' })).status, 400);
+  assert.equal((await post('begin', { bindingId, ...identity, instagramId: '301', platform: 'instagram' })).status, 400);
+  assert.equal((await post('finish', { attemptId, platform: 'instagram' })).status, 400);
   assert.equal(calls.length, 2);
   const login = await (await post('begin', { bindingId, ...identity })).json();
   const url = new URL(login.authorizationUrl);
   assert.equal(url.origin, 'https://www.facebook.com');
+  assert.equal(url.searchParams.get('client_id'), trellisApp);
   assert.equal(url.searchParams.get('redirect_uri'), redirectUri);
   assert.equal(url.searchParams.get('scope'), scopes.join(','));
   assert.equal(url.searchParams.get('state'), state);
   assert.equal(login.attemptId, attemptId);
   assert.ok(!JSON.stringify(login).includes(privateMarker));
+});
+
+test('Rejoice self-reconnect remains independent of dedicated Trellis app approvals', async () => {
+  const calls = [];
+  const { post } = fixture({
+    step: async action => {
+      calls.push(action);
+      if (action === 'options') return { bindings: [{ ...binding, ...rejoice, appLabel: 'Rejoice' }] };
+      if (action === 'begin') return { state, attemptId, ...rejoice };
+      if (action === 'claim') return { ...rejoice, businessVerified: true };
+      return { success: true };
+    },
+    adminStep: async () => assert.fail('No Trellis approval applies to Rejoice'),
+    verify: async data => {
+      assert.equal(data.businessVerified, false);
+      return { ...rejoice, scopes, expiresAt, pageToken: privateMarker };
+    },
+  });
+  const own = { pageId: rejoice.pageId, instagramId: null };
+  assert.equal((await (await post('options')).json()).bindings[0].appLabel, 'Rejoice');
+  const login = await (await post('begin', { bindingId, ...own })).json();
+  assert.equal(new URL(login.authorizationUrl).searchParams.get('client_id'), rejoice.appId);
+  assert.deepEqual(await (await post('finish', { attemptId })).json(), { success: true, ...own });
+  assert.deepEqual(calls, ['options', 'begin', 'claim', 'commit']);
+});
+
+test('wrong app, wrong Page and unknown routes never reach the dialog or grant verifier', async () => {
+  for (const wrong of [
+    { ...trellis, appId: rejoice.appId }, { ...rejoice, appId: trellisApp }, { ...trellis, appId: '123' },
+    { ...trellis, pageId: '123' }, { ...trellis, pageName: 'Pera' },
+  ]) {
+    const calls = [];
+    const { post } = fixture({
+      step: async action => {
+        calls.push(action);
+        if (action === 'options') return { bindings: [{ ...binding, ...wrong }] };
+        if (action === 'fail') return { success: true };
+        return { state, attemptId, ...wrong };
+      },
+      verify: async () => calls.push('verify'),
+    });
+    assert.equal((await post('options')).status, 400);
+    assert.equal((await post('begin', { bindingId, pageId: wrong.pageId, instagramId: null })).status, 400);
+    const failure = await (await post('finish', { attemptId })).json();
+    assert.deepEqual(failure, { success: false, terminal: true, reason: 'identity_mismatch' });
+    assert.deepEqual(calls.slice(-2), ['claim', 'fail']);
+  }
 });
 
 test('public callback can only deposit one unambiguous code or a denial, with static responses', async () => {
@@ -90,7 +146,8 @@ test('public callback can only deposit one unambiguous code or a denial, with st
   assert.equal(calls.length, 0);
   const res = await callback(query + '&branchId=untrusted');
   assert.equal(res.headers.get('cache-control'), 'no-store');
-  assert.ok(!(await res.text()).includes(privateMarker));
+  assert.equal(await res.text(),
+    'Return to Trellis now. Verification runs automatically. If needed, select Verify connection. You can close this window.');
   assert.deepEqual(calls[0], ['callback', { state, code: privateMarker }]);
   const denial = await callback(query + '&error_description=' + privateMarker);
   assert.ok(!(await denial.text()).includes(privateMarker));
@@ -127,16 +184,14 @@ test('provider failures, identity swaps, broader permissions and expired grants 
 });
 
 test('only the audited app and exact approved Facebook target can use direct business verification', async () => {
-  const pinned = { appId: '2339658906483600', pageId: '1616428924879090', pageName: 'Frontage IQ', instagramId: null };
-  const approved = { ...pinned, state: 'approved', appLabel: 'Rejoice', revision: 'a'.repeat(64) };
-  for (const override of [{}, { state: 'ready' }, { revision: null }, { appId: '123' },
-    { pageName: 'Pera' }, { pageId: '1508039525731255' }, { appLabel: 'Other' }]) {
+  for (const override of [{}, { state: 'ready' }, { state: 'missing_secret' }, { revision: null }, { appId: rejoice.appId },
+    { pageName: 'Pera' }, { pageId: '1508039525731255', pageName: 'Pera' }, { appLabel: 'Rejoice' }, { canRotate: true }]) {
     const transitions = [];
     let statusInput, providerInput;
     const { post } = fixture({
       step: async action => {
         transitions.push(action);
-        return action === 'claim' ? { ...pinned, businessVerified: true } : { success: true };
+        return action === 'claim' ? { ...trellis, businessVerified: true } : { success: true };
       },
       adminStep: async (action, input) => {
         statusInput = [action, input];
@@ -144,7 +199,7 @@ test('only the audited app and exact approved Facebook target can use direct bus
       },
       verify: async input => {
         providerInput = input;
-        return { ...pinned, scopes, pageToken: privateMarker, expiresAt };
+        return { ...trellis, scopes, pageToken: privateMarker, expiresAt };
       },
     });
     assert.equal((await post('finish', { attemptId, businessVerified: true })).status, 400);
@@ -163,6 +218,38 @@ test('only the audited app and exact approved Facebook target can use direct bus
   }
 });
 
+test('verified read diagnostics require a confirmed failure and allow only fixed combinations', async () => {
+  for (const [missingList, extraPermissions, otherTargets, reason] of [
+    [true, false, false, 'read_missing_list'],
+    [false, true, false, 'read_extra_permissions'],
+    [false, false, true, 'read_other_targets'],
+    [true, true, false, 'read_missing_list_extra_permissions'],
+    [true, false, true, 'read_missing_list_other_targets'],
+    [false, true, true, 'read_extra_permissions_other_targets'],
+    [true, true, true, 'read_missing_list_extra_permissions_other_targets'],
+  ]) {
+    const error = new MetaReadVerifiedError({ missingList, extraPermissions, otherTargets, hidden: privateMarker });
+    const verify = async () => { throw error; };
+    const { post, calls } = fixture({ verify });
+    const result = await post('finish', { attemptId });
+    assert.equal(result.status, 400);
+    assert.deepEqual(await result.json(), { success: false, terminal: true, reason });
+    assert.deepEqual(calls.map(([action]) => action), ['claim', 'fail']);
+    const uncertain = fixture({ verify, step: async action => action === 'claim' ? trellis : { success: false } });
+    const failure = await (await uncertain.post('finish', { attemptId })).json();
+    assert.equal(failure.reason, undefined);
+    assert.equal(failure.terminal, undefined);
+  }
+  const forged = Object.assign(new Error('META_READ_VERIFIED_NOT_SAVED'), { reason: 'read_missing_list' });
+  const unknown = new MetaReadVerifiedError({ extraPermissions: true });
+  Object.defineProperty(unknown, 'reason', { value: privateMarker });
+  for (const error of [forged, unknown]) {
+    const { post } = fixture({ verify: async () => { throw error; } });
+    assert.deepEqual(await (await post('finish', { attemptId })).json(),
+      { success: false, terminal: true, reason: 'read_verified_not_saved' });
+  }
+});
+
 test('only a confirmed failed transition returns a fixed, terminal reason', async () => {
   for (const [message, reason] of [
     ['META_PAGE_ACCESS_REQUIRED', 'management_missing'], ['META_PAGE_MISSING', 'page_missing'],
@@ -174,7 +261,7 @@ test('only a confirmed failed transition returns a fixed, terminal reason', asyn
   ]) {
     const { post } = fixture({
       step: async action => {
-        if (action === 'claim') return { ...identity, pageName: binding.pageName };
+        if (action === 'claim') return trellis;
         if (action === 'commit') throw Error(privateMarker);
         return { success: action === 'fail' };
       },
@@ -189,7 +276,7 @@ test('only a confirmed failed transition returns a fixed, terminal reason', asyn
   }
   for (const failed of [null, { success: false }, 'throw']) {
     const { post } = fixture({ step: async action => {
-      if (action === 'claim') return { ...identity, pageName: binding.pageName };
+      if (action === 'claim') return trellis;
       if (failed === 'throw') throw Error(privateMarker);
       return failed;
     } });

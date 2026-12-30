@@ -10,6 +10,7 @@ on:
       - 'tests/helpers/migration-history.mjs'
       - 'tests/meta-credentials-local.test.mjs'
       - 'tests/meta-admin-db.test.mjs'
+      - 'tests/trellis-meta-app-db.test.mjs'
       - 'tests/newsletter-*-sql.mjs'
       - 'constants.ts'
 

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as metaFlow from '../supabase/functions/social-oauth/meta-flow.mjs';
 
 const oauth = await readFile(new URL('../supabase/functions/social-oauth/index.ts', import.meta.url), 'utf8');
 const wizard = await readFile(new URL('../pages/PlatformSetupWizard.tsx', import.meta.url), 'utf8');
@@ -28,6 +29,43 @@ test('the setup wizard live-tests an active credential before reporting success'
 const handlerScript = new vm.Script(ts.transpile(oauth, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }));
 const branch = '6036db1e-ef9b-4789-bac0-532435454095';
 const readScope = 'user.info.basic,video.list';
+
+test('deployed handler routes approvals to the dedicated Trellis RPC and never rotates the Rejoice app', async () => {
+  let handler;
+  const calls = [];
+  const who = { role: 'owner', operatorId: crypto.randomUUID(), userId: crypto.randomUUID() };
+  const sessionId = crypto.randomUUID();
+  const base = { platform: 'facebook', branchId: branch };
+  const confirm = { pageId: '1616428924879090', appId: '1914313466690825', revision: 'b'.repeat(64) };
+  const status = { ...confirm, appLabel: 'Trellis', canRotate: false, state: 'ready', pageName: 'Frontage IQ' };
+  const db = { async rpc(name, args) {
+    calls.push([name, args.p_action, args.p_data]);
+    return { data: args.p_action === 'status' ? { ...status, hidden: 'omit' } : { success: true } };
+  } };
+  handlerScript.runInNewContext({
+    exports: {}, URL, URLSearchParams, Response, Request, btoa, atob, crypto, AbortSignal,
+    Deno: { env: { get: () => 'https://hub.test' }, serve(fn) { handler = fn; } },
+    require(name) {
+      if (name === './meta-flow.mjs') return metaFlow;
+      if (name === '../_shared/posthog.ts') return { adminClient: () => db, requireTrellisUser: async () => who };
+      throw new Error('Unexpected import ' + name);
+    },
+  });
+  const claims = Buffer.from(JSON.stringify({ sub: who.userId, session_id: sessionId })).toString('base64url');
+  const request = (action, fields = {}) => handler(new Request('https://hub.test/functions/v1/social-oauth', {
+    method: 'POST', body: JSON.stringify({ ...base, action, ...fields }),
+    headers: { origin: 'https://hub.test', 'content-type': 'application/json', authorization: 'Bearer fixture.' + claims + '.fixture' },
+  }));
+  assert.deepEqual(await (await request('adminStatus')).json(), { success: true, ...status });
+  assert.deepEqual(await (await request('adminApprove', confirm)).json(), { success: true });
+  assert.equal((await request('adminRotate', confirm)).status, 400);
+  assert.equal((await request('adminApprove', { ...confirm, appId: '2339658906483600' })).status, 400);
+  const actor = { ...base, actorId: who.operatorId, sessionId };
+  assert.deepEqual(calls, [
+    ['trellis_meta_page_step', 'status', actor],
+    ['trellis_meta_page_step', 'approve', { ...actor, ...confirm }],
+  ]);
+});
 
 async function tikTokFlow(token = {}, profile = { open_id: 'account' }) {
   let handler;

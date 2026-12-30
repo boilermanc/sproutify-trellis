@@ -1,18 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleMetaRequest } from '../supabase/functions/social-oauth/meta-flow.mjs';
-import { createMetaAdminClient } from '../services/metaAdminService.ts';
+import { createMetaAdminClient, validateAdminStatusForBranch } from '../services/metaAdminService.ts';
 
 const appOrigin = 'https://trellis.example';
 const endpoint = 'https://hub.invalid/functions/v1/social-oauth';
 const actor = { actorId: crypto.randomUUID(), sessionId: crypto.randomUUID(), role: 'owner' };
 const target = { branchId: crypto.randomUUID(), platform: 'facebook' };
-const confirmation = { appId: '12345', pageId: '56789', revision: 'a'.repeat(64) };
-const display = { ...confirmation, pageName: 'Fixture Page', appLabel: 'Fixture app', canRotate: true };
-const staged = { ...display, state: 'staged' };
+const confirmation = { appId: '1914313466690825', pageId: '1508039525731255', revision: 'a'.repeat(64) };
+const display = { ...confirmation, pageName: 'Pera', appLabel: 'Trellis', canRotate: false };
 const ready = { ...display, state: 'ready' };
 
-function fixture(verified = actor, response = staged) {
+function fixture(verified = actor, response = ready) {
   const calls = [];
   const post = (body, origin = appOrigin) => handleMetaRequest(new Request(endpoint, {
     method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body),
@@ -38,13 +37,32 @@ function fixture(verified = actor, response = staged) {
 test('the administrator client and handler pass only the server actor and destination confirmation', async () => {
   const { client, calls } = fixture();
   const status = await client.status(target.branchId);
-  assert.deepEqual(status, staged);
-  await client.rotate(target.branchId, status);
-  await client.approve(target.branchId, ready);
+  assert.deepEqual(status, ready);
+  assert.equal('rotate' in client, false);
+  await client.approve(target.branchId, status);
   const base = { ...target, actorId: actor.actorId, sessionId: actor.sessionId };
   assert.deepEqual(calls, [
-    ['adminStatus', base], ['adminRotate', { ...base, ...confirmation }], ['adminApprove', { ...base, ...confirmation }],
+    ['adminStatus', base], ['adminApprove', { ...base, ...confirmation }],
   ]);
+});
+
+test('the exact Trellis app and selected brand must agree for every administrator status', async () => {
+  for (const [slug, pageName, pageId] of [
+    ['frontageiq', 'Frontage IQ', '1616428924879090'],
+    ['247-morning-brief', '24/7 Morning Brief', '1518246971375845'],
+    ['sweetwater-technology', 'Sweetwater Technology', '1451431684722407'],
+    ['pera', 'Pera', '1508039525731255'],
+  ]) {
+    for (const state of ['missing_secret', 'ready', 'approved', 'blocked']) {
+      const expected = { ...display, pageName, pageId, state };
+      const { client } = fixture(actor, expected);
+      const status = await client.status(target.branchId);
+      assert.deepEqual(validateAdminStatusForBranch(status, slug), expected);
+      for (const other of ['rejoice', 'pera-home', 'sweetwater-urban-farms', slug === 'pera' ? 'frontageiq' : 'pera']) {
+        assert.throws(() => validateAdminStatusForBranch(status, other));
+      }
+    }
+  }
 });
 
 test('authorization and request shape are checked before any administrative RPC', async () => {
@@ -60,38 +78,41 @@ test('authorization and request shape are checked before any administrative RPC'
   assert.equal((await post(body, 'https://other.invalid')).status, 403);
   for (const patch of [{ actorId: actor.actorId }, { sessionId: actor.sessionId }, { platform: 'instagram' },
     { sourceId: crypto.randomUUID() }, { appSecret: 'fixture' }, { pageToken: 'fixture' }, { scopes: [] },
-    { pageId: 123 }, { branchId: 'bad' }, { revision: 'bad' }, { appId: '' }, { action: 'adminStatus' }]) {
+    { pageId: 123 }, { branchId: 'bad' }, { revision: 'bad' }, { appId: '' }, { action: 'adminStatus' },
+    { pageId: '887035347819963' }, { appId: '2339658906483600' }, { pageId: '1234' }, { action: 'adminRotate' }]) {
     assert.equal((await post({ ...body, ...patch })).status, 400);
   }
   assert.equal(calls.length, 0);
 });
 
-test('admin can approve but cannot apply the replacement, even with a crafted request', async () => {
+test('admin can approve only the targeted Page and there is no rotation action', async () => {
   const { calls, client, post } = fixture({ ...actor, role: 'admin' }, ready);
   const status = await client.status(target.branchId);
   assert.equal(status.canRotate, false);
   await client.approve(target.branchId, status);
-  assert.equal((await post({ action: 'adminRotate', ...target, ...confirmation })).status, 403);
+  assert.equal((await post({ action: 'adminRotate', ...target, ...confirmation })).status, 400);
   assert.equal(calls.length, 2);
 });
 
 test('a disabled action or unexpected response cannot be used for a mutation', async () => {
   const { client, calls } = fixture();
-  for (const state of ['blocked', 'needs_rotation', 'approved']) {
+  for (const state of ['blocked', 'missing_secret', 'staged', 'needs_rotation', 'approved']) {
     await assert.rejects(client.approve(target.branchId, { ...ready, state }));
-    await assert.rejects(client.rotate(target.branchId, { ...staged, state }));
   }
-  await assert.rejects(client.approve(target.branchId, staged));
-  await assert.rejects(client.rotate(target.branchId, ready));
-  await assert.rejects(client.rotate(target.branchId, { ...staged, canRotate: false }));
-  await assert.rejects(client.approve(target.branchId, { ...ready, secret: 'fixture' }));
-  await assert.rejects(createMetaAdminClient(async () => ({ success: true, ...ready, token: 'fixture' })).status(target.branchId));
+  for (const patch of [
+    { appId: '2339658906483600' }, { appLabel: 'Rejoice' }, { pageName: 'Pera Home' }, { pageId: '1616428924879090' },
+    { pageId: '887035347819963', pageName: 'Rejoice, the app' }, { canRotate: true }, { secret: 'fixture' }, { token: 'fixture' },
+  ]) {
+    await assert.rejects(client.approve(target.branchId, { ...ready, ...patch }));
+    await assert.rejects(createMetaAdminClient(async () => ({ success: true, ...ready, ...patch })).status(target.branchId));
+  }
   assert.equal(calls.length, 0);
 });
 
 test('database errors and malformed status do not escape in a browser response', async () => {
   for (const bad of [new Error('omit-me'), { ...ready, pageId: 0 }, { ...ready, state: 'invalid' },
-    { ...ready, revision: 'omit-me' }, { ...ready, canRotate: 'true' }]) {
+    { ...ready, revision: 'omit-me' }, { ...ready, canRotate: 'true' }, { ...ready, canRotate: true },
+    { ...ready, appLabel: 'Rejoice' }, { ...ready, appId: '2339658906483600' }, { ...ready, pageName: 'Pera Home' }]) {
     const res = await fixture(actor, bad).post({ action: 'adminStatus', ...target });
     assert.equal(res.status, 400);
     assert.doesNotMatch(await res.text(), /omit-me/);

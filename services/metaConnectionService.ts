@@ -10,8 +10,20 @@ export interface MetaClient {
   cancel(target: Attempt): Promise<void>;
 }
 
+// Public identity pins only. The server independently verifies the branch,
+// administrator approval, and provider grant for this exact Page.
+export const trellisAppId = '1914313466690825';
+export const trellisPages = [
+  { slug: 'frontageiq', pageName: 'Frontage IQ', pageId: '1616428924879090' },
+  { slug: '247-morning-brief', pageName: '24/7 Morning Brief', pageId: '1518246971375845' },
+  { slug: 'sweetwater-technology', pageName: 'Sweetwater Technology', pageId: '1451431684722407' },
+  { slug: 'pera', pageName: 'Pera', pageId: '1508039525731255' },
+] as const;
+export const rejoicePageId = '887035347819963';
+const rejoiceAppId = '2339658906483600';
+
 const numericId = z.string().regex(/^[1-9]\d{0,29}$/);
-const label = z.string().trim().min(1).max(120);
+const label = z.string().min(1).max(120).refine(value => value === value.trim());
 const identity = z.strictObject({ pageId: numericId, instagramId: numericId.nullable() });
 const options = z.strictObject({
   scopes: z.array(z.string()),
@@ -41,6 +53,18 @@ export function validateMetaOptions(input: unknown, platform: MetaTarget['platfo
   return result;
 }
 
+export function validateTrellisOptions(input: unknown, platform: MetaTarget['platform'], slug: string): MetaOptions {
+  const result = validateMetaOptions(input, platform);
+  const page = trellisPages.find(row => row.slug === slug);
+  const [binding] = result.bindings;
+  // Instagram can show linkage guidance only. It has no approved login yet.
+  if (!page || result.bindings.length > 1 || (binding && (platform !== 'facebook' ||
+    binding.appLabel !== 'Trellis' || binding.pageId !== page.pageId || binding.pageName !== page.pageName))) {
+    throw new Error('Unexpected Trellis identity.');
+  }
+  return result;
+}
+
 export function activeIdentity(binding: MetaBinding) {
   return binding.connected && !!binding.expiresAt && Date.parse(binding.expiresAt) > Date.now();
 }
@@ -55,15 +79,17 @@ export function confirmMetaIdentity(approved: MetaBinding, result: Identity, fre
     && current.appLabel === approved.appLabel && current.pageName === approved.pageName;
 }
 
-export function validateMetaAuthorization(url: string, target: MetaTarget, callbackUrl: string): string {
+export function validateMetaAuthorization(url: string, target: MetaTarget & Identity, callbackUrl: string): string {
   const authorization = new URL(url);
   const params = authorization.searchParams;
+  const appId = target.pageId === rejoicePageId ? rejoiceAppId
+    : trellisPages.some(row => row.pageId === target.pageId) ? trellisAppId : undefined;
   const expected = ['client_id', 'redirect_uri', 'scope', 'state', 'response_type'];
   const state = params.get('state');
   if (authorization.origin !== 'https://www.facebook.com' || authorization.username || authorization.password
     || authorization.pathname !== '/v24.0/dialog/oauth' || authorization.hash
     || params.size !== expected.length || expected.some(key => !params.get(key))
-    || !numericId.safeParse(params.get('client_id')).success
+    || target.platform !== 'facebook' || target.instagramId !== null || !appId || params.get('client_id') !== appId
     || !state?.startsWith('meta.') || !z.uuid().safeParse(state.slice(5)).success
     || params.get('response_type') !== 'code' || params.get('redirect_uri') !== callbackUrl) {
     throw new Error('Invalid Meta authorization destination.');
@@ -74,11 +100,59 @@ export function validateMetaAuthorization(url: string, target: MetaTarget, callb
 
 export class MetaPendingError extends Error {}
 
+// The server owns the five-minute, single-use attempt. Only an explicit
+// pending response permits another automatic check of this same attempt.
+export function watchMetaVerification(
+  deadline: number,
+  check: (automatic: boolean) => Promise<boolean>,
+  onTimeout: () => void,
+) {
+  let stopped = false;
+  let checking = false;
+  let timer: number;
+  const stop = () => {
+    stopped = true;
+    window.clearTimeout(timer);
+    window.removeEventListener('focus', onFocus);
+  };
+  const schedule = () => {
+    timer = window.setTimeout(verify, Math.min(5000, Math.max(0, deadline - Date.now())));
+  };
+  async function verify(automatic = true) {
+    if (stopped || checking) return;
+    window.clearTimeout(timer);
+    if (Date.now() >= deadline) {
+      stop();
+      onTimeout();
+      return;
+    }
+    checking = true;
+    const pending = await check(automatic).catch(() => false);
+    checking = false;
+    if (!stopped && pending) schedule();
+    else stop();
+  }
+  const onFocus = () => { void verify(); };
+  window.addEventListener('focus', onFocus);
+  schedule();
+  return { stop, verifyNow: () => verify(false) };
+}
+
 // Only a confirmed, consumed login can be discarded locally. Never display
 // provider text or infer a final outcome from a transport error alone.
 const terminalFailure = z.strictObject({
   success: z.literal(false), terminal: z.literal(true), reason: z.string(),
 });
+const waiting = z.strictObject({ success: z.literal(false), pending: z.literal(true) });
+const pageIssues = new Map([
+  ['read_missing_list', 'The Page credential lacks the Page list permission.'],
+  ['read_extra_permissions', 'The Page credential includes additional permissions.'],
+  ['read_other_targets', 'The Page credential lists other accounts.'],
+  ['read_missing_list_extra_permissions', 'The Page credential lacks the Page list permission and includes additional permissions.'],
+  ['read_missing_list_other_targets', 'The Page credential lacks the Page list permission and lists other accounts.'],
+  ['read_extra_permissions_other_targets', 'The Page credential includes additional permissions and lists other accounts.'],
+  ['read_missing_list_extra_permissions_other_targets', 'The Page credential lacks the Page list permission, includes additional permissions and lists other accounts.'],
+]);
 const retryGuidance = new Map([
   ['page_missing', 'Meta did not return the approved Page. Check your Facebook account and select that Page when you sign in again.'],
   ['management_missing', 'Meta could not confirm management rights. Verify full access to this Page in Meta Business Suite before signing in again.'],
@@ -104,6 +178,9 @@ export class MetaTerminalError extends Error {
 
   static fromFailure(input: unknown) {
     const parsed = terminalFailure.safeParse(input);
+    const issue = parsed.success && pageIssues.get(parsed.data.reason);
+    if (issue) return new MetaTerminalError(
+      'Page identity verified once. ' + issue + ' No new connection was saved. Keep existing permissions unchanged.');
     const guidance = parsed.success && retryGuidance.get(parsed.data.reason);
     return guidance ? new MetaTerminalError(guidance) : null;
   }
@@ -120,7 +197,9 @@ async function request(action: keyof MetaClient, selection: MetaTarget) {
     const response = error?.context;
     const failure = response instanceof Response ? await response.json().catch(() => null) : data;
     if (action === 'finish') {
-      if (failure?.pending === true) throw new MetaPendingError();
+      if (response instanceof Response && response.status === 409 && waiting.safeParse(failure).success) {
+        throw new MetaPendingError();
+      }
       if (response instanceof Response && !response.ok) {
         const terminal = MetaTerminalError.fromFailure(failure);
         if (terminal) throw terminal;

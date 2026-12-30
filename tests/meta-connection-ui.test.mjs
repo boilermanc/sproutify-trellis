@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import {
-  activeIdentity, confirmMetaIdentity, validateMetaAuthorization, validateMetaOptions,
+  activeIdentity, confirmMetaIdentity, validateMetaAuthorization, validateMetaOptions, validateTrellisOptions, watchMetaVerification,
 } from '../services/metaConnectionService.ts';
 
 const facebook = { branchId: 'fixture', platform: 'facebook' };
@@ -12,6 +12,14 @@ const instagram = { ...facebook, platform: 'instagram' };
 const callback = 'https://hub.example.invalid/functions/v1/social-oauth/callback';
 const scopes = ['pages_show_list', 'pages_read_engagement'];
 const igScopes = [...scopes, 'instagram_basic'];
+const trellisAppId = '1914313466690825';
+const rejoiceAppId = '2339658906483600';
+const pages = [
+  ['frontageiq', 'Frontage IQ', '1616428924879090'],
+  ['247-morning-brief', '24/7 Morning Brief', '1518246971375845'],
+  ['sweetwater-technology', 'Sweetwater Technology', '1451431684722407'],
+  ['pera', 'Pera', '1508039525731255'],
+];
 const binding = {
   id: 'approved-1', appLabel: 'Fixture app', pageName: 'Fixture Page', pageId: '910001',
   instagramId: '920001', connected: true, expiresAt: '2099-12-31T00:00:00.000Z',
@@ -30,20 +38,49 @@ test('only approved identity scopes and public, unambiguous binding data are dis
   assert.deepEqual(validateMetaOptions(empty, 'facebook'), empty);
 });
 
-test('login navigation is limited to the expected Facebook code dialog, callback and platform permissions', () => {
+test('live Page options are limited to the exact brand identity and Trellis app, with Instagram on hold', () => {
+  for (const [slug, pageName, pageId] of pages) {
+    const row = { ...binding, appLabel: 'Trellis', pageName, pageId, instagramId: null };
+    const valid = { scopes, bindings: [row] };
+    assert.deepEqual(validateTrellisOptions(valid, 'facebook', slug), valid);
+    assert.deepEqual(validateTrellisOptions({ scopes, bindings: [] }, 'facebook', slug).bindings, []);
+    assert.deepEqual(validateTrellisOptions({ scopes: igScopes, bindings: [] }, 'instagram', slug).bindings, []);
+    assert.throws(() => validateTrellisOptions({ scopes: igScopes, bindings: [row] }, 'instagram', slug));
+    for (const [other] of pages) if (other !== slug) assert.throws(() => validateTrellisOptions(valid, 'facebook', other));
+    for (const bindings of [
+      [row, { ...row, id: 'another' }], [{ ...row, pageId: '887035347819963' }], [{ ...row, appLabel: 'Rejoice' }],
+      [{ ...row, appLabel: ' Trellis' }], [{ ...row, pageName: pageName + ' Home' }], [{ ...row, instagramId: '123' }],
+    ]) assert.throws(() => validateTrellisOptions({ scopes, bindings }, 'facebook', slug));
+  }
+  for (const slug of ['rejoice', 'pera-home', 'sweetwater-urban-farms', 'unknown']) {
+    assert.throws(() => validateTrellisOptions({ scopes, bindings: [] }, 'facebook', slug));
+  }
+});
+
+test('login navigation requires the exact client for the selected Facebook Page, callback and permissions', () => {
   const base = 'https://www.facebook.com/v24.0/dialog/oauth';
   const params = {
-    redirect_uri: callback, response_type: 'code', client_id: '900001',
+    redirect_uri: callback, response_type: 'code', client_id: trellisAppId,
     state: 'meta.00000000-0000-4000-8000-000000000001', scope: scopes.join(','),
   };
   const url = (patch = {}) => base + '?' + new URLSearchParams({ ...params, ...patch });
-  const validate = value => validateMetaAuthorization(value, facebook, callback);
-  assert.equal(validate(url()), url());
+  const target = { ...facebook, pageId: pages[0][2], instagramId: null };
+  const validate = (value, selection = target) => validateMetaAuthorization(value, selection, callback);
+  const rejoiceUrl = url({ client_id: rejoiceAppId });
+  const rejoice = { ...target, pageId: '887035347819963' };
+  assert.equal(validate(rejoiceUrl, rejoice), rejoiceUrl);
+  assert.throws(() => validate(url(), rejoice));
+  for (const [,, pageId] of pages) {
+    assert.equal(validate(url(), { ...target, pageId }), url());
+    assert.throws(() => validate(rejoiceUrl, { ...target, pageId }));
+  }
+  assert.throws(() => validate(url(), { ...target, pageId: '9999' }));
+  assert.throws(() => validate(url(), { ...target, instagramId: '9999' }));
   const igUrl = url({ scope: igScopes.join(',') });
-  assert.equal(validateMetaAuthorization(igUrl, instagram, callback), igUrl);
+  assert.throws(() => validate(igUrl, { ...target, ...instagram }));
   for (const value of [
     igUrl, url({ response_type: 'token' }), url({ redirect_uri: callback + '/other' }),
-    url({ state: 'another-flow' }), url({ client_id: '' }), url({ access_token: 'synthetic' }),
+    url({ state: 'another-flow' }), url({ client_id: '' }), url({ client_id: '900001' }), url({ access_token: 'synthetic' }),
     url({ scope: 'pages_show_list,pages_manage_posts' }), url() + '&scope=pages_manage_posts',
     url().replace('www.facebook.com', 'www.facebook.com.example.invalid'),
     url().replace('https://', 'https://other@'), url().replace('/dialog/oauth', '/redirect'),
@@ -83,6 +120,90 @@ async function offlineServer(t, hub = 'throw Error("Unexpected Hub initializatio
   return server;
 }
 
+test('automatic verification never overlaps, stops on uncertainty, expiry or cleanup, and resumes only for pending', async t => {
+  const timers = new Map();
+  const events = new EventTarget();
+  let timer = 0;
+  const oldWindow = globalThis.window;
+  globalThis.window = Object.assign(events, {
+    setTimeout(fn, ms) {
+      assert.ok(ms >= 0 && ms <= 5000);
+      timers.set(++timer, fn);
+      return timer;
+    },
+    clearTimeout(id) { timers.delete(id); },
+  });
+  t.after(() => {
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
+  });
+  const fire = () => {
+    assert.equal(timers.size, 1);
+    return [...timers.values()][0]();
+  };
+  const focus = () => events.dispatchEvent(new Event('focus'));
+  let calls = 0, expired = 0, resolve;
+  const onExpiry = () => expired++;
+  const wait = new Promise(done => { resolve = done; });
+  const { stop } = watchMetaVerification(Date.now() + 300000, async () => ++calls === 1 ? wait : false, onExpiry);
+  const first = fire();
+  focus();
+  assert.equal(calls, 1);
+  assert.equal(timers.size, 0);
+  resolve(true);
+  await first;
+  assert.equal(timers.size, 1);
+  focus();
+  await new Promise(r => setImmediate(r));
+  focus();
+  assert.equal(calls, 2);
+  assert.equal(timers.size, 0);
+  stop();
+  watchMetaVerification(Date.now() + 300000, async () => { calls++; throw Error('network'); }, onExpiry);
+  await fire();
+  focus();
+  assert.equal(calls, 3);
+  assert.equal(timers.size, 0);
+  watchMetaVerification(Date.now() - 1, async () => { calls++; return true; }, onExpiry);
+  await fire();
+  focus();
+  assert.equal(expired, 1);
+  assert.equal(calls, 3);
+  const { stop: cancel } = watchMetaVerification(Date.now() + 300000, async () => { calls++; return true; }, onExpiry);
+  const inFlight = fire();
+  cancel();
+  await inFlight;
+  focus();
+  assert.equal(calls, 4);
+  assert.equal(timers.size, 0);
+
+  // A response to a manual claim can arrive after the deadline. Its result
+  // takes precedence over a second focus event or a queued deadline timer.
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  for (const pending of [false, true]) {
+    let settle;
+    const response = new Promise(done => { settle = done; });
+    const watcher = watchMetaVerification(now + 1, async automatic => {
+      assert.equal(automatic, false);
+      calls++;
+      return response;
+    }, onExpiry);
+    const queued = [...timers.values()][0];
+    const manual = watcher.verifyNow();
+    now += 2;
+    focus();
+    await queued();
+    assert.equal(expired, 1);
+    settle(pending);
+    await manual;
+    if (pending) await fire();
+    assert.equal(expired, pending ? 2 : 1);
+    assert.equal(timers.size, 0);
+  }
+  assert.equal(calls, 6);
+});
+
 test('only a confirmed failed finish permits a new login and shows fixed guidance', async t => {
   const server = await offlineServer(t, 'export const supabase = { functions: {} };');
   const { supabase } = await server.ssrLoadModule('/lib/supabase.ts');
@@ -100,12 +221,27 @@ test('only a confirmed failed finish permits a new login and shows fixed guidanc
     ['grant_invalid', /validate this grant/], ['unavailable', /new login later/],
     ['exchange_invalid', /validate the login exchange/], ['user_expiry', /expiry for the Facebook user/],
     ['page_expiry', /expiry for the Page credential/], ['read_verified_not_saved', /verified once.*No new connection was saved/],
+    ['read_missing_list', /lacks the Page list permission/],
+    ['read_extra_permissions', /additional permissions/],
+    ['read_other_targets', /lists other accounts/],
+    ['read_missing_list_extra_permissions', /lacks the Page list permission.*additional permissions/],
+    ['read_missing_list_other_targets', /lacks the Page list permission.*other accounts/],
+    ['read_extra_permissions_other_targets', /additional permissions.*other accounts/],
+    ['read_missing_list_extra_permissions_other_targets', /lacks the Page list permission.*additional permissions.*other accounts/],
   ]) {
     respond({ ...failure, reason });
     await assert.rejects(api.finish(attempt), err => err instanceof MetaTerminalError && message.test(err.guidance));
   }
   respond({ success: false, pending: true }, 409);
   await assert.rejects(api.finish(attempt), MetaPendingError);
+  for (const [body, status] of [
+    [{ success: false, pending: true }, 400], [{ success: false, pending: true }, 502],
+    [{ success: true, pending: true }, 409], [{ success: false, pending: true, terminal: true }, 409],
+    [{ success: false, pending: true, message: 'private-marker' }, 409],
+  ]) {
+    respond(body, status);
+    await assert.rejects(api.finish(attempt), err => !(err instanceof MetaPendingError) && !err.message.includes('private-marker'));
+  }
   const ambiguous = err => !(err instanceof MetaTerminalError) && !err.guidance && !err.message.includes('private-marker');
   for (const patch of [
     { terminal: false }, { terminal: 'true' }, { success: true }, { reason: '__proto__' },
@@ -129,12 +265,18 @@ test('Platform Setup only offers the four intended identities and never initiali
   const server = await offlineServer(t);
   await t.test('Page approval starts unchecked and requires full access to this exact Page', async () => {
     const { MetaAdminConfirmation } = await server.ssrLoadModule('/components/MetaAdminControls.tsx');
-    const status = { state: 'ready', pageName: 'Fixture Page', pageId: '910001' };
+    const status = { state: 'ready', pageName: 'Pera', pageId: '1508039525731255' };
     const form = renderToStaticMarkup(createElement(MetaAdminConfirmation, { status, disabled: false }));
-    assert.match(form, /both Rejoice connections.*Meta Business Suite.*full access.*exact name and ID.*Fixture Page \(910001\)/);
+    assert.match(form, /Meta Business Suite.*full access.*exact name and ID.*Pera \(1508039525731255\)/);
+    assert.match(form, /Type Pera to confirm/);
+    assert.match(form, /give consent in Meta/);
+    assert.doesNotMatch(form, /Rejoice|secret|replacement/i);
     assert.match(form, /<input type="checkbox"/);
     assert.doesNotMatch(form, /<input[^>]*checked/);
     assert.match(form, /<button[^>]*disabled[^>]*>Approve Page/);
+    for (const state of ['missing_secret', 'blocked', 'approved', 'needs_rotation', 'staged']) {
+      assert.equal(renderToStaticMarkup(createElement(MetaAdminConfirmation, { status: { ...status, state } })), '');
+    }
   });
   const { default: Wizard, RejoiceIdentityCheck } = await server.ssrLoadModule('/pages/PlatformSetupWizard.tsx');
   const source = { id: 'source', slug: 'rejoice', is_active: true };
@@ -164,6 +306,10 @@ test('Platform Setup only offers the four intended identities and never initiali
   }
   assert.match(render(branches.filter(b => b.slug !== 'pera')), /Pera Home is a separate product/);
   const { default: Setup, validateRejoiceOptions } = await server.ssrLoadModule('/components/MetaConnectionSetup.tsx');
+  for (const branch of branches) {
+    const live = renderToStaticMarkup(createElement(Setup, { branch, platform: 'facebook' }));
+    assert.match(live, pages.some(([slug]) => slug === branch.slug) ? /Trellis app requests read-only access/ : /Account unavailable/);
+  }
   const setup = renderToStaticMarkup(createElement(Setup, { branch: branches[0], platform: 'instagram', client: {} }));
   assert.match(setup, /Local rehearsal/);
   assert.match(setup, /frontageiq · Instagram/);

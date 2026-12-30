@@ -71,8 +71,8 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows, onReconn
       </p>}
       <p role="status" className={`text-xs font-medium ${status === 'failed' ? 'text-red-700' : status === 'verified' || status === 'direct' ? 'text-emerald-800' : 'text-slate-600'}`}>
         {status === 'verified' ? `Rejoice ${label} verified. Publishing access is untested.`
-          : status === 'direct' ? 'Rejoice Facebook read access verified by Page ID. Confirm full access in Meta Business Suite before approving Pages. Publishing is untested.'
-          : status === 'failed' ? (guidance || `Could not verify the Rejoice ${label}.`) + ' Keep Page approvals paused.'
+          : status === 'direct' ? 'Rejoice Facebook read access verified by Page ID. Publishing is untested.'
+          : status === 'failed' ? (guidance || `Could not verify the Rejoice ${label}.`)
           : status === 'checking' ? `Checking the saved ${label} with Meta…` : 'Read-only check of the saved account. No posts or permission changes.'}
       </p>
     </div>
