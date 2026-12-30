@@ -9,14 +9,13 @@ const canManage = tasks => validTasks(tasks) && tasks.some(task => management.ha
 
 // Public identity pins from docs/META_CONNECTIONS.md. Rejoice can renew
 // only its own Page. The four business Pages require their Trellis audit.
-const trellis = { appId: '1914313466690825', appLabel: 'Trellis', requiresApproval: true };
-const morningApp = '3724311734401210';
+const dedicated = { requiresApproval: true, singlePage: true };
 const directPages = new Map([
   ['887035347819963', { pageName: 'Rejoice, the app', appId: '2339658906483600', appLabel: 'Rejoice', requiresApproval: false }],
-  ['1616428924879090', { ...trellis, pageName: 'Frontage IQ' }],
-  ['1518246971375845', { pageName: '24/7 Morning Brief', appId: morningApp, appLabel: 'Trellis Morning Brief', requiresApproval: true }],
-  ['1451431684722407', { ...trellis, pageName: 'Sweetwater Technology' }],
-  ['1508039525731255', { ...trellis, pageName: 'Pera' }],
+  ['1616428924879090', { pageName: 'Frontage IQ', appId: '1914313466690825', appLabel: 'Trellis', requiresApproval: true }],
+  ['1518246971375845', { ...dedicated, pageName: '24/7 Morning Brief', appId: '3724311734401210', appLabel: 'Trellis Morning Brief' }],
+  ['1451431684722407', { ...dedicated, pageName: 'Sweetwater Technology', appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology' }],
+  ['1508039525731255', { ...dedicated, pageName: 'Pera', appId: '1489421586671603', appLabel: 'Trellis Pera' }],
 ]);
 const reservedApps = new Set([...directPages.values()].map(route => route.appId));
 
@@ -55,9 +54,9 @@ function checkProof(data, { appId, pageId, instagramId, scopes }, type, now, pin
   requireGrant(expiry.every(timestamp) && expiry.some(t => t > 0), page ? 'META_PAGE_EXPIRY' : 'META_USER_EXPIRY');
   requireGrant(expiry.every(t => t === 0 || t > now), 'META_EXPIRED');
 
-  // The Morning Brief app is dedicated to one Page. Reject excess access
-  // even on its temporary login, before any account or Page lookup.
-  const singlePageUser = !page && appId === morningApp;
+  // A dedicated app must have a narrow temporary login before any account
+  // or Page lookup. Only the server's Page mapping selects this policy.
+  const singlePageUser = !page && directPages.get(pageId)?.singlePage === true;
   const allowed = scope => scopes.includes(scope) || scope === 'public_profile';
   const validScope = scope => typeof scope === 'string' && scope && scope === scope.trim();
   requireGrant(Array.isArray(data.scopes) && data.scopes.every(validScope), 'META_SCOPE_MISMATCH');

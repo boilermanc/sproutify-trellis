@@ -12,15 +12,23 @@ export interface MetaClient {
 
 // Public identity pins only. The server independently verifies the branch,
 // administrator approval, and provider grant for this exact Page.
-const trellis = { appId: '1914313466690825', appLabel: 'Trellis', singlePage: false } as const;
 export const trellisPages = [
-  { slug: 'frontageiq', pageName: 'Frontage IQ', pageId: '1616428924879090', ...trellis },
+  {
+    slug: 'frontageiq', pageName: 'Frontage IQ', pageId: '1616428924879090',
+    appId: '1914313466690825', appLabel: 'Trellis', singlePage: false,
+  },
   {
     slug: '247-morning-brief', pageName: '24/7 Morning Brief', pageId: '1518246971375845',
     appId: '3724311734401210', appLabel: 'Trellis Morning Brief', singlePage: true,
   },
-  { slug: 'sweetwater-technology', pageName: 'Sweetwater Technology', pageId: '1451431684722407', ...trellis },
-  { slug: 'pera', pageName: 'Pera', pageId: '1508039525731255', ...trellis },
+  {
+    slug: 'sweetwater-technology', pageName: 'Sweetwater Technology', pageId: '1451431684722407',
+    appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology', singlePage: true,
+  },
+  {
+    slug: 'pera', pageName: 'Pera', pageId: '1508039525731255',
+    appId: '1489421586671603', appLabel: 'Trellis Pera', singlePage: true,
+  },
 ] as const;
 export const rejoicePageId = '887035347819963';
 const rejoiceAppId = '2339658906483600';

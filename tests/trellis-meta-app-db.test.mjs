@@ -16,7 +16,13 @@ const read = file => readFile(new URL(file, import.meta.url), 'utf8');
 const migration = file => read('../supabase/migrations/' + file + '.sql');
 const id = n => '00000000-0000-4000-8000-' + String(n).padStart(12, '0');
 const app = '1914313466690825', previous = '2339658906483600';
-const briefApp = '3724311734401210', briefLabel = 'Trellis Morning Brief';
+const apps = [
+  { appId: app, appLabel: 'Trellis', slot: 'trellis_meta_app_secret' },
+  { appId: '3724311734401210', appLabel: 'Trellis Morning Brief', slot: 'trellis_morning_brief_meta_app_secret' },
+  { appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology', slot: 'trellis_sweetwater_technology_meta_app_secret' },
+  { appId: '1489421586671603', appLabel: 'Trellis Pera', slot: 'trellis_pera_meta_app_secret' },
+];
+const { appId: briefApp, appLabel: briefLabel } = apps[1];
 const pages = [
   ['frontageiq', 'Frontage IQ', '1616428924879090'],
   ['247-morning-brief', '24/7 Morning Brief', '1518246971375845'],
@@ -25,6 +31,7 @@ const pages = [
 ];
 const owner = { actorId: id(11), sessionId: id(31), branchId: id(1), platform: 'facebook' };
 const admin = { ...owner, actorId: id(12), sessionId: id(32) };
+const actorFor = i => ({ ...(i ? admin : owner), branchId: id(i+1) });
 const rejoice = { ...owner, branchId: id(6) };
 const scopes = ['pages_show_list', 'pages_read_engagement'];
 const confirmation = (actor, { pageId, appId, revision }) => ({ ...actor, pageId, appId, revision });
@@ -73,9 +80,18 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
   const schema = await read('../constants.ts');
   const stamp = '20261230125600_trellis_meta_app';
   const briefStamp = '20261230143854_trellis_morning_brief';
-  assert.ok(schema.includes("import TRELLIS_META_APP_SQL from './supabase/migrations/" + stamp + ".sql?raw'"));
-  assert.ok(schema.includes("import TRELLIS_MORNING_BRIEF_SQL from './supabase/migrations/" + briefStamp + ".sql?raw'"));
-  assert.match(schema, /\$\{REJOICE_RECONNECT_SQL\}\s*\$\{TRELLIS_META_APP_SQL\}\s*\$\{TRELLIS_MORNING_BRIEF_SQL\}/);
+  const dedicatedStamp = '20261230150000_trellis_sweetwater_pera';
+  // Historical deployments run each migration. The Schema Engine replays only
+  // the current Meta block, whose last stamp supersedes the two-app constraint.
+  const imports = new Map([...schema.matchAll(/import (\w+) from '\.\/supabase\/migrations\/(\w+)\.sql\?raw'/g)]
+    .map(([, name, file]) => [name, file]));
+  const metaBlock = schema.match(/\$\{HARDEN_SOCIAL_CREDENTIALS_SQL\}[\s\S]*?\$\{TRELLIS_SWEETWATER_PERA_SQL\}/)?.[0];
+  assert.ok(metaBlock && !schema.includes('TRELLIS_MORNING_BRIEF_SQL'));
+  const master = [...metaBlock.matchAll(/\$\{(\w+)\}/g)].map(([, name]) => imports.get(name));
+  assert.deepEqual(master, [
+    '20261229140438_harden_social_credentials', '20261229140439_meta_oauth',
+    '20261229152412_meta_admin', '20261229201344_rejoice_identity_reconnect', stamp, dedicatedStamp,
+  ]);
   await exec(await read('./meta-credentials-local.sql'));
   await exec(schema.match(/CREATE TABLE IF NOT EXISTS social_credentials \([\s\S]+?\n\);/i)[0]);
   await exec('ALTER TABLE social_credentials ADD COLUMN shared_credential_id uuid REFERENCES social_credentials(id)');
@@ -149,9 +165,11 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
   assert.equal((await status()).state, 'missing_secret');
   await exec('COMMIT');
   const secret = crypto.randomUUID().replaceAll('-', '');
-  await scalar(`INSERT INTO vault.secrets(id,name,secret) VALUES ($1,'trellis_meta_app_secret',
-    encode(pgp_sym_encrypt($2,get_encryption_key()),'base64')) RETURNING true`,
-    [id(50), secret]);
+  const appSecrets = [secret, ...apps.slice(1).map(() => crypto.randomUUID().replaceAll('-', ''))];
+  const stage = i => scalar(`INSERT INTO vault.secrets(id,name,secret) VALUES ($1,$2,
+    encode(pgp_sym_encrypt($3,get_encryption_key()),'base64')) RETURNING true`,
+    [id(50 + i), apps[i].slot, appSecrets[i]]);
+  await stage(0);
   await exec('BEGIN');
   const reads = () => scalar('SELECT CASE WHEN is_called THEN last_value::int ELSE 0 END FROM vault.reads');
   const unchanged = async () => {
@@ -274,7 +292,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
   const targets = [];
   await t.test('the four approvals are distinct, audited, and confer no login or grant', async () => {
     for (const [i, [, pageName, pageId]] of pages.entries()) {
-      const actor = { ...(i ? admin : owner), branchId: id(i+1) };
+      const actor = actorFor(i);
       const info = await status(actor);
       assert.match(info.revision, /^[a-f0-9]{64}$/);
       assert.deepEqual(info, { pageName, pageId, appId: app, appLabel: 'Trellis',
@@ -343,16 +361,14 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
     assert.equal((await options())[0].connected, false);
   });
 
-  await t.test('HTTP handler stores isolated Page grants before and after the Morning Brief upgrade', async t => {
+  await t.test('HTTP handler preserves isolated grants through the dedicated Page app upgrades', async t => {
     const endpoint = 'https://hub.invalid/social-oauth';
     const briefSql = await migration(briefStamp);
-    const briefSecret = crypto.randomUUID().replaceAll('-', '');
-    const brief = { ...admin, branchId: id(2) };
+    const brief = actorFor(1);
     const former = targets[1];
     const connect = async i => {
       const { branchId, platform, actorId, sessionId, bindingId, pageId, instagramId } = targets[i];
-      const expectedApp = i === 1 ? briefApp : app;
-      const expectedLabel = i === 1 ? briefLabel : 'Trellis';
+      const { appId: expectedApp, appLabel: expectedLabel } = apps[i];
       const code = crypto.randomUUID();
       const grant = grantFor({}, { pageId, pageName: pages[i][1] });
       let calls = 0;
@@ -362,7 +378,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
         authenticate: async () => ({ actorId, sessionId, role: i ? 'admin' : 'owner' }),
         verify: async data => {
           calls++;
-          assert.ok(data.businessVerified && data.appSecret === (i === 1 ? briefSecret : secret) && data.appId === expectedApp &&
+          assert.ok(data.businessVerified && data.appSecret === appSecrets[i] && data.appId === expectedApp &&
             data.code === code && data.pageId === pageId && data.pageName === grant.pageName);
           return grant;
         },
@@ -374,7 +390,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
         }), deps);
         assert.equal(response.status, expected, action);
         const body = await response.text();
-        assert.ok(![secret, briefSecret, code, grant.pageToken, 'appSecret', 'pageToken', '_encrypted'].some(v => body.includes(v)));
+        assert.ok(![...appSecrets, code, grant.pageToken, 'appSecret', 'pageToken', '_encrypted'].some(v => body.includes(v)));
         return JSON.parse(body);
       };
       const info = await request('adminStatus');
@@ -437,8 +453,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
       assert.equal(await reads(), 3);
     });
 
-    await scalar(`INSERT INTO vault.secrets(id,name,secret) VALUES ($1,'trellis_morning_brief_meta_app_secret',
-      encode(pgp_sym_encrypt($2,get_encryption_key()),'base64')) RETURNING true`, [id(51), briefSecret]);
+    await stage(1);
     const ready = await status(brief);
     const input = confirmation(brief, ready);
     await t.test('only the audited, idle and empty original Trellis approval is eligible', async () => {
@@ -514,7 +529,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
       await preserved();
     });
 
-    await t.test('replaying both schema stamps preserves verified routes and the other two original app logins', async () => {
+    await t.test('Sweetwater and Pera installation preserves previous grants, pending approvals and audit history', async () => {
       await exec(sql);
       await exec(briefSql);
       const [binding] = await options(brief);
@@ -523,9 +538,108 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
         assert.deepEqual(await options(), []);
         assert.ok((await options(brief))[0].connected);
       });
-      await connect(2);
-      await connect(3);
+      await exec(`
+        CREATE TEMP TABLE prior_routes AS TABLE private.meta_bindings;
+        CREATE TEMP TABLE prior_receipts AS TABLE private.trellis_meta_page_approvals;
+        CREATE TEMP TABLE prior_attempts AS TABLE private.meta_attempts;
+      `);
+      const successor = await migration(dedicatedStamp);
+      await exec(successor);
+      await exec(successor);
+      assert.ok(await scalar('SELECT NOT EXISTS (TABLE prior_routes EXCEPT TABLE private.meta_bindings)'));
+      for (const i of [2, 3]) {
+        const actor = actorFor(i);
+        const info = await status(actor);
+        assert.deepEqual([info.appId, info.appLabel, info.pageId, info.state],
+          [apps[i].appId, apps[i].appLabel, targets[i].pageId, 'missing_secret']);
+        assert.deepEqual(await options(actor), []);
+        await denied(approve(confirmation(actor, info)));
+        await denied(step('begin', targets[i]));
+      }
+      await denied(status(actorFor(4))); // Pera Home
+      await denied(options(actorFor(4)));
+      await fault("UPDATE branches SET website_url='https://hellopera.com.example.org/' WHERE slug='pera'",
+        () => denied(status(actorFor(3))));
+      await stage(2);
+      assert.equal((await status(actorFor(3))).state, 'missing_secret');
+      await stage(3);
+      assert.equal(await reads(), 4);
       await preserved();
+    });
+
+    for (const i of [2, 3]) await t.test(pages[i][1] + ' requires its own app, Vault revision and Page approval', async () => {
+      const actor = actorFor(i), old = targets[i], other = i === 2 ? 3 : 2;
+      const info = await status(actor);
+      assert.deepEqual([info.state, info.appId, info.pageId], ['ready', apps[i].appId, old.pageId]);
+      const input = confirmation(actor, info);
+      const before = await reads();
+      for (const patch of [
+        { appId: app }, { appId: apps[other].appId }, { pageId: targets[other].pageId },
+        { branchId: targets[other].branchId }, { branchId: id(5) }, { revision: '0'.repeat(64) },
+      ]) await denied(approve({ ...input, ...patch }));
+      const slot = `WHERE id='${id(50 + i)}'`;
+      await fault(`UPDATE vault.secrets SET updated_at=updated_at+interval '1 second' ${slot}`,
+        () => denied(approve(input)));
+      for (const edit of [
+        `DELETE FROM private.trellis_meta_page_approvals WHERE binding_id='${old.bindingId}'`,
+        `UPDATE private.meta_bindings SET verified_at=now() WHERE id='${old.bindingId}'`,
+        `UPDATE vault.secrets SET secret=encode(gen_random_bytes(32),'base64') WHERE id='${id(50)}'`,
+        `INSERT INTO private.meta_attempts(binding_id,actor_id,session_id,state_digest,status)
+          VALUES ('${old.bindingId}','${actor.actorId}','${actor.sessionId}',gen_random_bytes(32),'checking')`,
+      ]) await fault(edit, async () => {
+        const blocked = await status(actor);
+        assert.equal(blocked.state, 'blocked');
+        await denied(approve(confirmation(actor, blocked)));
+      });
+      assert.deepEqual(await approve(input), { success: true });
+      await denied(approve(input));
+      await denied(step('begin', old));
+      const [binding] = await options(actor);
+      assert.ok(!binding.connected && binding.id !== old.bindingId && binding.appId === apps[i].appId);
+      assert.ok(await scalar(`SELECT a.replaced_id=$2 AND a.secret_id=$3 AND a.app_id=$4
+          AND a.secret_revision=b.source_revision AND b.app_secret_id=a.secret_id AND b.page_token_encrypted IS NULL
+        FROM private.trellis_meta_page_approvals a JOIN private.meta_bindings b ON b.id=a.binding_id
+        WHERE a.binding_id=$1`, [binding.id, old.bindingId, id(50+i), apps[i].appId]));
+      targets[i] = { ...old, bindingId: binding.id };
+      await denied(step('begin', { ...targets[i], bindingId: targets[other].bindingId }));
+      await denied(step('begin', { ...targets[i], branchId: id(5) }));
+      await fault(`DELETE FROM vault.secrets ${slot}`, async () => {
+        assert.deepEqual(await options(actor), []);
+        await denied(step('begin', targets[i]));
+      });
+      assert.equal(await reads(), before);
+      await connect(i);
+      await preserved();
+    });
+
+    await t.test('replaying the current master Meta block twice preserves all four independent grants', async () => {
+      await exec('CREATE TEMP TABLE all_grants AS TABLE private.meta_bindings');
+      for (let pass = 0; pass < 2; pass++) {
+        for (const file of master) await exec(await migration(file));
+        for (const [i, route] of apps.entries()) {
+          const [binding] = await options(actorFor(i));
+          assert.ok(binding.connected && binding.id === targets[i].bindingId && binding.appId === route.appId);
+        }
+      }
+      for (const [prior, current] of [
+        ['all_grants', 'meta_bindings'], ['prior_receipts', 'trellis_meta_page_approvals'], ['prior_attempts', 'meta_attempts'],
+      ]) assert.ok(await scalar(`SELECT NOT EXISTS (TABLE ${prior} EXCEPT TABLE private.${current})`));
+      assert.ok(await scalar(`SELECT NOT EXISTS (SELECT * FROM prior_routes WHERE page_token_encrypted IS NOT NULL
+        EXCEPT TABLE private.meta_bindings)`));
+      // Swapping the two names cannot transfer either authorization.
+      await fault(`
+        UPDATE vault.secrets SET name='temporary' WHERE id='${id(52)}';
+        UPDATE vault.secrets SET name='${apps[2].slot}' WHERE id='${id(53)}';
+        UPDATE vault.secrets SET name='${apps[3].slot}' WHERE id='${id(52)}';
+      `, async () => {
+        for (const i of [2, 3]) {
+          assert.equal((await status(actorFor(i))).state, 'blocked');
+          assert.deepEqual(await options(actorFor(i)), []);
+          await denied(step('begin', targets[i]));
+        }
+        assert.ok((await options(brief))[0].connected);
+        await preserved();
+      });
     });
     assert.ok(await scalar(`SELECT count(*)=4 AND count(DISTINCT pgp_sym_decrypt(page_token_encrypted,get_encryption_key()))=4
       FROM private.meta_bindings WHERE app_secret_id IS NOT NULL AND revoked_at IS NULL`));
