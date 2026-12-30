@@ -2,18 +2,25 @@
 export const imageDigests: Readonly<Record<string, string>> = {
   "247-morning-brief/commute.webp": "5b327b5d9dbf78fc2b824b7f93c7d2e82cdbb057c8c1a953300223f32ebc18ad",
   "247-morning-brief/meeting.webp": "35fc8a0558332557e08f6bc2f8b39f5d558b0da3f314611f042b4de4cbcee21f",
+  "247-morning-brief/weather.webp": "bb9714003a809d44ff8f79f870d95dfb30573c46fe9757304749f06c36095c62",
   "atlurbanfarms/greenhouse.webp": "c71417c453969dcbeeac0f35d4732c80f5baedd5538310b2cc767914f2cb90f2",
   "atlurbanfarms/seedlings.webp": "b556c428c55039766524c556e1d377d8af5b215c21e51838e501148a1c37a1f0",
+  "atlurbanfarms/transplant.webp": "1c9375175d1f6bb517ecbe8085aadf96df0a9ef120b41ddd3c2068e8fe25cf5f",
+  "frontageiq/boundary.webp": "2291c03858762cc7be9ab05c0316967bca3d7252a952458649e4c336610e83d3",
   "frontageiq/estimate.webp": "ded489bcf88c672d87b92c999dc857a7f4d108524e9bb16a1ab1fec1fdd057d4",
   "frontageiq/terrain.webp": "ca4ac6fc3e5151b80865e0cae5e99d7e3b6886a095808b665b34d794a0a339ef",
   "pera/dance.webp": "060f114d10bae9d5e470425d5bb1c9cb0c45dd8472630c3ea228abb71469f82e",
+  "pera/kitchen.webp": "c833d924a531c2b91fc973d677ccedd6b54ab4630aa7029c87f18e4288fa8a80",
   "pera/marbles.webp": "6b3ad41e1f54a7b0614d4e3b3d96a3c76c6c18691545d89049cbbf8b8717ad88",
   "pera/photo.webp": "9bed95ddf474ba1244b2275c173e6e2afe4d9b428f668a24b77cc44ea75d193d",
   "rejoice/dawn.webp": "facfa90af2ff409c760e5599d825c2383a426c86c7cd90b3ca52abeeaf07c336",
   "rejoice/prayer.webp": "cc9509f9c8f7cbf20797277bbb684163d53072df2ff4ed367082c185e723b9c7",
+  "rejoice/table.webp": "b57d2bfaa690dc7c484c4ffcfc45387ea28a4e53623c8e2021b53c5980353af0",
+  "rekkrd/headphones.webp": "44257d9eaa19f4745209a48fa80531c6869dbc82056668060a7f6b0af775bbaa",
   "rekkrd/needle.webp": "ce1f53d95f98b24bed75be1754f98384ca4a444ea8b4afc9df576852557d763a",
   "rekkrd/shelf.webp": "f1b486c03b71b9bb363827558385509dce7c62cf428b6bfc77025074c2022e19",
   "sweetwater-technology/intake.webp": "da8182ed28b26ca9e78b8240064db45fa41d7a0045a8aab78bb3ab93158bfe8d",
   "sweetwater-technology/measure.webp": "bf8f9e208f2479464a12ba9e39816af221eb32cd65f3e8598a68e1d4fe728f14",
-  "sweetwater-technology/notes.webp": "2c8818cd585094029582c68694edf9bfbc3dad2a1acc09a57243214a91bcca19"
+  "sweetwater-technology/notes.webp": "2c8818cd585094029582c68694edf9bfbc3dad2a1acc09a57243214a91bcca19",
+  "sweetwater-technology/phone.webp": "01e50f284736ed24715e2beefaf4c5591670bf6295e361d69fe5251ec263851f"
 };

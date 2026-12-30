@@ -10,7 +10,8 @@ const reviewSchema = z.strictObject({
 });
 export type FacebookReview = z.infer<typeof reviewSchema>;
 
-export async function uploadFacebookPhoto(page: FacebookPage, file: File) {
+export async function uploadFacebookPhoto(page: { slug: string }, file: File) {
+  if (!/^[a-z0-9-]{1,64}$/.test(page.slug)) throw new Error('Invalid brand');
   const { supabase } = await import('../lib/supabase');
   const extensions = new Map([['image/jpeg','jpg'],['image/png','png'],['image/webp','webp']]);
   const extension = extensions.get(file.type);

@@ -15,6 +15,9 @@ on:
       - 'scripts/autopilot/**'
       - 'supabase/migrations/*autopilot*.sql'
       - 'supabase/functions/autopilot-discovery/**'
+      - 'supabase/functions/autopilot-delivery/**'
+      - 'supabase/functions/social-oauth/facebook-post.mjs'
+      - 'services/facebookPostService.ts'
       - 'supabase/functions/_shared/trend-radar.mjs'
       - 'tests/*autopilot*.test.mjs'
 permissions:

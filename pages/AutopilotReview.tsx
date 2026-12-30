@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CalendarDays, History, Lock, Pause, Play, RefreshCw } from 'lucide-react';
 import AutopilotReviewCard, { groupReviewItems, REVIEW_STATUS } from '../components/AutopilotReviewCard';
+import AutopilotBatch from '../components/AutopilotBatch';
 import {
   REVIEW_BRANDS, reviewAutopilot, reviewOrigin, type ReviewClient, type ReviewItem, type ReviewSnapshot,
 } from '../services/autopilot/review.ts';
@@ -113,7 +114,7 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
           <div className="mb-1 flex flex-wrap items-center gap-3">
             <span className="tr-label text-trellis-brand">Trellis Autopilot</span>
             <span className="inline-flex items-center gap-1 rounded-md bg-slate-200 px-2 py-1 text-xs font-semibold text-slate-700">
-              <Lock size={12} /> Publishing off
+              <Lock size={12} /> {snapshot ? 'Batch approval required' : 'Publishing off without approval'}
             </span>
           </div>
           <h1 className="tr-page-title">{history ? 'Run history' : 'Daily review'}</h1>
@@ -155,6 +156,7 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
       )}
 
       {snapshot && !history && <>
+        {client === reviewAutopilot && <AutopilotBatch snapshot={snapshot} busy={busy || !!error} />}
         <section aria-label="Daily plan" className="tr-card rounded-2xl">
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="flex flex-wrap items-center gap-2">

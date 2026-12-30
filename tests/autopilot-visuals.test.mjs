@@ -67,6 +67,35 @@ test('The December 31 editorial alternatives pair each platform with the right s
   assertDay(next, rows);
 });
 
+test('New subject matches take priority from December 31 without changing earlier cards', () => {
+  const cases = {
+    atlurbanfarms: ['What should you check before transplanting a seedling?', 'transplant', 'seedlings'],
+    rekkrd: ['What detail can you hear on headphones?', 'headphones', 'needle'],
+    rejoice: ['Who joins you for morning prayer at the table?', 'table', 'dawn'],
+    frontageiq: ['Which parcel boundaries need a survey?', 'boundary', 'terrain'],
+    '247-morning-brief': ['What forecast should you check before your commute?', 'weather', 'commute'],
+    'sweetwater-technology': ['Which leads need a callback after a missed call?', 'phone', 'intake'],
+    pera: ['Which family recipe takes you back to the kitchen?', 'kitchen', 'photo'],
+  };
+  const rows = {};
+  for (const [brand, [question, current, original]] of Object.entries(cases)) {
+    const row = subject(brand, question);
+    assert.equal(artworkFor(row, launch)?.file, brand + '/' + original + '.webp');
+    assert.equal(artworkFor(row, '2027-01-01')?.file, brand + '/' + current + '.webp');
+    rows[brand] = [question, '', current];
+  }
+  assertDay(next, rows);
+});
+
+test('An unmatched subject stays a type card and new imagery respects the edition cutoff', () => {
+  for (const brand of Object.keys(REVIEW_BRANDS)) {
+    assert.equal(artworkFor(subject(brand, 'Where should you begin?'), next), null);
+  }
+  assert.equal(artworkFor(subject('rekkrd', 'Which headphones?'), launch), null);
+  assert.equal(artworkFor(subject('sweetwater-technology', 'Can you read a phone photo?'), next)?.file,
+    'sweetwater-technology/measure.webp');
+});
+
 test('Earlier cards, mismatched identities and unrelated topics receive no substitute', () => {
   const row = subject('pera', 'Who taught you to dance?');
   const library = { ...row, topicId: 'topic_pera_dance' };
@@ -95,13 +124,13 @@ test('Only a catalogued subject can select a local file, even with an injected U
 
 test('Every shipped image has the expected credit, SHA-256, WebP structure and usable dimensions', () => {
   const subjects = {
-    atlurbanfarms: { greenhouse: 'greenhouse', seedlings: 'seedlings' },
-    rekkrd: { needle: 'needle', shelf: 'shelf' },
-    rejoice: { dawn: 'dawn', prayer: 'prayer' },
-    frontageiq: { estimate: 'estimate', terrain: 'parcel' },
-    '247-morning-brief': { meeting: 'meeting', commute: 'commute' },
-    'sweetwater-technology': { measure: 'tape', intake: 'inbox', notes: 'notes' },
-    pera: { dance: 'dance', marbles: 'marbles', photo: 'photo' },
+    atlurbanfarms: { greenhouse: 'greenhouse', seedlings: 'seedlings', transplant: 'garden trowel' },
+    rekkrd: { needle: 'needle', shelf: 'shelf', headphones: 'receiver' },
+    rejoice: { dawn: 'dawn', prayer: 'prayer', table: 'gathering' },
+    frontageiq: { estimate: 'estimate', terrain: 'parcel', boundary: 'property line' },
+    '247-morning-brief': { meeting: 'meeting', commute: 'commute', weather: 'rain boots' },
+    'sweetwater-technology': { measure: 'tape', intake: 'inbox', notes: 'notes', phone: 'voicemail' },
+    pera: { dance: 'dance', marbles: 'marbles', photo: 'photo', kitchen: 'baking' },
   };
   const verified = [];
   for (const [brand, items] of Object.entries(subjects)) {
@@ -111,8 +140,9 @@ test('Every shipped image has the expected credit, SHA-256, WebP structure and u
       assert.equal(art?.file, file);
       assert.equal(art.brand, brand);
       assert.ok(art.description.trim().length > 15);
-      assert.equal(art.kind, brand === 'atlurbanfarms' ? 'Brand photo' : 'AI illustration');
-      assert.equal(art.credit, brand === 'atlurbanfarms' ? 'ATL Urban Farms gallery'
+      const photo = ['atlurbanfarms/greenhouse.webp', 'atlurbanfarms/seedlings.webp'].includes(file);
+      assert.equal(art.kind, photo ? 'Brand photo' : 'AI illustration');
+      assert.equal(art.credit, photo ? 'ATL Urban Farms gallery'
         : id === 'dawn' ? 'Rejoice opening artwork' : 'Trellis original illustration');
       const bytes = read(file);
       assert.ok(bytes.length <= 2_000_000);
@@ -123,7 +153,7 @@ test('Every shipped image has the expected credit, SHA-256, WebP structure and u
       assert.equal(bytes.toString('hex', 23, 26), '9d012a');
       const width = bytes.readUInt16LE(26) & 0x3fff, height = bytes.readUInt16LE(28) & 0x3fff;
       assert.ok(width >= 480 && height >= 250 && width <= 4096 && height <= 4096, file);
-      if (brand !== 'atlurbanfarms' && id !== 'dawn') assert.ok(width >= 1080 && height >= 900, file);
+      if (!photo && id !== 'dawn') assert.ok(width >= 1080 && height >= 900, file);
       verified.push(file);
     }
   }
