@@ -62,6 +62,7 @@ import { MOCK_EVENTS, MOCK_TASKS, DEFAULT_BRAND, MOCK_TICKETS } from './constant
 import { AlertCircle, CheckCircle2, Info, X, Loader2 } from 'lucide-react';
 import FeatureErrorBoundary from './components/FeatureErrorBoundary';
 
+const AutopilotReview = React.lazy(() => import('./pages/AutopilotReview'));
 const ContentIntelligence = React.lazy(() => import('./pages/ContentIntelligence'));
 const ProjectRooms = React.lazy(() => import('./pages/ProjectRooms'));
 
@@ -112,7 +113,11 @@ type AuthView = 'login' | 'reset-password';
 const AppContent: React.FC = () => {
   const { user, loading, isPasswordRecovery, signOut } = useAuth();
   const [authView, setAuthView] = useState<AuthView>('login');
-  const [activeView, setActiveViewState] = useState<ViewState>(() => { const view = new URLSearchParams(window.location.search).get('view'); return view === 'project-rooms' || view === 'leads' || view === 'sweetwater-leads' || view === 'prospecting' ? view : 'dashboard'; });
+  const [activeView, setActiveViewState] = useState<ViewState>(() => {
+    const view = new URLSearchParams(window.location.search).get('view');
+    return view === 'project-rooms' || view === 'leads' || view === 'sweetwater-leads'
+      || view === 'prospecting' || view === 'autopilot' ? view : 'dashboard';
+  });
   const [campaignDraftId, setCampaignDraftId] = useState<string | null>(null);
   const [focusedCampaignId, setFocusedCampaignId] = useState<string | null>(null);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'integrations' | 'spokes' | 'api' | 'social' | 'team' | undefined>(undefined);
@@ -644,6 +649,13 @@ const AppContent: React.FC = () => {
       case 'clip-studio': return <ClipStudio selectedBranchSlug={selectedStudioBranchSlug} branches={branches} branchSocialAccounts={branchSocialAccounts} addToast={addToast} userId={user?.id} geminiApiKey={apiKeys.gemini_api_key} />;
       case 'transcriptions': return <Transcriptions addToast={addToast} />;
       case 'ad-performance': return <AdPerformance selectedBranchSlug={selectedStudioBranchSlug} apiKeys={apiKeys} branchContext={branchContext} addToast={addToast} />;
+      case 'autopilot': return (
+        <FeatureErrorBoundary featureName="Autopilot" onExit={() => setActiveView('dashboard')}>
+          <React.Suspense fallback={<p role="status">Loading daily review…</p>}>
+            <AutopilotReview key={user?.id} />
+          </React.Suspense>
+        </FeatureErrorBoundary>
+      );
       case 'post-scheduler': return <PostScheduler selectedBranchSlug={selectedStudioBranchSlug} branchContext={branchContext} addToast={addToast} />;
       case 'card-studio': return <CardStudio selectedBranchSlug={selectedStudioBranchSlug} apiKeys={apiKeys} branchContext={branchContext} addToast={addToast} />;
       case 'post-performance': return <PostPerformance selectedBranchSlug={selectedStudioBranchSlug} apiKeys={apiKeys} branchContext={branchContext} addToast={addToast} />;

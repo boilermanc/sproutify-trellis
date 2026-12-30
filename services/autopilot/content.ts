@@ -36,7 +36,7 @@ const crate = source('Crate digging', tour + ':337-340', 'The collection tour li
 const importList = source('Discogs import', collection + ':1125', 'Rekkrd lists Discogs collection import. Current sync state is unknown.');
 const gear = source('Signal chain', tour + ':384-392', 'The Stakkd tour describes documenting a gear collection and its signal chain.');
 
-const feeling = source('How you feel', devotion + ':348-372', 'The public introduction starts a devotion with a feeling chosen by the reader.');
+const feeling = source('How you feel', devotion + ':201,237,348-372', 'The introduction starts a devotion with a feeling chosen by the reader. Joyful is one of the options.');
 const study = source('Bible study', devotion + ':392-396', 'The study walkthrough includes scripture, context and reflection.');
 const prayer = source('Prayer', devotion + ':392-396', 'The walkthrough pairs reflection with prayer points.');
 const notes = source('Study notes', devotion + ':392-396', 'The displayed study sequence ends with Carry it and Your notes.');
@@ -47,8 +47,8 @@ const revisit = source('Looking back', devotion + ':458-459', 'The landing page 
 const ideas: Record<Brand, Idea[]> = {
   atlurbanfarms: [
     ['patio', care, 'Which end of my patio gets enough sun for seedlings?',
-      'Put a mark on a sketch each time you see direct sun at either end. Compare the two tallies with the Sun guidance on each listing, where available. Which corner surprised you?',
-      'Map the light first.', 'Check both ends of the patio at breakfast, noon and late afternoon. Circle the brighter spot and look for a seedling with matching light needs.'],
+      'Pick a clear day. For each end of the patio, write down when direct sun arrives and when it leaves. Add up the hours for each spot, then compare them with the Sun guidance on the seedling listing, if available. Which corner surprised you?',
+      'Map the light first.', 'Sketch your patio. Mark the start and end of each stretch of direct sun. Add up the hours in each spot before you match a seedling to it.'],
     ['harvest', harvest, 'How do I pick greens for a few leaves at a time?',
       'Check Harvest Type in the seedling details. If you see Cut & Come Again, look up the picking directions for that variety. For a single harvest, look for Full Head. How do you like to pick yours?',
       'A few leaves or a full head?', 'Planning salad for one? Look for Cut & Come Again under Harvest Type, then check the variety’s directions before your first snip.'],
@@ -176,7 +176,7 @@ const ideas: Record<Brand, Idea[]> = {
       'Sleeve first. Disc second.', 'Set aside a few swap candidates by condition. Recheck both jacket and vinyl in good light before you describe the copy.'],
   ],
   rejoice: [
-    ['joy', feeling, 'Can I begin a Bible study with good news?',
+    ['joy', feeling, 'Can I begin a devotion with good news?',
       'You can start with the moment you almost called a friend to tell them about. Choose Joyful in Rejoice and read the passage with that small celebration in mind.',
       'Bring the good news, too.', 'What made you reach for the phone to tell someone? Begin with Joyful and let that moment sit beside today’s reading.'],
     ['return', notes, 'How do I pick up Bible study after missing a week?',
@@ -275,6 +275,16 @@ function adapt(brand: Brand, channel: Channel, [id, evidence, question, answer, 
   };
 }
 
+// Editorial source material shared by the rehearsal and the server catalog.
+// No simulation account, receipt, price, or route crosses this boundary.
+export function editorialPairs(brand: Brand) {
+  return ideas[brand].map(row => ({
+    facebook: adapt(brand, 'facebook', row),
+    instagram: adapt(brand, 'instagram', row),
+    answer: row[3],
+  }));
+}
+
 export function generate(brand: Brand, channel: Channel, day: string, slot: number): Creative {
   const timestamp = Date.parse(day);
   if (!BRANDS.includes(brand) || !CHANNELS.includes(channel) || ![0, 1, 2].includes(slot)
@@ -288,7 +298,7 @@ export function generate(brand: Brand, channel: Channel, day: string, slot: numb
   return adapt(brand, channel, pool[(index + pool.length) % pool.length]);
 }
 
-function similar(a: string, b: string) {
+export function similar(a: string, b: string) {
   const words = (value: string) => new Set(value.toLowerCase().match(/[\p{L}\p{N}]+/gu));
   const left = words(a);
   const right = words(b);

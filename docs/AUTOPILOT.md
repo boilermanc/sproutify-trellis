@@ -1,6 +1,58 @@
 # Trellis Autopilot
 
-## Local daily plan
+## Signed-in daily review
+
+Sign in to Trellis as an active **owner or administrator**, then open **Content Studio → Autopilot** or `/?view=autopilot`. The **Publishing off** badge applies to this review workflow. A review decision never authorizes a post. This feature makes no billable model or provider calls, reads no social credentials and writes nothing to the publishing queue. Manual publishing in other modules remains separate.
+
+The Hub prepares drafts at **11:00 UTC daily** (6 a.m. EST or 7 a.m. EDT). It uses the date in `America/New_York` and runs without an open browser. Each active brand gets one new audience question per day from a finite set of reviewed sources.
+
+| Brands | Drafts per brand | Daily total |
+|---|---|---|
+| ATL Urban Farms, Rekkrd, Rejoice | One Facebook caption and one Instagram caption with shared artwork | 6 |
+| Frontage IQ, 24/7 Morning Brief, Sweetwater Technology, Pera | One Facebook caption with artwork | 4 |
+
+With all seven brands active, the initial 147 topics cover **21 days and 210 drafts**. Pera uses the `pera` branch for [hellopera.com](https://hellopera.com/). Pera Home is excluded. An inactive brand, an incomplete pair or a depleted source pack can reduce the total. Check the notices above the drafts. The system leaves gaps when it runs out of usable material.
+
+1. Filter by brand and status. Compare the captions, enlarge the artwork and check the source evidence and revision beneath the card. The references describe the cited snapshots. Verify time-sensitive claims independently, especially for Morning Brief.
+2. Use **Mark reviewed** or **Hold** on each channel. **Reopen** and **Release hold** return that draft to pending. Each change records the operator, session, item and revision. If another reviewer edited the item or a response is uncertain, select **Refresh** before deciding again.
+3. **Run history** shows totals and current decisions for each day across brands. Select a date to review earlier drafts. **Today → Prepare today** fills missing drafts across all brands, even if a filter is applied. Repeating it preserves existing work and decisions. It cannot backfill previous dates or create future batches.
+4. **Pause preparation** stops new batches globally. Existing drafts remain reviewable. **Resume preparation** allows the next daily run. To fill gaps immediately, select **Prepare today** after resuming.
+
+## Release and recovery
+
+### Verify offline
+
+Use Node 22.18 or newer. The [database test](../tests/daily-autopilot-db.test.mjs) uses a disposable in-memory Hub, synthetic sessions, a simulated timer and the actual editorial pack. Follow the [PGlite setup](MIGRATION_HISTORY_RECOVERY.md) for `@electric-sql/pglite@0.5.8` and `PGLITE_MODULE` if needed.
+
+```sh
+npm run test:autopilot
+npm run test:autopilot:db
+npm exec -- tsc --noEmit --allowJs false
+npm run build
+```
+
+Check the signed-in route on desktop and mobile with an isolated test account or mocked RPC. Verify the graphic, filters, one held and one reviewed caption, stale edit recovery, history and pause/resume. The local simulator below exercises a different workflow.
+
+### Install the approved release
+
+1. Confirm the exact reviewed revision, previous working UI build and the Trellis Hub binding in Supabase Switchboard. Before any write, verify the seven active branch identities, owner/admin session access, UTC `pg_cron` configuration and any existing job named `trellis-autopilot-daily-review`. Stop on a conflicting job or unexpected existing data. Use the repository's authorized migration workflow.
+2. Apply only the [daily review migration](../supabase/migrations/20261230182310_autopilot_daily_review.sql) for this change. Confirm one active job with schedule `0 11 * * *` and command `SELECT private.autopilot_prepare()`. Check that only authenticated callers can execute `public.autopilot_review`, its session checks deny non-administrators, and browser roles have no table or private function privileges. The timer is inert until a source pack exists.
+3. Deploy the compatible UI. When the authorized release includes the first batch, use the same revision's [seedSql()](../scripts/autopilot/seed.ts) on a trusted release machine. Pass the generated SQL privately to the authorized Hub operation. Keep the pack out of logs, the frontend bundle and migration history. The seed installs the verified pack and prepares today's missing drafts in one transaction unless paused. Repeating the same seed is safe. A different pack is rejected.
+4. Verify **Daily review** and **Run history** with an authorized session. Expect seven questions, ten pending drafts on a fresh full day, and no new delivery jobs. Check the next timer run independently of the initial seed. If the count falls short, inspect notices, pause state, branch identities and source coverage before retrying.
+
+### Add more topics
+
+Before exhaustion, review new questions, evidence, captions and cards against the original [three-brand sources](../services/autopilot/content.ts) and [expansion sources](../services/autopilot/expansion.ts). Validate the combined pack with `validateTopics()`, retaining every existing row and continuing each brand's positions with fresh topic IDs. Test for duplicate copy and correct channel pairing. Obtain separate approval for a transactional append that locks the current pack, checks its expected contents and appends only the reviewed additions. The initial seed has no append mode. Never clear drafts, reset positions or replace prior evidence to refill the plan.
+
+### Pause first if a release fails
+
+1. Select **Today → Pause preparation**, then **Refresh** and confirm the paused state. If the UI is unavailable, use the same authenticated owner/admin session through the Hub review RPC with action `pause` and empty data. Verify `paused: true` with `snapshot`. If that cannot be confirmed, stop the release and obtain authorization for a database operator to suspend only the named review timer.
+2. Roll back the UI to the recorded working revision if needed. Keep the private source pack, drafts, review decisions, audit history and access controls intact. Avoid dropping the schema, rerunning old migrations or changing other scheduled jobs.
+3. Correct the issue in a reviewed forward change and repeat the offline checks. Confirm the Hub identity, timer, history and paused state. Resume only after the repair is authorized and verified. If the timer was suspended separately, have the authorized operator restore its original schedule before resuming.
+
+## Local simulator only
+
+### Local daily plan
 
 Use Node 22.18 or newer with Trellis dependencies installed. Run `npm run dev:autopilot` and open [Autopilot](http://127.0.0.1:4398/?view=autopilot). A loopback development server also offers **Content Studio → Autopilot**. The direct route loads the existing Trellis shell without the authenticated app, profile loaders or live clients. The production build has no simulation endpoint.
 
@@ -13,7 +65,7 @@ After enabling the desired fixtures, run `npm run autopilot:day -- 2026-12-25` o
 
 The ignored `.trellis/autopilot.local` file stores simulation state. Exclusive claims, revisions and atomic replacement protect against concurrent writers and stale edits. After a crash, stop all local writers, preserve the state and lock files, and confirm no writer remains before moving a stale lock aside. Inspect malformed state before recovery.
 
-## Content and evidence
+### Simulation content and evidence
 
 Each brand has 21 questions with distinct Facebook and Instagram treatments. Six outputs per day can run for 21 days, or 18 per day for seven days. Exact repeats remain blocked across the queue. Near matches are checked by brand and channel. After seven full-volume days, day eight holds repeats without cost. Add reviewed source material before increasing volume.
 
@@ -21,19 +73,19 @@ Each brand has 21 questions with distinct Facebook and Instagram treatments. Six
 
 The Content Intelligence validator checks project-scoped drafts. Card Studio uses brand styles, creative directions and offline fonts to draw 1080 × 1350 cards. The worker stores concepts and uses synthetic media references. It never uploads files. Simulated confirmations remain drafts without provider metrics or publication fields. They never enter the canonical registry, Post Performance or live queue.
 
-## Existing Meta accounts
+### Simulated Meta accounts
 
-**Accounts** separates the Dec 25 inventory from verified permissions. The four managed Facebook Page names are Frontage IQ, 24/7 Morning Brief, Sweetwater Technology and Pera. Numeric IDs and Instagram linkage remain unknown. Confirm Frontage IQ against /FrontageIQ. Keep Sweetwater Technology distinct from Sweetwater Urban Farms and the January prospecting pilot.
+**Accounts** shows a historical Dec 25 inventory. Its pending states do not establish current provider permissions. The four managed Facebook Page names are Frontage IQ, 24/7 Morning Brief, Sweetwater Technology and Pera. The fixture leaves numeric IDs and Instagram linkage unverified. Keep Sweetwater Technology distinct from Sweetwater Urban Farms and the January prospecting pilot.
 
-Propose a separate `pera` branch for [Pera storytelling hardware](https://hellopera.com/) with the verified Pera Page ID. Local provenance is `lantern/scripts/pera-launch/README.md`. Never use [Pera Home](https://perahome.app/), the household planner. No branch was created. Reserve [The Clint Crowe Project](https://www.youtube.com/@TheClintCroweProject) for founder updates, demos, farm tech and AI lessons. Verify its owner and immutable channel ID independently of the two Rekkrd channels.
+The simulator models a missing `pera` branch for [Pera storytelling hardware](https://hellopera.com/). Local provenance is `lantern/scripts/pera-launch/README.md`. Never use [Pera Home](https://perahome.app/), the household planner. The simulator creates no live branches. Reserve [The Clint Crowe Project](https://www.youtube.com/@TheClintCroweProject) for founder updates, demos, farm tech and AI lessons. Verify its owner and immutable channel ID independently of the two Rekkrd channels.
 
 **Meta setup** uses the Platform Setup identity component with a simulated owner. Select Frontage IQ, Facebook and Fixture app A. Review permissions, check the exact Page, simulate login and verify. Repeat for Instagram to see a separate grant. Morning Brief Instagram demonstrates missing linkage. Pera demonstrates a missing branch. All numeric IDs, app assignments and links here are synthetic. In-memory grants reset on server restart and cannot enable a route.
 
-## Before live access
+## Future publishing gates
 
 The [Meta identity setup and release checklist](META_CONNECTIONS.md) covers the local repairs, legacy credential review, separate grants and the point where Clint must approve the provider dialog. Keep identity verification separate from publisher credentials and live routing.
 
-## Rollout and verification
+### Rollout and verification
 
 - Verify mobile and desktop in Codex, then confirm the existing ATL, Rekkrd and Rejoice identities individually. Connect verified expansion Pages after approval. Require dated evidence and editorial review for Morning Brief. Home and Farm TikTok stay review-assisted. Shared X stays read-only.
 - Before live dispatch, extend the existing server worker and scheduler to retain immutable account identity through claims, receipts and attribution. The current scheduled-post payload lacks that field. Recheck rights, freshness, limits, consent and global pause at handoff. Pause and reconcile ambiguous sends.
