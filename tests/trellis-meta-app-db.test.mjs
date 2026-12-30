@@ -72,7 +72,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
   }
   const schema = await read('../constants.ts');
   const stamp = '20261230125600_trellis_meta_app';
-  const briefStamp = '20261230140000_trellis_morning_brief';
+  const briefStamp = '20261230143854_trellis_morning_brief';
   assert.ok(schema.includes("import TRELLIS_META_APP_SQL from './supabase/migrations/" + stamp + ".sql?raw'"));
   assert.ok(schema.includes("import TRELLIS_MORNING_BRIEF_SQL from './supabase/migrations/" + briefStamp + ".sql?raw'"));
   assert.match(schema, /\$\{REJOICE_RECONNECT_SQL\}\s*\$\{TRELLIS_META_APP_SQL\}\s*\$\{TRELLIS_MORNING_BRIEF_SQL\}/);

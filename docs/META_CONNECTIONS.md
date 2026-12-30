@@ -17,7 +17,7 @@ The signed-in Business Suite inventory on December 29 confirmed these Facebook a
 
 ## Morning Brief pilot
 
-Meta reported another target on the Page credential after the operator selected both Frontage IQ and Morning Brief under the original Trellis app. The server discarded the credential. Leave Frontage IQ and the original app's Facebook selections unchanged. The [Morning Brief migration](../supabase/migrations/20261230140000_trellis_morning_brief.sql) requires a new approval and sign-in through **Trellis Morning Brief** for **24/7 Morning Brief** only. Never select all current and future Pages. Stop if any other Page is selected in the new app.
+Meta reported another target on the Page credential after the operator selected both Frontage IQ and Morning Brief under the original Trellis app. The server discarded the credential. Leave Frontage IQ and the original app's Facebook selections unchanged. The [Morning Brief migration](../supabase/migrations/20261230143854_trellis_morning_brief.sql) requires a new approval and sign-in through **Trellis Morning Brief** for **24/7 Morning Brief** only. Never select all current and future Pages. Stop if any other Page is selected in the new app.
 
 Check that the original Frontage IQ grant remains present with unchanged verification and expiration times. In Morning Brief, confirm the dedicated app ID, a stored encrypted grant, a completed attempt and a future expiry. A one-time identity check does not qualify. Keep Sweetwater Technology and Pera on hold pending a successful pilot and their own verified app mappings.
 
