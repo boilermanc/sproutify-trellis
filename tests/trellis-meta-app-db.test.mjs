@@ -80,7 +80,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
   const schema = await read('../constants.ts');
   const stamp = '20261230125600_trellis_meta_app';
   const briefStamp = '20261230143854_trellis_morning_brief';
-  const dedicatedStamp = '20261230150000_trellis_sweetwater_pera';
+  const dedicatedStamp = '20261230150519_trellis_sweetwater_pera';
   // Historical deployments run each migration. The Schema Engine replays only
   // the current Meta block, whose last stamp supersedes the two-app constraint.
   const imports = new Map([...schema.matchAll(/import (\w+) from '\.\/supabase\/migrations\/(\w+)\.sql\?raw'/g)]

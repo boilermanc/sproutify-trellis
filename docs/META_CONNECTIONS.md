@@ -19,7 +19,7 @@ The signed-in Business Suite inventory on December 29 confirmed these Facebook a
 
 Meta reported another target on the Page credential after the operator selected both Frontage IQ and Morning Brief under the original Trellis app. The server discarded the credential. Leave Frontage IQ and the original app's Facebook selections unchanged. The [Morning Brief migration](../supabase/migrations/20261230143854_trellis_morning_brief.sql) requires a new approval and sign-in through **Trellis Morning Brief** for **24/7 Morning Brief** only. Never select all current and future Pages. Stop if any other Page is selected in the new app.
 
-The [Sweetwater Technology and Pera migration](../supabase/migrations/20261230150000_trellis_sweetwater_pera.sql) extends the same rule to those Pages. Keep the historical migrations in chronological order. The master schema uses this complete successor directly after the original Trellis migration because the intermediate two-app constraint would reject newer approvals on replay.
+The [Sweetwater Technology and Pera migration](../supabase/migrations/20261230150519_trellis_sweetwater_pera.sql) extends the same rule to those Pages. Keep the historical migrations in chronological order. The master schema uses this complete successor directly after the original Trellis migration because the intermediate two-app constraint would reject newer approvals on replay.
 
 Check that the Frontage IQ and Morning Brief connections retain their original verification and expiration times. For each new Page, confirm the exact app and Page IDs, a stored encrypted grant, a completed attempt and a future expiry. A one-time identity check does not qualify.
 
