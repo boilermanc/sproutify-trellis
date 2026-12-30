@@ -11,6 +11,8 @@ import {
   uploadPostMedia, buildSchedule, updateScheduledPost,
 } from '../services/scheduledPostService';
 import { TIKTOK_PUBLISHING_DISABLED } from '../services/socialService';
+import { trellisPages } from '../services/metaConnectionService';
+import FacebookPostReview from '../components/FacebookPostReview';
 import { fetchLatestInsights, getDisplayInsights, PostInsightSnapshot } from '../services/socialInsightsService';
 
 interface PostSchedulerProps {
@@ -148,6 +150,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
   // ── Branch selection ──
   const branchOptions = branchContext?.allBranches ?? [];
   const selectedBranch = branchOptions.find(b => b.slug === selectedBranchSlug) || null;
+  const manualPage = trellisPages.find(p => p.slug === selectedBranch?.slug);
 
   // Resolve the header-selected branch for queue labels.
   const brandNameBySlug = useMemo(() => {
@@ -292,6 +295,10 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
 
   const handleSave = async () => {
     if (!selectedBranch) { addToast?.('Choose a brand first.', 'error'); return; }
+    if (manualPage && rows.some(r => r.platform === 'facebook')) {
+      addToast?.('Use the Facebook review panel for this Page.', 'error');
+      return;
+    }
     if (rows.length === 0) { addToast?.('Add some images first.', 'error'); return; }
 
     const blockedIndex = rows.findIndex(r => rowBlockingReason(r) !== null);
@@ -480,12 +487,17 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
         </button>
       </div>
 
+      {selectedBranch && manualPage && <React.Fragment key={selectedBranch.id}>
+        <FacebookPostReview branchId={selectedBranch.id} page={manualPage}
+          onPublished={() => void loadQueue()} addToast={addToast} />
+      </React.Fragment>}
+
       {/* Explainer */}
       <div className="flex items-start gap-2 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
         <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
         <p className="text-xs text-slate-500">
-          An n8n worker checks for due posts roughly every 10 minutes and publishes them. Scheduled times are approximate to that window,
-          not to-the-second.
+          {manualPage ? 'Facebook posts for this Page require individual review above. The queue below handles other supported channels.'
+            : 'The publishing worker checks for due posts roughly every 10 minutes. Scheduled times are approximate.'}
         </p>
       </div>
 
@@ -636,7 +648,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                         className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                       >
                         <option value="instagram">Instagram</option>
-                        <option value="facebook">Facebook</option>
+                        {!manualPage && <option value="facebook">Facebook</option>}
                         <option value="tiktok" disabled>TikTok (publishing disabled)</option>
                       </select>
                       <input

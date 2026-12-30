@@ -1,5 +1,7 @@
 # Facebook and TikTok publishing
 
+Frontage IQ, 24/7 Morning Brief, Sweetwater Technology and Pera use [individual Page review in Post Scheduler](META_CONNECTIONS.md#manually-approved-facebook-posts). Keep those Pages out of the B4 workflow and its tests.
+
 The repository contains workflow exports. Importing, enabling or publishing from a live workflow requires separate authorization. Check the installed workflow and preserve a rollback copy before replacing it.
 
 | Platform | Current repository behavior |

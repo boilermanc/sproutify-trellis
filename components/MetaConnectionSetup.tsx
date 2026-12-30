@@ -1,10 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
 import MetaAdminControls from './MetaAdminControls';
+import FacebookPublishingAccess from './FacebookPublishingAccess';
 import {
-  activeIdentity, confirmMetaIdentity, metaConnectionService, MetaPendingError, MetaTerminalError,
+  activeIdentity, confirmMetaIdentity, facebookPublishingAccess, metaConnectionService, MetaPendingError, MetaTerminalError,
   rejoicePageId, trellisPages, validateMetaOptions, validateTrellisOptions,
-  watchMetaVerification, type MetaClient, type MetaOptions, type MetaTarget,
+  watchMetaVerification, type MetaBinding, type MetaClient, type MetaOptions, type MetaTarget,
 } from '../services/metaConnectionService';
 
 interface Props {
@@ -40,13 +41,26 @@ export default function MetaConnectionSetup(props: Props) {
     (!props.client && !props.reconnectRejoice && !page)) {
     return <button type="button" onClick={props.onBack}>Account unavailable. Back to connections</button>;
   }
-  return <Fragment key={JSON.stringify([props.branch.id, props.branch.slug, props.platform])}>
-    <Setup {...props} page={page} />
+  return <Fragment key={JSON.stringify([props.branch.id, props.branch.slug, props.platform, !!props.client])}>
+    <Connection {...props} page={page} />
   </Fragment>;
 }
 
-function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice, page }: Props & { page?: typeof trellisPages[number] }) {
+type ConnectionProps = Props & { page?: typeof trellisPages[number] };
+
+// Remount between purposes so a checked identity box never authorizes publishing.
+function Connection(props: ConnectionProps) {
+  const [review, setReview] = useState<MetaBinding>();
+  return <Fragment key={review ? 'publishing' : 'identity'}>
+    <Setup {...props} review={review} setReview={setReview} />
+  </Fragment>;
+}
+
+function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice, page, review, setReview }: ConnectionProps & {
+  review?: MetaBinding; setReview: (binding?: MetaBinding) => void;
+}) {
   const fixture = !!client;
+  const publishing = review && facebookPublishingAccess(branch.id, branch.slug, review);
   const api = client ?? metaConnectionService;
   const target = { branchId: branch.id, platform };
   const instagram = platform === 'instagram';
@@ -59,14 +73,19 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
-  const binding = options?.bindings.find(row => row.id === selection);
+  const identity = options?.bindings[0];
+  const binding = publishing ? identity : options?.bindings.find(row => row.id === selection);
+  const [disabled, setDisabled] = useState(false);
+  const saving = useRef(false);
   const pending = useRef<(() => Promise<void>) | null>(null);
   const deadline = useRef(0);
   const verifying = useRef(false);
   const watcher = useRef<ReturnType<typeof watchMetaVerification> | null>(null);
   const [watching, setWatching] = useState(false);
   const mounted = useRef(false);
+  const publishingTitle = useRef<HTMLHeadingElement>(null);
   const loadOptions = async () => {
+    if (publishing) return publishing.options();
     const data = await api.options(target);
     if (reconnectRejoice) return validateRejoiceOptions(data);
     return fixture ? validateMetaOptions(data, platform) : validateTrellisOptions(data, platform, branch.slug);
@@ -74,13 +93,16 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
 
   useEffect(() => {
     mounted.current = true;
+    publishingTitle.current?.focus();
     let ignore = false;
     setBusy(true);
     setError('');
     loadOptions().then(data => {
       if (!ignore) setOptions(data);
     }).catch(() => {
-      if (!ignore) setError(reconnectRejoice
+      if (!ignore) setError(publishing
+        ? 'Could not confirm publishing access. Return to identity setup and check the Page and your administrator access.'
+        : reconnectRejoice
         ? 'Could not confirm the exact Rejoice app and Facebook Page. Check the saved account and administrator access.'
         : 'Could not confirm the app and Page for this brand. Check your administrator access and approved Page settings.');
     }).finally(() => { if (!ignore) setBusy(false); });
@@ -95,15 +117,17 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
   }, [reload]);
 
   async function begin() {
-    if (busy || !binding || !consent || attemptId || (instagram && !binding.instagramId)) return;
+    if (busy || saving.current || !binding || !consent || attemptId || (instagram && !binding.instagramId)) return;
+    saving.current = true;
+    setDisabled(false);
     deadline.current = Date.now() + 5 * 60_000;
     setBusy(true);
     setError('');
     try {
-      const { attemptId: id } = await api.begin({
+      const { attemptId: id } = publishing ? await publishing.begin(consent) : await api.begin({
         ...target, bindingId: binding.id, pageId: binding.pageId, instagramId: binding.instagramId,
       });
-      const cancel = () => api.cancel({ ...target, attemptId: id });
+      const cancel = () => publishing ? publishing.cancel(id) : api.cancel({ ...target, attemptId: id });
       if (!mounted.current) return await cancel();
       pending.current = cancel;
       setAttemptId(id);
@@ -111,6 +135,7 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
       setConsent(false);
       setError(fixture ? 'The fixture refused this selection.' : 'Could not start login. Check the approved account and allow the Meta login window.');
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   }
@@ -148,7 +173,7 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
     setBusy(true);
     setError('');
     try {
-      const result = await api.finish({ ...target, attemptId });
+      const result = publishing ? await publishing.finish(attemptId) : await api.finish({ ...target, attemptId });
       clearAttempt();
       setOptions(undefined);
       const fresh = await loadOptions();
@@ -209,6 +234,58 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
     }
   }
 
+  async function disablePublishing() {
+    if (!publishing || !binding || !activeIdentity(binding) || busy || saving.current || attemptId) return;
+    saving.current = true;
+    setBusy(true);
+    setConsent(false);
+    setVerified(false);
+    setError('');
+    try {
+      await publishing.disable(true);
+      const fresh = await publishing.options();
+      if (fresh.bindings[0].connected || fresh.bindings[0].expiresAt !== null) throw new Error();
+      setOptions(fresh);
+      setDisabled(true);
+    } catch {
+      setOptions(undefined);
+      setError('Could not confirm that publishing access was disabled. Check the saved status before trying again.');
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  const pendingControls = attemptId && <div className="space-y-3">
+    {watching && <p role="status" className="text-sm">{fixture
+      ? 'Simulated login started. Trellis will verify this fixture automatically.'
+      : page && (publishing || page.singlePage)
+      ? `Select only ${page.pageName}. Stop if another Page is selected or Meta asks for extra permissions. Return to this tab within five minutes for automatic verification.`
+      : 'Keep existing Pages selected and add only the intended Page. Finish signing in within five minutes, then return to this tab. Trellis checks automatically.'}</p>}
+    <div className="flex flex-wrap gap-2">
+      {watching
+        ? <button type="button" className={button} disabled={busy}
+            onClick={() => watcher.current?.verifyNow()}>Verify connection</button>
+        : <button type="button" className={button} disabled={busy}
+            onClick={refreshStatus}>Check saved status</button>}
+      <button type="button" className="min-h-11 px-4 text-sm font-semibold underline" disabled={busy} onClick={cancel}>Cancel attempt</button>
+    </div>
+  </div>;
+
+  if (publishing && page) return <section className="mx-auto max-w-2xl space-y-4" aria-label="Facebook publishing access">
+    <button type="button" className="min-h-11 text-sm font-bold text-slate-700 disabled:opacity-50"
+      disabled={busy || !!attemptId} onClick={() => setReview()}><ArrowLeft size={16} className="mr-2 inline" />Back to identity setup</button>
+    <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5 sm:p-7">
+      <h2 ref={publishingTitle} tabIndex={-1} className="break-words text-xl font-black text-slate-900">{branch.name} · Facebook publishing access</h2>
+      {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
+      {busy && <p role="status" className="text-sm font-semibold">Checking publishing access…</p>}
+      {!busy && !options && <button type="button" className={button} onClick={() => setReload(n => n + 1)}>Check saved status</button>}
+      {options && binding && (pendingControls || <FacebookPublishingAccess page={page} options={options} busy={busy}
+        consent={consent} setConsent={setConsent} onBegin={begin} onDisable={disablePublishing}
+        verified={verified} disabled={disabled} onDone={onBack} />)}
+    </div>
+  </section>;
+
   return <section className="mx-auto max-w-2xl space-y-4" aria-label={channel + ' identity setup'}>
     <button type="button" className="min-h-11 text-sm font-bold text-slate-700 disabled:opacity-50"
       disabled={busy || !!attemptId} onClick={onBack}><ArrowLeft size={16} className="mr-2 inline" />Back to connections</button>
@@ -222,7 +299,7 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
           ? 'Renew read-only access to Rejoice, the app. Trellis keeps its saved publishing and Instagram credentials. Stop if Meta asks to remove accounts or expand permissions.'
           : fixture ? 'Simulate a read-only login for this brand and channel. Publishing stays off.'
           : instagram ? 'Instagram requires a separately verified professional account linked to this brand’s Facebook Page.'
-          : `The ${page?.appLabel} app requests read-only access to this Facebook Page. Each brand needs separate approval and login. Publishing stays off.`}</p>
+          : `The ${page?.appLabel} app requests read-only access to this Facebook Page. Each brand needs separate approval and login. Publishing requires separate consent.`}</p>
       </div>
       {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
       {busy && <p role="status" className="text-sm font-semibold">Checking connection…</p>}
@@ -260,25 +337,14 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
               {verified ? <div role="status" className="space-y-3 text-sm font-semibold text-emerald-800">
                 <p><CheckCircle2 size={16} className="mr-2 inline" />{reconnectRejoice
                   ? 'Read-only login verified. Return to Rejoice and choose Check identity to test the renewed login. Publishing access remains untested.'
-                  : fixture ? 'Fixture identity verified. Publishing remains disabled.' : 'Identity verified. Publishing remains disabled.'}</p>
+                  : fixture ? 'Fixture identity verified. Publishing remains disabled.' : 'Read-only identity verified. Publishing access is separate.'}</p>
                 <button type="button" className={button} onClick={onComplete}>Done</button>
-              </div> : attemptId ? <div className="space-y-3">
-                {watching && <p role="status" className="text-sm">{fixture
-                  ? 'Simulated login started. Trellis will verify this fixture automatically.'
-                  : page?.singlePage
-                  ? `Select only ${page.pageName}. Stop if another Page is selected or Meta asks for extra permissions. Return to this tab within five minutes for automatic verification.`
-                  : 'Keep existing Pages selected and add only the intended Page. Finish signing in within five minutes, then return to this tab. Trellis checks automatically.'}</p>}
-                <div className="flex flex-wrap gap-2">
-                  {watching
-                    ? <button type="button" className={button} disabled={busy}
-                        onClick={() => watcher.current?.verifyNow()}>Verify connection</button>
-                    : <button type="button" className={button} disabled={busy}
-                        onClick={refreshStatus}>Check saved status</button>}
-                  <button type="button" className="min-h-11 px-4 text-sm font-semibold underline" disabled={busy} onClick={cancel}>Cancel attempt</button>
-                </div>
-              </div> : <>
+              </div> : pendingControls || <>
                 <p className="text-sm text-slate-600">Facebook shows the app name {binding.appLabel} during login. The Page keeps its existing owner.
                   {page?.singlePage && ` Select only ${page.pageName}. Stop if another Page is selected or Meta asks for extra permissions.`}</p>
+                {page && !instagram && activeIdentity(binding) && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+                  Reconnecting this read-only identity turns off any existing publishing access in Trellis. To manage that permission, choose Review publishing access below.
+                </p>}
                 <label className="flex min-h-11 items-center gap-3 text-sm font-semibold">
                   <input type="checkbox" className="h-5 w-5 shrink-0 accent-emerald-700" disabled={busy} checked={consent} onChange={e => setConsent(e.target.checked)} />
                   <span className="min-w-0 break-words">Verify only {binding.pageName} · Page {binding.pageId}{instagram && ' · Instagram ' + binding.instagramId} for {branch.name} using the {binding.appLabel} app.</span>
@@ -289,6 +355,12 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
               </>}
             </>)}
         </>)}
+      {page && !instagram && !busy && !attemptId && identity && activeIdentity(identity) &&
+        <div className="space-y-2 border-t border-slate-200 pt-4">
+          <h3 className="font-bold text-slate-900">Facebook publishing</h3>
+          <p className="text-sm leading-6 text-slate-600">Check or change publishing permission for {page.pageName}. This will not send or schedule a post.</p>
+          <button type="button" className={button} onClick={() => setReview(identity)}>Review publishing access</button>
+        </div>}
     </div>
   </section>;
 }

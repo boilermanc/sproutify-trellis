@@ -12,6 +12,7 @@ const instagram = { ...facebook, platform: 'instagram' };
 const callback = 'https://hub.example.invalid/functions/v1/social-oauth/callback';
 const scopes = ['pages_show_list', 'pages_read_engagement'];
 const igScopes = [...scopes, 'instagram_basic'];
+const publishScopes = [...scopes, 'pages_manage_posts'];
 const trellisAppId = '1914313466690825';
 const rejoiceAppId = '2339658906483600';
 const pages = [
@@ -121,6 +122,26 @@ test('verification binds both the callback result and a fresh, unexpired grant t
   }
 });
 
+test('publishing is limited to four exact Page apps and cannot reuse an identity login', () => {
+  const login = (id, requested) => 'https://www.facebook.com/v24.0/dialog/oauth?' + new URLSearchParams({
+    redirect_uri: callback, response_type: 'code', client_id: id, state: 'meta.' + crypto.randomUUID(), scope: requested.join(','),
+  });
+  for (const [,, pageId,, appId] of pages) {
+    const target = { ...facebook, pageId, instagramId: null };
+    const url = login(appId, publishScopes);
+    const validate = (value, selection = target) => validateMetaAuthorization(value, selection, callback, 'publishing');
+    assert.equal(validate(url), url);
+    assert.throws(() => validateMetaAuthorization(url, target, callback));
+    for (const wrong of [scopes, igScopes, [...publishScopes, 'business_management'], [...publishScopes, 'pages_manage_posts']]) {
+      assert.throws(() => validate(login(appId, wrong)));
+    }
+    for (const [,, otherId] of pages) if (otherId !== pageId) assert.throws(() => validate(url, { ...target, pageId: otherId }));
+    assert.throws(() => validate(url, { ...target, ...instagram }));
+    assert.throws(() => validate(url, { ...target, instagramId: '12345' }));
+    assert.throws(() => validate(login(rejoiceAppId, publishScopes), { ...target, pageId: '887035347819963' }));
+  }
+});
+
 async function offlineServer(t, hub = 'throw Error("Unexpected Hub initialization");') {
   const server = await createServer({
     configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
@@ -173,6 +194,110 @@ test('dedicated Page logins cancel before navigating to the old app or broader p
       assert.deepEqual(calls, [request, 'closed', { ...facebook, action: 'cancel', attemptId }]);
     }
     assert.equal(popup.opener, null);
+  }
+});
+
+test('publishing options reject unapproved branches, wrong bindings and mixed read and write results', async t => {
+  const server = await offlineServer(t, 'export const supabase = { functions: {} };');
+  const { supabase } = await server.ssrLoadModule('/lib/supabase.ts');
+  const { fetchFacebookPublishingOptions, facebookPublishingAccess } = await server.ssrLoadModule('/services/metaConnectionService.ts');
+  const branchId = crypto.randomUUID();
+  let response;
+  const calls = [];
+  supabase.functions.invoke = (name, { body }) => {
+    assert.equal(name, 'social-oauth');
+    calls.push(body);
+    return { data: { success: true, ...response } };
+  };
+  for (const slug of ['pera-home', 'sweetwater-urban-farms', 'rejoice', 'unknown']) {
+    await assert.rejects(fetchFacebookPublishingOptions(branchId, slug));
+  }
+  assert.equal(calls.length, 0);
+  for (const [slug, pageName, pageId, appLabel] of pages) {
+    const read = { ...binding, id: crypto.randomUUID(), appLabel, pageName, pageId, instagramId: null };
+    const api = facebookPublishingAccess(branchId, slug, read);
+    const off = { ...read, connected: false, expiresAt: null };
+    const valid = { scopes: publishScopes, bindings: [off] };
+    response = valid;
+    assert.deepEqual(await fetchFacebookPublishingOptions(branchId, slug), valid);
+    assert.equal(activeIdentity((await api.options()).bindings[0]), false);
+    response = { ...valid, bindings: [] };
+    assert.deepEqual((await fetchFacebookPublishingOptions(branchId, slug)).bindings, []);
+    await assert.rejects(api.options());
+    response = { ...valid, bindings: [{ ...off, id: crypto.randomUUID() }] };
+    await assert.rejects(api.options());
+    for (const patch of [
+      { scopes }, { scopes: igScopes }, { scopes: [...publishScopes, 'pages_manage_metadata'] },
+      { bindings: [off, { ...off, id: crypto.randomUUID() }] },
+      ...[{ appLabel: 'Other app' }, { pageId: '887035347819963' }, { pageName: 'Pera Home' },
+        { instagramId: '12345' }, { token: 'synthetic' }, { id: 'unknown' }].map(fields => ({ bindings: [{ ...off, ...fields }] })),
+    ]) {
+      response = { ...valid, ...patch };
+      await assert.rejects(fetchFacebookPublishingOptions(branchId, slug));
+    }
+    await assert.rejects(api.begin(false));
+    await assert.rejects(api.disable(false));
+    await assert.rejects(facebookPublishingAccess(branchId, slug, off).begin(true));
+    await assert.rejects(facebookPublishingAccess(branchId, slug, { ...read, expiresAt: '2001-01-01T00:00:00Z' }).begin(true));
+    await assert.rejects(facebookPublishingAccess(branchId, 'pera-home', read).disable(true));
+  }
+  for (const body of calls) assert.deepEqual(body, { action: 'publishOptions', branchId, platform: 'facebook' });
+});
+
+test('confirmed Facebook publishing login and disable only call the matching permission operations', async t => {
+  const server = await offlineServer(t, 'export const supabase = { functions: {} };');
+  const { supabase } = await server.ssrLoadModule('/lib/supabase.ts');
+  const { facebookPublishingAccess, MetaPendingError, MetaTerminalError } = await server.ssrLoadModule('/services/metaConnectionService.ts');
+  const oldWindow = globalThis.window;
+  t.after(() => {
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
+  });
+  for (const [slug, pageName, pageId, appLabel, appId] of pages) {
+    const base = { branchId: crypto.randomUUID(), platform: 'facebook' };
+    const read = { ...binding, id: crypto.randomUUID(), appLabel, pageName, pageId, instagramId: null };
+    const api = facebookPublishingAccess(base.branchId, slug, read);
+    const selection = { ...base, pageId, bindingId: read.id, confirmed: true };
+    const attemptId = crypto.randomUUID();
+    const calls = [];
+    const navigations = [];
+    let closeCount = 0, requested = scopes, finish;
+    globalThis.window = { open: () => ({ close: () => closeCount++, location: { replace: url => navigations.push(url) } }) };
+    supabase.functions.invoke = (name, { body }) => {
+      assert.equal(name, 'social-oauth');
+      calls.push(body);
+      if (body.action === 'publishBegin') {
+        const authorizationUrl = 'https://www.facebook.com/v24.0/dialog/oauth?' + new URLSearchParams({
+          redirect_uri: callback, response_type: 'code', client_id: appId, state: 'meta.' + crypto.randomUUID(), scope: requested.join(','),
+        });
+        return { data: { success: true, attemptId, authorizationUrl } };
+      }
+      if (body.action === 'publishFinish') return finish;
+      return { data: { success: true } };
+    };
+    const begin = { ...selection, action: 'publishBegin', instagramId: null };
+    const cancel = { ...base, attemptId, action: 'publishCancel' };
+    await assert.rejects(api.begin(true));
+    assert.equal(closeCount, 1);
+    assert.deepEqual(navigations, []);
+    assert.deepEqual(calls.splice(0), [begin, cancel]);
+    requested = publishScopes;
+    assert.deepEqual(await api.begin(true), { attemptId });
+    assert.equal(navigations.length, 1);
+    assert.equal(new URL(navigations[0]).searchParams.get('client_id'), appId);
+    assert.deepEqual(calls.splice(0), [begin]);
+    finish = { error: { context: Response.json({ success: false, pending: true }, { status: 409 }) } };
+    await assert.rejects(api.finish(attemptId), MetaPendingError);
+    finish = { error: { context: Response.json({ success: false, terminal: true, reason: 'scope_mismatch' }, { status: 400 }) } };
+    await assert.rejects(api.finish(attemptId), err => err instanceof MetaTerminalError && /publishing permissions/.test(err.guidance));
+    finish = { data: { success: true, pageId: '99999', instagramId: null } };
+    await assert.rejects(api.finish(attemptId));
+    finish = { data: { success: true, pageId, instagramId: null } };
+    assert.deepEqual(await api.finish(attemptId), { pageId, instagramId: null });
+    assert.deepEqual(calls.splice(0), Array(4).fill({ ...base, attemptId, action: 'publishFinish' }));
+    await api.cancel(attemptId);
+    await api.disable(true);
+    assert.deepEqual(calls, [cancel, { ...selection, action: 'publishDisable' }]);
   }
 });
 
@@ -319,6 +444,28 @@ test('only a confirmed failed finish permits a new login and shows fixed guidanc
 
 test('Platform Setup only offers the four intended identities and never initializes a live client in the fixture', async t => {
   const server = await offlineServer(t);
+  await t.test('the separate publishing review starts unchecked, names just one Page and never sends a post', async () => {
+    const { default: Access } = await server.ssrLoadModule('/components/FacebookPublishingAccess.tsx');
+    for (const [slug, pageName, pageId, appLabel, appId] of pages) {
+      const page = { slug, pageName, pageId, appLabel, appId };
+      const render = (connected, verified = false) => renderToStaticMarkup(createElement(Access, {
+        page, consent: false, verified, busy: false, disabled: false,
+        options: { scopes: publishScopes, bindings: [{ ...binding, connected, pageName, pageId, appLabel, instagramId: null }] },
+      }));
+      const off = render(false);
+      for (const text of [pageName, pageId, appLabel, appId, ...publishScopes]) assert.ok(off.includes(text));
+      assert.match(off, /creating, editing and deleting/);
+      assert.match(off, /separate review and explicit approval/);
+      assert.match(off, /Current Pages only/);
+      assert.match(off, /<input type="checkbox"/);
+      assert.doesNotMatch(off, /<input[^>]*checked|Disable publishing access|Renew publishing access/);
+      assert.match(off, /<button[^>]*disabled[^>]*>.*Continue to Meta for publishing/);
+      assert.match(render(true), /Publishing access active until.*Renew publishing access.*Disable publishing access/);
+      const done = render(true, true);
+      assert.match(done, /No post was approved, scheduled or sent/);
+      assert.doesNotMatch(done, /Continue to Meta|Renew publishing access|Publish now|Send post|Schedule post/);
+    }
+  });
   await t.test('Page approval starts unchecked and requires full access to this exact Page', async () => {
     const { MetaAdminConfirmation } = await server.ssrLoadModule('/components/MetaAdminControls.tsx');
     const status = { state: 'ready', pageName: 'Pera', pageId: '1508039525731255' };

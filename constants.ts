@@ -3,6 +3,7 @@ import META_ADMIN_SQL from './supabase/migrations/20261229152412_meta_admin.sql?
 import REJOICE_RECONNECT_SQL from './supabase/migrations/20261229201344_rejoice_identity_reconnect.sql?raw';
 import TRELLIS_META_APP_SQL from './supabase/migrations/20261230125600_trellis_meta_app.sql?raw';
 import TRELLIS_SWEETWATER_PERA_SQL from './supabase/migrations/20261230150519_trellis_sweetwater_pera.sql?raw';
+import TRELLIS_FACEBOOK_PUBLISHING_SQL from './supabase/migrations/20261230162516_trellis_facebook_publishing.sql?raw';
 import HARDEN_SOCIAL_CREDENTIALS_SQL from './supabase/migrations/20261229140438_harden_social_credentials.sql?raw';
 import SWEETWATER_TRACE_SQL_SCHEMA from './supabase/migrations/20261119165427_sweetwater_trace_clients.sql?raw';
 import NEWSLETTER_SCHEDULER_AUTH_SQL_SCHEMA from './supabase/migrations/20261116151934_newsletter_scheduler_authorization.sql?raw';
@@ -3118,6 +3119,7 @@ ${META_ADMIN_SQL}
 ${REJOICE_RECONNECT_SQL}
 ${TRELLIS_META_APP_SQL}
 ${TRELLIS_SWEETWATER_PERA_SQL}
+${TRELLIS_FACEBOOK_PUBLISHING_SQL}
 ${SWEETWATER_CONTACT_SQL_SCHEMA}
 ${SWEETWATER_CHECKLIST_SQL_SCHEMA}
 ${TIKTOK_METRICS_SQL_SCHEMA}

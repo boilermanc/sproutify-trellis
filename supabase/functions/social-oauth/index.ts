@@ -258,6 +258,12 @@ Deno.serve(async (req: Request) => {
   const meta = await handleMetaRequest(req, {
     appOrigin: new URL(APP_URL).origin,
     redirectUri: CALLBACK_URL,
+    publishPaused: Boolean(Deno.env.get("TRELLIS_FACEBOOK_PUBLISHING_PAUSED")),
+    dispatch: async (action: string, input: Record<string, unknown>) => {
+      const { data, error } = await supabase.rpc("trellis_facebook_dispatch", { p_action: action, p_data: input });
+      if (error || !data) throw new Error("Facebook dispatch unavailable");
+      return data;
+    },
     authenticate: async (request: Request) => {
       const actor = await requireTrellisUser(request, ["owner", "admin"]);
       if (actor instanceof Response) return null;

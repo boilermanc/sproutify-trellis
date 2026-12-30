@@ -275,6 +275,105 @@ function includeManagedPage(f) {
   f.data.second.data.push({ id: f.input.pageId, name: f.input.pageName, tasks: ['MANAGE'] });
 }
 
+const publishScopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'];
+function publishFixture(page = destinations[0], listed = false) {
+  const f = omitted(page);
+  Object.assign(f.input, { businessVerified: true, publishing: true, scopes: [...publishScopes] });
+  f.data.list.data = [];
+  if (listed) f.data.second.data.push({ id: page[0], name: page[1], tasks: ['MANAGE', 'CREATE_CONTENT'] });
+  for (const proof of [f.data.userProof, f.data.pageProof]) {
+    proof.scopes = [...publishScopes, 'public_profile'];
+    proof.granular_scopes = publishScopes.map(scope => ({ scope, target_ids: [page[0]] }));
+  }
+  f.data.userProof.granular_scopes.push({ scope: 'public_profile', target_ids: [f.data.userProof.user_id] });
+  return f;
+}
+
+test('four audited publishing logins verify exact listed and omitted business Pages without posting', async () => {
+  for (const page of destinations) {
+    for (const listed of [false, true]) {
+      const f = publishFixture(page, listed);
+      if (listed) {
+        f.data.selected.tasks = ['PROFILE_PLUS_MANAGE', 'PROFILE_PLUS_CREATE_CONTENT'];
+        f.data.owner.tasks = ['PROFILE_PLUS_FULL_CONTROL'];
+      }
+      const result = await f.run();
+      assert.ok(f.isSelected(result.pageToken));
+      assert.equal(result.pageId, page[0]);
+      assert.deepEqual(result.scopes, publishScopes);
+      assert.deepEqual(f.requests, ['oauth/access_token', '', 'me', 'me/accounts', 'me/accounts', page[0], '', 'me']);
+    }
+  }
+});
+
+test('publishing rejects unapproved, crossed, legacy or unknown apps, IG and substitute scope sets before exchange', async () => {
+  for (const patch of [
+    { businessVerified: false }, { appId: dedicated[0].appId }, { appLabel: 'Trellis Pera' },
+    { appId: rejoiceApp, pageId: source[0], pageName: source[1] }, { appId: '101', pageId: '201' },
+    { platform: 'instagram', instagramId: '301', scopes: [...publishScopes, 'instagram_basic'] },
+    { scopes: publishScopes.slice(0, 2) }, { scopes: [...publishScopes, 'business_management'] },
+    { publishing: 'true' }, { publishing: false },
+  ]) {
+    const f = publishFixture();
+    Object.assign(f.input, patch);
+    await assert.rejects(f.run(), /^Error: META_(INVALID_TARGET|SCOPE_MISMATCH)$/);
+    assert.deepEqual(f.requests, []);
+  }
+});
+
+test('publishing always requires narrow USER and PAGE grants with explicit single-target read and write proof', async () => {
+  for (const listed of [false, true]) {
+    for (const field of ['userProof', 'pageProof']) {
+      for (const change of [
+        p => p.scopes.splice(2, 1),
+        p => p.scopes.shift(),
+        p => p.scopes.push('pages_manage_metadata'),
+        p => p.granular_scopes.push({ scope: 'business_management' }),
+        p => p.granular_scopes[0].target_ids.push('999'),
+        ...[1, 2].flatMap(i => [
+          p => p.granular_scopes.splice(i, 1),
+          p => { delete p.granular_scopes[i].target_ids; },
+          p => { p.granular_scopes[i].target_ids = ['999']; },
+          p => p.granular_scopes[i].target_ids.push('999'),
+        ]),
+      ]) {
+        const f = publishFixture(destinations[0], listed);
+        change(f.data[field]);
+        await assert.rejects(f.run(), { message: 'META_SCOPE_MISMATCH' });
+        if (field === 'userProof') assert.deepEqual(f.requests, ['oauth/access_token', '']);
+      }
+    }
+  }
+});
+
+test('direct publishing proof cannot bypass refused tasks, incomplete scans, operator or Page mismatches', async () => {
+  for (const tasks of [[], null, ['MANAGE'], ['CREATE_CONTENT'], ['PROFILE_PLUS_MANAGE'], ['ANALYZE']]) {
+    const listed = publishFixture(destinations[0], true);
+    listed.data.second.data[0].tasks = tasks;
+    await noDirectLookup(listed, 'META_PAGE_ACCESS_REQUIRED');
+    for (const field of ['selected', 'owner']) {
+      const f = publishFixture();
+      f.data[field].tasks = tasks;
+      await assert.rejects(f.run(), { message: 'META_PAGE_ACCESS_REQUIRED' });
+    }
+  }
+  const incomplete = publishFixture();
+  incomplete.data.second.paging = { next: 'more' };
+  await noDirectLookup(incomplete, 'META_INVALID_PAGES');
+  for (const [field, patch, code] of [
+    ['me', { id: '999' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { user_id: '999' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { profile_id: '999' }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { app_id: dedicated[0].appId }, 'META_TOKEN_MISMATCH'],
+    ['pageProof', { expires_at: 1 }, 'META_EXPIRED'],
+    ['owner', { id: '999' }, 'META_PAGE_MISMATCH'],
+  ]) {
+    const f = publishFixture();
+    Object.assign(f.data[field], patch);
+    await assert.rejects(f.run(), { message: code });
+  }
+});
+
 test('a listed, otherwise narrow pinned Page also requires explicit read targets on both proofs', async () => {
   for (const key of ['userProof', 'pageProof']) {
     const f = omitted(destinations[0]);
