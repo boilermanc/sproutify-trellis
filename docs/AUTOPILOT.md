@@ -2,7 +2,7 @@
 
 ## Signed-in daily review
 
-Sign in to Trellis as an active **owner or administrator**, then open **Content Studio → Autopilot** or `/?view=autopilot`. **Publishing off** applies to this workflow. A review decision never authorizes a post. Autopilot reads no social credentials and writes nothing to the publishing queue. Manual publishing in other modules remains separate.
+Sign in to Trellis as an active **owner or administrator**, then open **Content Studio → Autopilot** or `/?view=autopilot`. Daily review and draft preparation never authorize a post. A separate batch approval controls automatic delivery. Manual publishing in other modules remains separate.
 
 The Hub uses the date in `America/New_York` and runs without an open browser. Each eligible brand normally gets one audience question per day.
 
@@ -31,7 +31,7 @@ Open **Autopilot → Discovery**, check the image credit and caption together, t
 The [first collection](../services/autopilot/artwork.ts) applies to the December 30, 2026 discovery batch and subsequent review days. Earlier drafts and the December 30 library retain their original type cards. The same saved question, headline, brand and date select the same image across both channels. The collection may reuse an image. An unmatched subject gets a branded type card. If a matched image fails to load, verify or render, **Mark reviewed** and download stay unavailable. Hold the draft and check the image before proceeding.
 
 - **Brand photo** uses the public ATL Urban Farms gallery. The original files under `email-assets/atlurbanfarms/gallery/` were `1796767245122_kih4kt_ATL-greenhouse-brightened.jpg` and `1785874174479_greenhouse__1_.png`. The WebPs contain no customer data.
-- **AI illustration** covers 13 original illustrations created for Trellis and the existing Rejoice opening artwork (`assets/rejoice-dawn.jpg`). Illustrations do not establish a real location, event, property condition or product feature. Verify claims separately against the draft evidence.
+- **AI illustration** covers original illustrations created for Trellis and the existing Rejoice opening artwork (`assets/rejoice-dawn.jpg`). From December 31, 2026 each brand has one additional illustration. The collection now has 23 assets, including the two ATL photos. Illustrations do not establish a real location, event, property condition or product feature. Verify claims separately against the draft evidence.
 
 Use only cleared public artwork. Keep the files under `public/autopilot/<brand>/`, check their centered 1080 × 912 crops and pin SHA-256 values in [imageDigests.ts](../services/autopilot/imageDigests.ts). The browser checks same-origin WebP bytes before drawing. It never takes an image URL from a model or source page. Preserve existing assets and rules. Add new collections with a future effective review date and update the date, brand, layout and integrity tests. To recover from a bad release, redeploy the preceding frontend build. No database or worker rollback is required.
 
@@ -130,13 +130,31 @@ The simulator models a missing `pera` branch for [Pera storytelling hardware](ht
 
 **Meta setup** uses the Platform Setup identity component with a simulated owner. Select Frontage IQ, Facebook and Fixture app A. Review permissions, check the exact Page, simulate login and verify. Repeat for Instagram to see a separate grant. Morning Brief Instagram demonstrates missing linkage. Pera demonstrates a missing branch. All numeric IDs, app assignments and links here are synthetic. In-memory grants reset on server restart and cannot enable a route.
 
-## Future publishing gates
+## Phase 4 · Automatic delivery of approved batches
+
+The delivery timer installs **disabled**. Accounts, captions and graphics remain visible in preview. No user action in the app can enable the timer. After the owner explicitly approves the first batch, an operator can verify the empty delivery ledger and the exact timer, enable only `trellis-autopilot-delivery`, and refresh the panel. This does not select any posts. The separate batch confirmation is still required. Disabling the timer blocks approval, wakeup, claims, image retrieval and pending provider handoffs. Stop unsent work before reactivation. Existing claims can still record receipts.
+
+1. In **Daily review**, expand **Automatic publishing**. The panel displays today's preferred draft per brand and channel across all filters. Discovery has priority. A library post already queued keeps its place. A held discovery draft cannot be bypassed by choosing a library post.
+2. Review the account ID, evidence, caption and graphic. Morning Brief requires a same-day source from the pinned National Weather Service feed. Check any time-sensitive claims again. A locally eligible account can still fail Meta's permission or identity checks.
+3. Select individual destinations. The final checkbox confirms only that selection. **Upload and queue** creates public, digest-pinned image files and submits a single atomic approval for those items. Files can remain public if the approval fails. Do not submit again after an uncertain result. Refresh the publishing panel and use **Stop all unsent posts** if needed.
+4. Delivery begins about three minutes later. Leave the approving session signed in. The browser can close. Unclaimed approvals expire within 20 minutes, at midnight Eastern, or when the one-time worker request expires, whichever comes first. There is no rollover or standing approval for future drafts. Each brand can use one slot per channel per day, including cancelled slots.
+5. **Stop all unsent posts** invalidates open selections and queued approvals across all brands. In-flight calls cannot be recalled. Preparation pause also blocks delivery while paused. Use Stop for a lasting cancellation. **Mark reviewed** remains an editorial decision only.
+
+The [migration](../supabase/migrations/20261230220000_autopilot_batches.sql) isolates approved work from mutable legacy posting queues. The minute timer does no network work without a due confirmed job. A one-use nonce authorizes the [worker](../supabase/functions/autopilot-delivery/index.ts). It checks image bytes, actor session, draft revision, account and grant before a single claim. It rechecks permission before provider writes. Four dedicated Facebook Pages use the Post Scheduler dispatch ledger. ATL, Rekkrd and Rejoice require separate legacy credentials and live proof of app, exact account, expiry and scopes. A read-only login cannot be used to publish. Instagram retrieves a verified JPEG only while that exact approved job is sending. The worker never returns provider credentials to the browser.
+
+Only an exact confirmed receipt creates published history in Post Scheduler. An uncertain send blocks the affected account. Inspect the actual account and compare its post, caption, time and media with the internal job. Never resend or clear a claim to repair a receipt. Escalate for a separately reviewed reconciliation if the outcome cannot be proved. No automatic retry of ambiguous sends is available.
+
+### Release and recovery
+
+Install the worker at `autopilot-delivery` with the sibling `social-oauth/facebook-post.mjs` and `meta-provider.mjs` modules. The gateway accepts the timer's nonce and Meta's temporary photo request without a user JWT. The service RPC checks both against the private job. Apply the migration, then deploy the compatible frontend. Verify the timer, permissions, empty queue, unchanged review rows and public build revision. Exercise real sends only after explicit batch approval. To roll back, stop all unsent posts first, disable the delivery timer, preserve all receipts, drain in-flight responses, then restore the preceding UI. Keep the private audit ledger and existing credentials. A nonempty `TRELLIS_AUTOPILOT_PUBLISHING_PAUSED` or `TRELLIS_FACEBOOK_PUBLISHING_PAUSED` also disables the delivery worker.
+
+## Further rollout
 
 The [Meta identity setup and release checklist](META_CONNECTIONS.md) covers the local repairs, legacy credential review, separate grants and the point where Clint must approve the provider dialog. Keep identity verification separate from publisher credentials and live routing.
 
 ### Rollout and verification
 
 - Verify mobile and desktop in Codex, then confirm the existing ATL, Rekkrd and Rejoice identities individually. Connect verified expansion Pages after approval. Require dated evidence and editorial review for Morning Brief. Home and Farm TikTok stay review-assisted. Shared X stays read-only.
-- Before live dispatch, extend the existing server worker and scheduler to retain immutable account identity through claims, receipts and attribution. The current scheduled-post payload lacks that field. Recheck rights, freshness, limits, consent and global pause at handoff. Pause and reconcile ambiguous sends.
+- Keep account-bound claims in the delivery ledger. Never send a second copy through the legacy branch-only scheduler.
 - Start one separately approved brand and channel, then the six-output cohort. Prove seven days of reliable delivery, attribution, usefulness and costs. Progress through 18, 50 and 100 only as original material supports it. Reuse creative, motion, clip and promo workers for suitable formats. Consider additional platforms later.
 - Run `npm run test:autopilot`, `npm run content -- validate`, `npm run test:content`, `npm run test:cards`, `npm run test:social-accounts`, `npm run test:social-oauth`, `npm exec -- tsc --noEmit` and `npm run build`. Tests use temporary queues and server-rendered markup. Verify keyboard flow, card pixels, responsive layout, setup consent and reload in the in-app browser separately.

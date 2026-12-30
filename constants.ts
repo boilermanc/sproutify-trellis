@@ -6,6 +6,7 @@ import TRELLIS_SWEETWATER_PERA_SQL from './supabase/migrations/20261230150519_tr
 import TRELLIS_FACEBOOK_PUBLISHING_SQL from './supabase/migrations/20261230162516_trellis_facebook_publishing.sql?raw';
 import AUTOPILOT_REVIEW_SQL from './supabase/migrations/20261230194540_autopilot_daily_review.sql?raw';
 import AUTOPILOT_DISCOVERY_SQL from './supabase/migrations/20261230201309_autopilot_discovery.sql?raw';
+import AUTOPILOT_BATCH_SQL from './supabase/migrations/20261230220000_autopilot_batches.sql?raw';
 import HARDEN_SOCIAL_CREDENTIALS_SQL from './supabase/migrations/20261229140438_harden_social_credentials.sql?raw';
 import SWEETWATER_TRACE_SQL_SCHEMA from './supabase/migrations/20261119165427_sweetwater_trace_clients.sql?raw';
 import NEWSLETTER_SCHEDULER_AUTH_SQL_SCHEMA from './supabase/migrations/20261116151934_newsletter_scheduler_authorization.sql?raw';
@@ -3125,6 +3126,8 @@ ${TRELLIS_FACEBOOK_PUBLISHING_SQL}
 ${AUTOPILOT_REVIEW_SQL}
 
 ${AUTOPILOT_DISCOVERY_SQL}
+
+${AUTOPILOT_BATCH_SQL}
 ${SWEETWATER_CONTACT_SQL_SCHEMA}
 ${SWEETWATER_CHECKLIST_SQL_SCHEMA}
 ${TIKTOK_METRICS_SQL_SCHEMA}
