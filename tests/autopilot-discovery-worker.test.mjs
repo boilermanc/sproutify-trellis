@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { sourcePack } from '../scripts/autopilot/seed.ts';
 import { handle } from '../supabase/functions/autopilot-discovery/handler.ts';
 import { generate, validateCopy } from '../supabase/functions/autopilot-discovery/writer.ts';
-import { backupDraft } from '../supabase/functions/autopilot-discovery/backup.ts';
+import { backupDraft, backupOptions } from '../supabase/functions/autopilot-discovery/backup.ts';
 import { BRAND_SITES } from '../supabase/functions/autopilot-discovery/domains.ts';
+import { voiceFor } from '../supabase/functions/autopilot-discovery/voice.ts';
+import { libraryQuestions } from '../supabase/functions/autopilot-discovery/library-questions.ts';
 
 const hub = 'https://horvjqqifgrzxesuxtfm.supabase.co';
 const url = hub + '/functions/v1/autopilot-discovery';
@@ -117,10 +119,24 @@ test('seven original prompts use only their own evidence and each token receipt 
       prompts.push(prompt);
       const input = JSON.parse(prompt.contents[0].parts[0].text);
       const ctx = brands.find((b) => b.sources.some((s) => s.evidence === input.brandEvidence));
-      return modelAnswer(backupDraft(ctx.brand, '2026-12-31'));
+      return modelAnswer({
+        primary: backupDraft(ctx.brand, '2026-12-31'),
+        alternate: backupDraft(ctx.brand, day),
+      });
     },
   });
   assert.equal(prompts.length, 7);
+  for (const prompt of prompts) {
+    const input = JSON.parse(prompt.contents[0].parts[0].text);
+    const ctx = brands.find((b) => b.sources.some((s) => s.evidence === input.brandEvidence));
+    const instruction = prompt.systemInstruction.parts[0].text;
+    assert.ok(instruction.includes(voiceFor(ctx.brand)));
+    assert.deepEqual(input.reserved, libraryQuestions[ctx.brand]);
+    assert.deepEqual(prompt.generationConfig.responseSchema.required, ['primary', 'alternate']);
+    for (const other of brands.filter((b) => b !== ctx)) {
+      assert.ok(!instruction.includes(voiceFor(other.brand)));
+    }
+  }
   assert.ok(
     prompts.every((p) =>
       p.generationConfig.maxOutputTokens === 1024 && !p.tools && Buffer.byteLength(JSON.stringify(p)) <= 8192
@@ -201,6 +217,100 @@ test('reject ungrounded claims, cross-brand copy, PII, prompt injection and near
   });
   assert.equal(topics[0].source.url, BRAND_SITES.pera);
   assert.doesNotMatch(topics[0].source.evidence, /ignore previous/);
+});
+
+test('one request can discard a reworded topic beyond the prompt window and keep a new angle', async () => {
+  const ctx = brands.find((b) => b.brand === 'atlurbanfarms');
+  const recent = Array.from(
+    { length: 89 },
+    (_, n) => ({
+      question: 'What about catalog marker ' + n + '?',
+      caption: 'Past notes about harvesting crops.',
+      statement: 'Prior harvest.',
+      url: null,
+    }),
+  );
+  recent.push({
+    question: 'Where on the patio is there enough sun for a tomato?',
+    caption: 'Map the hours of sunlight at each end.',
+    statement: 'Map the light.',
+    url: null,
+  });
+  const alternate = backupDraft(ctx.brand, '2026-12-31');
+  const primary = {
+    ...alternate,
+    question: 'How do I track shadows across the garden bed?',
+    answer:
+      'Set a short stake near your planting spot and mark the shadow at intervals through the day. Write those observations on the garden plan.',
+    headline: 'Follow that shadow.',
+    instagram:
+      'Stand by your garden bed. Walk along its edge and look for the first spot that falls into shade.',
+  };
+  let calls = 0;
+  let body;
+  const result = await generate({ ...claim, brands: [{ ...ctx, recent }] }, {
+    key: 'stub-model',
+    now,
+    reserve: async () => true,
+    discover: async () => null,
+    fetchFn: async (_, init) => {
+      calls++;
+      body = init.body;
+      return modelAnswer({ primary, alternate });
+    },
+  });
+  assert.equal(calls, 1);
+  assert.ok(Buffer.byteLength(body) <= 8192);
+  const sent = JSON.parse(JSON.parse(body).contents[0].parts[0].text);
+  assert.ok(!sent.avoid.includes(recent.at(-1).question));
+  assert.ok(sent.excludedSubjects.includes('mapping sun and shade'));
+  assert.equal(result.topics[0].question, alternate.question);
+  assert.match(result.topics[0].source.evidence, /AI draft from brand evidence/);
+  assert.equal(result.usage.calls, 1);
+});
+
+test('generic slogans, unverified forecasts, swapped voices and subscriber bait fail on any channel', () => {
+  const ctx = brands.find((b) => b.brand === 'atlurbanfarms');
+  const good = backupDraft(ctx.brand, '2026-12-31');
+  for (
+    const patch of [
+      { headline: 'Master Your Garden Light' },
+      { headline: 'Unlock Your Potential' },
+      { answer: good.answer + ' Temperatures will drop quickly after sunset.' },
+      { instagram: good.instagram + ' Tag a friend.' },
+      { question: libraryQuestions[ctx.brand][16] },
+      backupDraft('rekkrd', '2026-12-31'),
+    ]
+  ) assert.equal(validateCopy({ ...good, ...patch }, ctx), null);
+  const previous = {
+    question: 'Why is the tomato seedling leaf curling upward?',
+    caption: 'Earlier topic.',
+    statement: 'A gardener asks.',
+    url: null,
+  };
+  assert.equal(
+    validateCopy({
+      ...good,
+      question: 'A curling tomato leaf on a seedling deserves a closer look, but where?',
+    }, { ...ctx, recent: [previous] }),
+    null,
+  );
+});
+
+test('a correct lead question cannot hide a swapped answer or a different brand’s Instagram caption', () => {
+  for (const target of brands) {
+    const draft = backupDraft(target.brand, '2026-12-31');
+    assert.deepEqual(validateCopy(draft, target), draft);
+    for (const other of brands.filter((b) => b !== target)) {
+      for (const swapped of backupOptions(other.brand, '2026-12-31')) {
+        const route = other.brand + ' to ' + target.brand;
+        assert.equal(validateCopy({ ...draft, answer: swapped.answer }, target), null, route);
+        if (draft.instagram && swapped.instagram) {
+          assert.equal(validateCopy({ ...draft, instagram: swapped.instagram }, target), null, route);
+        }
+      }
+    }
+  }
 });
 
 test('a pause during source retrieval blocks every paid request before dispatch', async () => {
