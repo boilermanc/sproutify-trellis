@@ -115,6 +115,20 @@ test('rejects off-target, syndicated, opt-out and unsupported businesses', () =>
   assert.equal(createReport({ home: page() }, 'hotel'), null);
 });
 
+test('franchise mentions stay excluded but a contact restriction on any page takes precedence', () => {
+  const home = page({ inbox: email + ' <a href="/franchise">Franchising</a>' });
+  for (const [contact, expected] of [
+    [undefined, 'franchise'],
+    [contactPage('Do not email us'), 'restricted'],
+    [contactPage('No solicitations.'), 'restricted'],
+    [contactPage('Our business directory'), 'restricted'],
+  ]) {
+    const reasons = [];
+    assert.equal(createReport({ home, contact }, 'landscaping', reason => reasons.push(reason)), null);
+    assert.deepEqual(reasons, [expected]);
+  }
+});
+
 test('requires one defensible improvement and never interprets unparsed JSON-LD as absent', () => {
   assert.equal(report({ head: description + ld }), null);
   assert.equal(report({ head: description + '<script type="application/ld+json">{bad}</script>' }), null);

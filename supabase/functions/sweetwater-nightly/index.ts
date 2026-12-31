@@ -8,6 +8,11 @@ const github = createRemoteJWKSet(new URL('/.well-known/jwks', issuer));
 Deno.serve(createHandler({
   hubUrl: Deno.env.get('SUPABASE_URL') ?? '',
   serviceKey: Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '',
+  mail: {
+    from: Deno.env.get('AI_VISIBILITY_EMAIL_FROM')?.trim() ?? '',
+    to: Deno.env.get('SW_MORNING_RECIPIENT')?.trim() ?? '',
+    key: Deno.env.get('RESEND_API_KEY')?.trim() ?? '',
+  },
   async verify(value) {
     const { payload } = await jwtVerify(value, github, {
       issuer, audience, algorithms: ['RS256'], requiredClaims: ['exp', 'iat', 'sub'],

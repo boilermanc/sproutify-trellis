@@ -16,7 +16,8 @@ const roles = ['info', 'office', 'contact', 'hello', 'estimate', 'estimates', 'q
   'sales', 'service', 'services', 'team', 'inquiries', 'admin', 'support', 'bookings', 'scheduling',
   'reception', 'projects', 'request'];
 const localBusiness = /\b(?:(?:locally|independently|family|privately|veteran)[ ‑–-]+(?:owned|run|operated)|owner[ /‑–-]+operated|(?:local|small|family) (?:family |local |small )?(?:business|company)|local,? (?:and )?independent\b)\b/i;
-const excluded = /\b(?:franchis(?:e|es|or|ee|ees|ing)|business directory|no (?:solicitations?|soliciting|marketing emails?|sales emails?)|do not (?:solicit|contact|email)|no unsolicited)\b/i;
+const excluded = /\b(?:business directory|no (?:solicitations?|soliciting|marketing emails?|sales emails?)|do not (?:solicit|contact|email)|no unsolicited)\b/i;
+const franchise = /\bfranchis(?:e|es|or|ee|ees|ing)\b/i;
 const skip = new Set(['style', 'template', 'noscript', 'textarea', 'iframe', 'object', 'svg', 'canvas']);
 const blocks = new Set(['p', 'br', 'div', 'li', 'section', 'footer', 'article', 'td', 'header', 'address', 'h1', 'h2', 'h3']);
 const clean = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -204,7 +205,7 @@ function observations(home: Inspection, category: string, area: string, name: st
   return issues;
 }
 
-export type SkipReason = 'invalid' | 'restricted' | 'trade' | 'area' | 'inbox' | 'ownership' | 'name' | 'noFinding';
+export type SkipReason = 'invalid' | 'restricted' | 'franchise' | 'trade' | 'area' | 'inbox' | 'ownership' | 'name' | 'noFinding';
 
 /** Count reasons, never addresses or raw text, when diagnosing an empty batch. */
 export function createReport(capture: SiteCapture, category: string, skipped?: (reason: SkipReason) => void): ProspectDraft | null {
@@ -217,6 +218,7 @@ export function createReport(capture: SiteCapture, category: string, skipped?: (
   if (home.text.length < 80 || /captcha|access denied|just a moment|verify you are human/i.test(home.title)) return skip('invalid');
   const pages = [home, ...extra.map(page => inspect(page, domain))];
   if (pages.some(page => excluded.test(page.text))) return skip('restricted');
+  if (pages.some(page => franchise.test(page.text))) return skip('franchise');
   if (!trade.test(home.text)) return skip('trade');
   const area = pages.map(page => serviceArea(page.text)).find(Boolean);
   if (!area) return skip('area');

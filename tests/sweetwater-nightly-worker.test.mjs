@@ -22,9 +22,9 @@ async function capture(url) {
 
 function mockQueue() {
   const items = [];
-  let claimed, finished;
+  let claimed, finished, outcomes;
   return {
-    items, get result() { return finished; },
+    items, get result() { return finished; }, get outcomes() { return outcomes; },
     async claim(day) {
       if (claimed === day) return false;
       claimed = day;
@@ -32,7 +32,7 @@ function mockQueue() {
     },
     async candidates(day, domains) { return domains; },
     async add(day, item) { items.push(item); return true; },
-    async finish(day, result) { finished = result; },
+    async finish(day, result, details) { finished = result; outcomes = details; },
   };
 }
 
@@ -101,6 +101,13 @@ test('pre-screen only five domains and never replace a prior contact, blocked si
   assert.deepEqual(screened, [[night, firstFive]]);
   assert.deepEqual(seen, firstFive.slice(1).map(domain => 'https://' + domain + '/'));
   assert.deepEqual(result, { checked: 4, added: 2, failed: 1, error: null });
+  assert.deepEqual(queue.outcomes, [
+    { domain: 'garden0.example', category: 'landscaping', reason: 'excluded' },
+    { domain: 'garden1.example', category: 'painting', reason: 'unavailable' },
+    { domain: 'garden2.example', category: 'home improvement', reason: 'duplicate' },
+    { domain: 'garden3.example', category: 'landscaping', reason: 'queued' },
+    { domain: 'garden4.example', category: 'painting', reason: 'queued' },
+  ]);
 });
 
 test('empty results never trigger another search or a sixth visit', async () => {
@@ -119,9 +126,11 @@ test('empty results never trigger another search or a sixth visit', async () => 
   assert.equal(searches, 1);
   assert.equal(visits, 5);
   assert.deepEqual(reasons, Array(5).fill('inbox'));
+  assert.deepEqual(queue.outcomes.map(site => site.reason), reasons);
   queue.candidates = async () => [];
   const excluded = await runNight('2026-12-31', queue, async () => directory, assert.fail);
   assert.deepEqual(excluded, { checked: 0, added: 0, failed: 0, error: null });
+  assert.deepEqual(queue.outcomes.map(site => site.reason), Array(5).fill('excluded'));
 });
 
 test('invalid and duplicate listings do not make room for more candidates', async () => {
@@ -130,6 +139,26 @@ test('invalid and duplicate listings do not make room for more candidates', asyn
   const result = await runNight(night, queue, async () => data, capture);
   assert.deepEqual(result, { checked: 3, added: 3, failed: 0, error: null });
   assert.deepEqual(queue.items.map(item => item.domain), ['garden0.example', 'garden1.example', 'garden2.example']);
+  assert.deepEqual(queue.outcomes.map(site => site.domain), queue.items.map(item => item.domain));
+});
+
+test('a mismatched captured domain cannot become a queued prospect or replace the selected domain', async () => {
+  const queue = mockQueue();
+  await runNight(night, queue, async () => [directory[0]], () => capture('https://other.example/'));
+  assert.deepEqual(queue.outcomes, [{ domain: 'garden0.example', category: 'landscaping', reason: 'invalid' }]);
+  assert.equal(queue.items.length, 0);
+});
+
+test('a partial run preserves earlier results and distinguishes unprocessed sites from known exclusions', async () => {
+  const queue = mockQueue();
+  queue.candidates = async (day, domains) => domains.slice(0, 4);
+  queue.add = async (day, item) => {
+    if (item.domain === 'garden1.example') throw new Error('unavailable');
+    return true;
+  };
+  await runNight(night, queue, async () => directory, capture);
+  assert.deepEqual(queue.result, { checked: 2, added: 1, failed: 0, error: 'queue_unavailable' });
+  assert.deepEqual(queue.outcomes.map(site => site.reason), ['queued', 'incomplete', 'incomplete', 'incomplete', 'excluded']);
 });
 
 test('stop after five unavailable sites and distinguish empty nights from failures', async () => {
@@ -148,4 +177,5 @@ test('stop after five unavailable sites and distinguish empty nights from failur
   queue.add = async () => { throw new Error('sensitive'); };
   await runNight(night, queue, async () => directory, capture);
   assert.deepEqual(queue.result, { checked: 1, added: 0, failed: 0, error: 'queue_unavailable' });
+  assert.deepEqual(queue.outcomes.map(site => site.reason), Array(5).fill('incomplete'));
 });

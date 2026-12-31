@@ -10,7 +10,7 @@ The latest search shows its Eastern calendar date and counts. **To review** incl
 
 **Approve draft** records the saved recipient and text for manual use. Editing an approved message requires fresh approval. Copying it rechecks the approval and exclusions. **Dismiss** archives a business. **Suppress business** permanently reserves the business identity and hides the draft. Neither action reopens it on a future search.
 
-There is no delivery, enrollment, follow-up, customer notification or inbound inquiry write in this feature. Any future sending workflow needs separate authorization and a fresh check of the sender, postal address, recipient permissions and opt-outs. See the [nightly workflow and release checks](SWEETWATER_NIGHTLY.md).
+A private morning summary lists the previous evening’s results, including skipped websites and nights with no new drafts. It links back to this queue. The search and review tools never send prospect email, enroll prospects, schedule follow-ups or create inbound inquiries. See the [nightly workflow and release checks](SWEETWATER_NIGHTLY.md).
 
 Under **Audience → Leads**, select **Sweetwater Technology** to see this same inbox. With several branches selected, choose **Sweetwater Technology · Website inquiries**. The separate Sweetwater Urban Farms branch does not open this inbox. Changing source, branch or page prompts before discarding unsaved notes.
 

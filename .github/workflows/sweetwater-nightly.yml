@@ -10,9 +10,11 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/sweetwater-nightly.yml'
+      - '.github/workflows/sweetwater-morning.yml'
       - 'workers/sweetwater-nightly/**'
       - 'supabase/functions/sweetwater-nightly/**'
       - 'supabase/migrations/*sweetwater_nightly.sql'
+      - 'supabase/migrations/*sweetwater_morning.sql'
       - 'components/SweetwaterNightly*'
       - 'services/sweetwaterNightly*'
       - 'pages/SweetwaterLeads.tsx'
