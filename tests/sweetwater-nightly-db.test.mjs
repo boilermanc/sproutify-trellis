@@ -8,6 +8,7 @@ import { resolve } from 'node:path';
 const require = createRequire(process.env.PGLITE_MODULE
   ? resolve(process.env.PGLITE_MODULE, 'package.json') : import.meta.url);
 const { PGlite } = require('@electric-sql/pglite');
+const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
 const owner = '00000000-0000-4000-8000-000000000001';
 const session = '00000000-0000-4000-8000-000000000002';
 const sweetwater = '00000000-0000-4000-8000-000000000003';
@@ -24,7 +25,7 @@ const draft = n => ({
 });
 
 test('nightly drafts are review-only, bounded, deduplicated and gated by live owner access', async t => {
-  const db = await PGlite.create('memory://');
+  const db = await PGlite.create('memory://', { extensions: { uuid_ossp } });
   t.after(() => db.close());
   const exec = sql => db.exec(sql);
   const scalar = async (sql, args = []) => Object.values((await db.query(sql, args)).rows[0])[0];
@@ -37,7 +38,10 @@ test('nightly drafts are review-only, bounded, deduplicated and gated by live ow
     CREATE ROLE authenticated;
     CREATE ROLE service_role;
     CREATE SCHEMA auth;
-    CREATE FUNCTION public.uuid_generate_v4() RETURNS uuid LANGUAGE sql AS $$ SELECT gen_random_uuid() $$;
+    CREATE SCHEMA extensions;
+    CREATE EXTENSION "uuid-ossp" WITH SCHEMA extensions;
+    GRANT USAGE ON SCHEMA extensions TO service_role;
+    SET search_path = public;
     CREATE FUNCTION auth.jwt() RETURNS jsonb LANGUAGE sql STABLE AS
       $$ SELECT current_setting('request.jwt.claims',true)::jsonb $$;
     CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT (auth.jwt()->>'sub')::uuid $$;

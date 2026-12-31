@@ -3,7 +3,7 @@ CREATE SCHEMA IF NOT EXISTS private;
 GRANT USAGE ON SCHEMA private TO service_role;
 
 CREATE TABLE IF NOT EXISTS private.sw_nightly_runs (
-  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id uuid PRIMARY KEY DEFAULT extensions.uuid_generate_v4(),
   night date NOT NULL UNIQUE,
   status text NOT NULL DEFAULT 'running' CHECK (status IN ('running','completed','failed')),
   checked integer NOT NULL DEFAULT 0 CHECK (checked BETWEEN 0 AND 80),
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS private.sw_nightly_runs (
 -- Keep closed rows, including explicit opt-outs. The three identity keys
 -- remain reserved regardless of review outcome or changes to draft text.
 CREATE TABLE IF NOT EXISTS private.sw_nightly_items (
-  id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+  id uuid PRIMARY KEY DEFAULT extensions.uuid_generate_v4(),
   night date NOT NULL REFERENCES private.sw_nightly_runs(night),
   domain text NOT NULL UNIQUE,
   email text NOT NULL UNIQUE,
