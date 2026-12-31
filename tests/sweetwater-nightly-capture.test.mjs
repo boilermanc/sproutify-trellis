@@ -19,9 +19,9 @@ function network(t, reply, resolve = () => ['93.184.216.34']) {
   const dns = t.mock.method(Resolver.prototype, 'resolve4', resolve);
   t.mock.method(https, 'get', (url, options, callback) => {
     requests.push({ url: url.href, ...options });
-    const { body = '', status = 200, complete = true, headers = {} } = reply(url, requests.length);
+    const { body = '', status = 200, complete = true, headers = {}, headersDistinct } = reply(url, requests.length);
     const stream = body instanceof Readable ? body : Readable.from([Buffer.from(body)]);
-    Object.assign(stream, { statusCode: status, complete, headers: { 'content-type': 'text/html', ...headers } });
+    Object.assign(stream, { statusCode: status, complete, headersDistinct, headers: { 'content-type': 'text/html', ...headers } });
     queueMicrotask(() => callback(stream));
     return new EventEmitter();
   });
@@ -145,6 +145,24 @@ test('image preview limits do not block contact and about pages, but standalone 
     assert.equal(!!site.contact, follow, tag + meta);
     assert.equal(!!site.about, follow, tag + meta);
   }
+});
+
+test('distinct X-Robots-Tag lines reset the crawler scope even when the joined header is identical', async t => {
+  let lines;
+  const { requests } = network(t, url => {
+    if (url.pathname === '/robots.txt') return noRobots;
+    if (url.pathname !== '/') return page('Details');
+    return {
+      ...page('<a href="/contact">Contact</a>', { 'x-robots-tag': lines.join(', ') }),
+      headersDistinct: { 'x-robots-tag': lines },
+    };
+  });
+  lines = ['otherbot: noarchive', 'nofollow'];
+  assert.equal((await captureSite(domain)).contact, undefined);
+  assert.equal(requests.length, 2);
+  lines = ['otherbot: noarchive, nofollow'];
+  assert.equal((await captureSite(domain)).contact.url, base + '/contact');
+  assert.equal(requests.length, 5);
 });
 
 test('checks robots for each contact page and does not follow nofollow links or forms', async t => {
