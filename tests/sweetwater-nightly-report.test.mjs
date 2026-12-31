@@ -163,6 +163,45 @@ test('does not save private page data, third-party organization metadata or unsa
 });
 
 const aboutPage = html => ({ html, url: 'https://quillpine.example/about/', capturedAt });
+
+test('visible trade evidence on About or Contact can establish a fit without changing homepage findings', () => {
+  const home = page({ service: 'outdoor projects', owner: 'established', area: 'North Georgia', inbox: '' });
+  for (const [trade, service] of [
+    ['landscaping', 'Landscape / Design'],
+    ['landscaping', 'lawn maintenance'],
+    ['painting', 'residential painting'],
+    ['home improvement', 'kitchen remodeling'],
+  ]) {
+    for (const source of ['about', 'contact']) {
+      const about = aboutPage(`<p>Our locally owned team offers ${source === 'about' ? service : 'project estimates'}.</p>`);
+      const contact = contactPage(`<p>Contact us for ${source === 'contact' ? service : 'quotes'} in Cumming, Georgia.</p><p>${email}</p>`);
+      const draft = createReport({ home, contact, about }, trade);
+      assert.equal(draft.contactUrl, contact.url);
+      assert.equal(draft.website, home.url);
+      assert.equal(draft.category, trade);
+      assert.match(draft.findings[0].evidence, /homepage HTML/);
+    }
+  }
+});
+
+test('secondary pages cannot create a trade match from metadata or override contact restrictions', () => {
+  const home = page({ service: 'outdoor projects' });
+  const about = aboutPage('We offer landscape design and installation.');
+  const hidden = contactPage('<title>Landscaping</title><p hidden>Lawn care</p><script>landscaping</script>');
+  for (const [site, expected] of [
+    [{ home, contact: hidden }, 'trade'],
+    [{ home, about, contact: contactPage('No solicitation.') }, 'restricted'],
+    [{ home, contact: contactPage('Lawn mowing'), about: aboutPage('Do not email us') }, 'restricted'],
+    [{ home: { ...home, html: '<body>Welcome</body>' }, about: aboutPage('Do not contact us') }, 'restricted'],
+    [{ home: page({ service: 'outdoor projects', area: 'Alpharetta, GA' }), about }, 'area'],
+    [{ home: page({ service: 'outdoor projects', inbox: '' }), about }, 'inbox'],
+  ]) {
+    const reasons = [];
+    assert.equal(createReport(site, 'landscaping', reason => reasons.push(reason)), null);
+    assert.deepEqual(reasons, [expected]);
+  }
+});
+
 const jsonLd = fields => '<script type="application/ld+json">' + JSON.stringify({
   '@context': 'https://schema.org',
   '@graph': [{ '@type': 'Organization', name: 'Quillpine', url: 'https://quillpine.example/', email, ...fields }],

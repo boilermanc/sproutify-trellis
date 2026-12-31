@@ -39,9 +39,9 @@ test('the morning brief links only to the owner queue and keeps the Eastern nigh
 
 test('each business receives a distinct explanation in both formats, even on a zero-draft morning', () => {
   const cases = {
-    excluded: 'Skipped before visiting', duplicate: 'No new draft', unavailable: 'Site unavailable',
+    excluded: 'Skipped before visiting', duplicate: 'No new draft', unavailable: 'Possible website issue',
     invalid: 'Insufficient evidence', restricted: 'Skip outreach', franchise: 'Check ownership',
-    trade: 'Check services', area: 'Check location', inbox: 'No verified inbox',
+    trade: 'Trade unconfirmed', area: 'Check location', inbox: 'No verified inbox',
     ownership: 'Check ownership', name: 'Check business name', noFinding: 'No clear recommendation',
     incomplete: 'Review incomplete',
   };
@@ -53,7 +53,7 @@ test('each business receives a distinct explanation in both formats, even on a z
     const report = renderMorning(night, { ...run, outcomes, added: 0,
       checked: outcomes.filter(o => !['excluded', 'incomplete'].includes(o.reason)).length,
       failed: outcomes.filter(o => o.reason === 'unavailable').length });
-    assert.match(report.subject, /No new drafts/);
+    assert.match(report.subject, /business(es)? need(s)? review|No new drafts/);
     for (const part of [report.html, report.text]) {
       assert.doesNotMatch(part, /Draft created/);
       for (const { reason, domain } of outcomes) {
@@ -62,6 +62,25 @@ test('each business receives a distinct explanation in both formats, even on a z
       }
     }
   }
+});
+
+test('unreachable sites lead the review list, while skipped and drafted domains stay separate', () => {
+  const outcomes = ['trade', 'area', 'queued', 'restricted', 'unavailable'].map((reason, i) =>
+    ({ ...item, domain: 'site' + i + '.example', reason }));
+  const report = renderMorning(night, { ...run, checked: 5, failed: 1, outcomes });
+  assert.match(report.subject, /2 businesses need review/);
+  assert.match(report.text, /Needs Review · 2/);
+  assert.match(report.text, /New drafts · 1/);
+  assert.match(report.text, /site3.example · Landscaping · Skipped/);
+  for (const part of [report.html, report.text]) {
+    assert.ok(part.indexOf('site4.example') < part.indexOf('site1.example'));
+    assert.match(part, /Possible website issue/);
+    assert.match(part, /blocked automated visit/);
+  }
+  const allUnavailable = renderMorning(night, { ...run, checked: 1, failed: 1, added: 0,
+    status: 'failed', outcomes: [outcomes[4]] });
+  assert.match(allUnavailable.text, /Check the connection/);
+  assert.match(allUnavailable.text, /site4.example/);
 });
 
 test('missing or partial results never look like a successful search with no matches', () => {

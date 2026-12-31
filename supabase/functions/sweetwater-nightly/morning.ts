@@ -10,15 +10,16 @@ export type MorningRun = {
 
 const queue = 'https://trellis.sproutify.app/?view=sweetwater-leads&panel=local-prospects';
 const categories = new Set(['landscaping', 'painting', 'home improvement']);
+const needsReview = new Set(['unavailable', 'invalid', 'franchise', 'area', 'inbox', 'ownership', 'name']);
 const reasons: Record<string, [string, string]> = {
   queued: ['Draft created', 'Open Trellis to review the website report, evidence and email draft.'],
   excluded: ['Skipped before visiting', 'The domain matched an existing record, past outreach or a contact restriction.'],
   duplicate: ['No new draft', 'The final check found a matching business, address or contact restriction.'],
-  unavailable: ['Site unavailable', 'Trellis couldn’t read the site. The business may still be a fit.'],
+  unavailable: ['Possible website issue', 'Trellis couldn’t open the site. Try it in a browser first. An outage or a blocked automated visit can look the same.'],
   invalid: ['Insufficient evidence', 'The page didn’t provide enough usable information to assess the business.'],
   restricted: ['Skip outreach', 'The site showed a contact restriction or appeared to be a business directory.'],
   franchise: ['Check ownership', 'The site mentioned franchising. Check whether this location operates independently.'],
-  trade: ['Check services', 'The homepage didn’t confirm the listed trade. The services page may use different wording.'],
+  trade: ['Trade unconfirmed', 'The website pages Trellis could read didn’t confirm the listed service.'],
   area: ['Check location', 'The pages reviewed didn’t confirm service in Cumming or Forsyth County, Georgia.'],
   inbox: ['No verified inbox', 'Trellis couldn’t verify a general business email address on the site’s domain.'],
   ownership: ['Check ownership', 'The pages reviewed didn’t establish local or independent ownership.'],
@@ -48,10 +49,17 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, character => entities[character]);
 }
 
-function summary(run: MorningRun | null) {
+function summary(run: MorningRun | null, reviews: number) {
   if (!run) return ['No search recorded', 'Trellis has no record of last night’s search. Check the nightly workflow.'];
   if (run.status === 'running') return ['Search incomplete', 'Trellis hasn’t received final results. Check the queue for any drafts saved so far.'];
-  if (run.status === 'failed') return ['Search interrupted', 'These results may be partial. Check the queue for saved drafts and the nightly workflow for errors.'];
+  if (run.status === 'failed') {
+    if (run.checked && run.checked === run.failed && run.outcomes?.some(row => row.reason === 'unavailable')) {
+      return ['No sites could be opened', 'Check the connection before assuming an outage. The sites are in Needs Review.'];
+    }
+    return ['Search interrupted', 'These results may be partial. Check the queue for saved drafts and the nightly workflow for errors.'];
+  }
+  if (reviews) return [`${reviews} ${reviews === 1 ? 'business needs' : 'businesses need'} review`,
+    'Check these businesses in Trellis. Possible website issues appear first.'];
   if (run.added) return [`${run.added} new draft${run.added === 1 ? '' : 's'}`, 'Review the website findings and proposed emails in Trellis.'];
   if (!run.checked && !run.outcomes?.length) return ['No new drafts', 'Trellis recorded no website visits last night.'];
   return ['No new drafts', 'Last night’s search finished without adding a draft.'];
@@ -66,28 +74,31 @@ export function renderMorning(night: string, run: MorningRun | null) {
       (run.outcomes !== null && !validOutcomes(run.outcomes))))) throw new Error('Invalid morning report');
 
   const label = date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
-  const [headline, intro] = summary(run);
+  const reviews = run?.outcomes?.filter(row => needsReview.has(row.reason)).length ?? 0;
+  const [headline, intro] = summary(run, reviews);
   const subject = `Sweetwater · ${headline} · ${label}`;
   const period = `Night of ${label} · Eastern time`;
   const metrics = run && run.status !== 'running' ? [
-    [run.checked, 'Sites checked'], [run.failed, 'Unreadable'], [run.added, 'New drafts'],
+    [run.checked, 'Sites checked'], [reviews, 'Needs Review'], [run.added, 'New drafts'],
   ] as const : [];
   const rows = (run?.outcomes ?? []).map(({ domain, category, reason }) => {
     const [decision, detail] = reasons[reason];
     const trade = category[0].toUpperCase() + category.slice(1);
-    return { domain, trade, decision, detail, queued: reason === 'queued' };
-  });
+    const review = needsReview.has(reason);
+    const priority = reason === 'unavailable' ? 0 : review ? 1 : reason === 'queued' ? 2 : 3;
+    return { domain, trade, decision, detail, priority, label: review ? 'Needs Review' : reason === 'queued' ? 'Draft' : 'Skipped' };
+  }).sort((a, b) => a.priority - b.priority);
   const note = !run || run.status === 'running' ? '' : !run.outcomes || (!rows.length && run.checked)
     ? 'Individual website results are unavailable for this search.'
-    : rows.length ? 'Each business shows the first reason it was skipped or the result of its review.'
+    : rows.length ? 'Each entry shows the first finding that determined its status.'
     : 'No businesses were recorded for review.';
   const action = 'Open local prospects in Trellis';
   const footer = 'Trellis sends no emails to prospects. Approving a draft lets you copy it for manual use.';
   const text = [
     'Sweetwater Technology · Trellis', period, headline, `Good morning, Clint. ${intro}`,
-    metrics.map(([value, name]) => `${value} ${name.toLowerCase()}`).join(' · '),
+    metrics.map(([value, name]) => `${name} · ${value}`).join('   |   '),
     note,
-    ...rows.map(row => `${row.domain} · ${row.trade}\n${row.decision} — ${row.detail}`),
+    ...rows.map(row => `${row.domain} · ${row.trade} · ${row.label}\n${row.decision} — ${row.detail}`),
     action + '\n' + queue, footer,
   ].filter(Boolean).join('\n\n');
 
@@ -112,9 +123,9 @@ ${metrics.map(([value, name]) => `<td align="center" valign="top" style="padding
 ${rows.length ? '<h2 style="margin:24px 0 4px;font-size:20px">Business reviews</h2>' : ''}
 ${note ? `<p style="margin:10px 0 14px;color:#46616e;font-size:14px">${escapeHtml(note)}</p>` : ''}
 ${rows.map(row => `<div style="border-top:1px solid #dbe7e8;padding:16px 0">
-<p style="margin:0;font-size:13px;color:#46616e">${escapeHtml(row.trade)}</p>
+<p style="margin:0;font-size:13px;color:#46616e"><strong style="color:${row.priority < 2 ? '#95430b' : '#00654e'}">${row.label}</strong> &nbsp;·&nbsp; ${escapeHtml(row.trade)}</p>
 <h3 style="margin:2px 0 7px;color:#103b4c;font-size:18px;line-height:1.35;word-break:break-all;overflow-wrap:anywhere">${escapeHtml(row.domain)}</h3>
-<p style="margin:0;font-size:15px"><strong style="color:${row.queued ? '#00654e' : '#784211'}">${escapeHtml(row.decision)}</strong> — ${escapeHtml(row.detail)}</p>
+<p style="margin:0;font-size:15px"><strong>${escapeHtml(row.decision)}</strong> — ${escapeHtml(row.detail)}</p>
 </div>`).join('')}
 <p style="margin:14px 0 0"><a href="${escapeHtml(queue)}" style="display:inline-block;background:#00634f;border-radius:8px;padding:13px 18px;color:#ffffff;font-size:15px;font-weight:bold;text-decoration:none">${escapeHtml(action)} &#8594;</a></p>
 </td></tr>

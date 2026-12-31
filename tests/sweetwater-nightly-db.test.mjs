@@ -273,6 +273,70 @@ test('nightly drafts are review-only, bounded, deduplicated and gated by live ow
     await exec('REVOKE SELECT (email) ON email_suppressions FROM service_role');
     await reject(digest(day));
   });
+  await t.test('Needs Review ranks unreadable sites, rechecks history and permanently honors owner decisions', async () => {
+    const path = master.match(/import SWEETWATER_REVIEW_SQL from '[.]\/supabase\/migrations\/(\d+_sweetwater_review[.]sql)\?raw'/);
+    assert.ok(path && master.includes('${SWEETWATER_REVIEW_SQL}'));
+    assert.ok(master.indexOf('${SWEETWATER_MORNING_SQL}') < master.indexOf('${SWEETWATER_REVIEW_SQL}'));
+    const reviewSql = await readFile(new URL('../supabase/migrations/' + path[1], import.meta.url), 'utf8');
+    await exec(reviewSql);
+    await exec(reviewSql);
+    const pending = async () => (await queue()).needsReview;
+    const resolveSite = (row, action, role = 'authenticated', user = owner) =>
+      rpc('SELECT sw_nightly_resolve($1,$2,$3)', [row.night,row.domain,action],role,user);
+    const old = (n, reason) => ({night:'2027-01-06',domain:draft(n).domain,category:'landscaping',reason});
+    const broken = old(9,'unavailable');
+    const franchise = old(7,'franchise');
+    assert.deepEqual(await pending(), [broken,franchise]);
+    assert.equal((await queue()).items.length, 6);
+    for (const role of ['anon','service_role']) {
+      await reject(resolveSite(broken,'dismiss',role));
+      await reject(rpc('SELECT sw_nightly_queue()',[],role));
+    }
+    await reject(rpc('SELECT * FROM private.sw_nightly_resolutions',[],'authenticated'));
+    await reject(resolveSite(broken,'dismiss','authenticated',session));
+    await reject(queue(session));
+    await reject(resolveSite(broken,'approve'),'22023');
+    await reject(resolveSite(old(6,'queued'),'dismiss'),'40001');
+    await reject(resolveSite({...broken,domain:'invented.example'},'suppress'),'40001');
+    const record = async (day, entries) => {
+      const stamp = new Date(day + 'T22:00:00-05:00').toISOString();
+      await scalar("SELECT set_config('test.clock',$1,true)",[stamp]);
+      assert.equal(await claim(day),true);
+      const rows = entries.map(([n, reason]) => ({domain:draft(n).domain,category:'painting',reason}));
+      const failed = rows.filter(o => o.reason==='unavailable').length;
+      await rpc('SELECT sw_nightly_finish_v2($1,$2,$3,$4,$5)',
+        [day,rows.length,failed,failed===rows.length?'capture_unavailable':null,JSON.stringify(rows)]);
+    };
+    await record('2027-01-09',[[11,'invalid'],[12,'area'],[13,'inbox'],[14,'name'],[15,'ownership']]);
+    assert.deepEqual((await pending()).map(row => row.reason),
+      ['unavailable','invalid','area','inbox','name','ownership','franchise']);
+    await record('2027-01-10',[[11,'restricted'],[12,'noFinding'],[13,'franchise'],[14,'trade'],[5,'area']]);
+    await reject(resolveSite({night:'2027-01-09',domain:draft(13).domain},'dismiss'),'40001');
+    await exec("INSERT INTO email_suppressions VALUES ('info@garden15.example','global')");
+    await reject(resolveSite({night:'2027-01-09',domain:draft(15).domain},'dismiss'),'40001');
+    await record('2027-01-11',[[16,'unavailable']]);
+    assert.deepEqual((await pending()).map(row => row.domain),[16,9,13,7].map(n => draft(n).domain));
+    await resolveSite(broken,'suppress');
+    await resolveSite(franchise,'dismiss');
+    await reject(resolveSite(broken,'dismiss'),'40001');
+    await reject(resolveSite(franchise,'suppress'),'40001');
+    assert.equal(await scalar('SELECT count(*)::int FROM private.sw_nightly_resolutions'),2);
+    assert.equal(await scalar('SELECT count(*)::int FROM private.sw_nightly_items'),6);
+    // A schema-engine replay must retain both decisions and the original blocks.
+    await exec(migration.replace('DEFAULT clock_timestamp()', "DEFAULT current_setting('test.clock')::timestamptz"));
+    await exec(reviewSql);
+    assert.deepEqual((await pending()).map(row => row.domain),[16,13].map(n => draft(n).domain));
+    const next = '2027-01-12';
+    await exec("SET LOCAL test.clock='2027-01-13T02:30:00Z'");
+    assert.equal(await claim(next),true);
+    assert.deepEqual(await rpc('SELECT sw_nightly_candidates($1,$2)',
+      [next,[broken.domain,franchise.domain,'sent.example','fresh.example']]),['fresh.example']);
+    for (const n of [7,9]) assert.equal(await rpc('SELECT sw_nightly_add($1,$2)',
+      [next,{...draft(n),capturedAt:'2027-01-13T02:31:00Z'}]),false);
+    assert.equal(await rpc('SELECT sw_nightly_add($1,$2)',
+      [next,{...draft(16),capturedAt:'2027-01-13T02:31:00Z'}]),true);
+    assert.deepEqual((await pending()).map(row => row.domain),[draft(13).domain]);
+  });
   await exec('ALTER TABLE sw_client_accounts RENAME TO unavailable');
   await assert.rejects(queue());
   await exec('ROLLBACK');

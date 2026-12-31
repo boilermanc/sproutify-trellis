@@ -6,7 +6,11 @@ The active Trellis owner can open [Audience → Sweetwater Leads → Local prosp
 
 Each night Trellis selects up to five businesses total across the three trades. It skips known contacts without replacing them, so the number of websites checked can be lower than five. A night can produce zero drafts.
 
-The latest search shows its Eastern calendar date and counts. **To review** includes unfinished drafts from earlier nights. Each company has a printable **Customer report**, **Evidence** with the homepage and inbox source, and an **Email draft**. Check the live site and recipient before approving. A public contact address does not establish consent.
+The latest search shows its Eastern calendar date and counts. **Drafts** includes unfinished drafts from earlier nights. Each has a printable **Customer report**, **Evidence** with the homepage and inbox source, and an **Email draft**. Check the live site and recipient before approving. A public contact address does not establish consent.
+
+**Needs Review** puts possible broken websites first. Open the website to check whether it is actually down or just blocking automated visits. Other cards explain what to verify, including ownership, service area and the business inbox. The search considers evidence from the homepage and accessible linked About and Contact pages. These cards contain no email draft or approval button.
+
+Leave an unresolved card in Needs Review to keep it visible. **Dismiss** and **Suppress business** both close the card and permanently prevent that domain from returning. They record separate reasons for the owner's decision. A later result can also replace an old card. Prior contacts, contact restrictions and existing drafts stay out of this list.
 
 **Approve draft** records the saved recipient and text for manual use. Editing an approved message requires fresh approval. Copying it rechecks the approval and exclusions. **Dismiss** archives a business. **Suppress business** permanently reserves the business identity and hides the draft. Neither action reopens it on a future search.
 

@@ -15,6 +15,7 @@ on:
       - 'supabase/functions/sweetwater-nightly/**'
       - 'supabase/migrations/*sweetwater_nightly.sql'
       - 'supabase/migrations/*sweetwater_morning.sql'
+      - 'supabase/migrations/*sweetwater_review.sql'
       - 'components/SweetwaterNightly*'
       - 'services/sweetwaterNightly*'
       - 'pages/SweetwaterLeads.tsx'

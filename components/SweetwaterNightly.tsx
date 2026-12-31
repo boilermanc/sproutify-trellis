@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Check, Copy, FileText, ListChecks, Mail, Printer, RefreshCw } from 'lucide-react';
-import { fetchNightlyQueue, reviewNightlyItem, type NightlyItem, type NightlyQueue, type ReviewAction } from '../services/sweetwaterNightly';
+import { Check, Copy, ExternalLink, FileText, Globe, ListChecks, Mail, Printer, RefreshCw, Unplug } from 'lucide-react';
+import {
+  fetchNightlyQueue, manualWebsite, resolveManualProspect, reviewNightlyItem,
+  type ManualProspect, type NightlyItem, type NightlyQueue, type ResolveAction, type ReviewAction,
+} from '../services/sweetwaterNightly';
 import './SweetwaterNightly.css';
 
 type Props = {
@@ -8,7 +11,7 @@ type Props = {
   addToast?: (message: string, type: 'success' | 'error') => void;
 };
 
-const folders = {pending: 'To review', approved: 'Approved', archived: 'Archive'};
+const folders = {pending: 'Drafts', manual: 'Needs Review', approved: 'Approved', archived: 'Archive'};
 type Folder = keyof typeof folders;
 const folderOf = ({status}: NightlyItem): Folder => status === 'dismissed' || status === 'suppressed' ? 'archived' : status;
 const success = {
@@ -34,11 +37,59 @@ function RunSummary({run}: {run: NightlyQueue['run']}) {
       {nightLabel(run.night)} · {{running: 'Searching', completed: 'Search complete', failed: 'Search failed'}[run.status]}
     </h2>
     <p className="text-sm text-slate-700">
-      {run.checked} checked · {run.added} new {run.added === 1 ? 'draft' : 'drafts'} · {run.failed} failed
+      {run.checked} checked · {run.added} new {run.added === 1 ? 'draft' : 'drafts'} · {run.failed} unreadable
     </p>
     {run.error && <p className="text-sm font-semibold text-rose-800">{run.error}</p>}
     {late && <p className="text-sm font-semibold text-amber-900">Last night’s search did not finish. Check the nightly workflow.</p>}
   </div>;
+}
+
+const manualChecks: Record<ManualProspect['reason'], [string, string]> = {
+  unavailable: ['Possible broken website', 'Trellis couldn’t load this site. Check it in a browser to see if it’s down or blocking automated visits.'],
+  invalid: ['Page content unclear', 'Trellis found too little readable content. Check whether the page loads fully and shows an active business.'],
+  franchise: ['Franchise mentioned', 'Check the About page to see whether a local owner manages this location and its website.'],
+  area: ['Service area unclear', 'Check service locations for Cumming or Forsyth County, Georgia.'],
+  inbox: ['No verified business inbox', 'Look for a published general email on the company’s own domain. Avoid guessing addresses.'],
+  ownership: ['Ownership unclear', 'Check the company’s history for signs of local or independent ownership.'],
+  name: ['Business name unclear', 'Compare the business name on the homepage and Contact page to verify who operates the site.'],
+};
+
+function ManualChecks({items, busy, resolve}: {
+  items: ManualProspect[];
+  busy: boolean;
+  resolve: (item: ManualProspect, action: ResolveAction) => void;
+}) {
+  if (!items.length) return <p role="status" className="tr-empty rounded-xl">No websites waiting for a manual check.</p>;
+  return <section className="space-y-3" aria-label="Websites to check">
+    <p className="text-sm text-slate-600">Possible broken websites appear first. These businesses have no email draft.</p>
+    {items.map(item => {
+      const [title, detail] = manualChecks[item.reason];
+      const website = manualWebsite(item);
+      const unavailable = item.reason === 'unavailable';
+      const Icon = unavailable ? Unplug : Globe;
+      return <article key={item.domain} aria-label={item.domain}
+        className={`rounded-2xl border bg-white p-4 sm:p-5 ${unavailable ? 'border-amber-300' : 'border-slate-200'}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+          <span className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 ${unavailable ? 'bg-amber-50 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>
+            <Icon size={15} aria-hidden="true" />{title}
+          </span>
+          <span className="text-slate-600"><span className="capitalize">{item.category}</span> · {nightLabel(item.night)}</span>
+        </div>
+        <h3 className="mt-3 text-lg font-bold">{item.domain}</h3>
+        <p className="mt-1 text-sm leading-relaxed text-slate-700">
+          {website ? detail : 'This address uses a reserved domain. Verify the public website independently.'}
+        </p>
+        <div className="mt-4 flex flex-wrap items-center gap-2 sm:pr-5">
+          {website && <a className="tr-btn-primary w-full rounded-xl sm:mr-auto sm:w-auto" href={website}
+            target="_blank" rel="noopener noreferrer" aria-label={`Visit ${item.domain} in a new tab`}>
+            Visit website <ExternalLink size={15} aria-hidden="true" />
+          </a>}
+          <button className="tr-btn-ghost rounded-xl px-3" disabled={busy} onClick={() => resolve(item, 'dismiss')}>Dismiss</button>
+          <button className="tr-btn-ghost rounded-xl px-3 text-rose-800" disabled={busy} onClick={() => resolve(item, 'suppress')}>Suppress business</button>
+        </div>
+      </article>;
+    })}
+  </section>;
 }
 
 function Report({item}: {item: NightlyItem}) {
@@ -171,7 +222,11 @@ export function SweetwaterNightly({onDirtyChange, addToast}: Props) {
   }, []);
   useEffect(() => {
     let active = true;
-    fetchNightlyQueue().then(result => { if (active) setQueue(result); }).catch(reason => {
+    fetchNightlyQueue().then(result => {
+      if (!active) return;
+      if (!refresh && result.needsReview.length && !result.items.some(item => item.status === 'pending')) setFolder('manual');
+      setQueue(result);
+    }).catch(reason => {
       if (active) setError(reason instanceof Error ? reason.message : 'Couldn’t load the review queue.');
     });
     return () => { active = false; };
@@ -190,6 +245,29 @@ export function SweetwaterNightly({onDirtyChange, addToast}: Props) {
     setQueue(null);
     setError('');
     setRefresh(value => value + 1);
+  }
+  async function resolve(item: ManualProspect, action: ResolveAction) {
+    const verb = action === 'dismiss' ? 'Dismiss' : 'Suppress';
+    if (lock.current || !window.confirm(`${verb} ${item.domain}? This permanently excludes the website from future searches and drafts.`)) return;
+    lock.current = true;
+    setBusy(true);
+    try {
+      await resolveManualProspect(item, action);
+      if (!live.current) return;
+      const fresh = await fetchNightlyQueue();
+      if (!live.current) return;
+      setQueue(fresh);
+      addToast?.(action === 'dismiss' ? 'Website dismissed.' : 'Website suppressed.', 'success');
+    } catch (reason) {
+      if (!live.current) return;
+      const message = reason instanceof Error ? reason.message : 'Could not verify the website. Refresh to try again.';
+      setQueue(null);
+      setError(message);
+      addToast?.(message, 'error');
+    } finally {
+      lock.current = false;
+      if (live.current) setBusy(false);
+    }
   }
   async function review(action: ReviewAction | 'copy', subject = '', body = '') {
     if (!selected || lock.current) return;
@@ -269,15 +347,16 @@ export function SweetwaterNightly({onDirtyChange, addToast}: Props) {
     </header>
     {error ? <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-rose-900">{error}</p> :
       !queue ? <p role="status">Loading prospect reviews…</p> : <>
-        <div role="group" aria-label="Review status" className="flex flex-wrap gap-2">
+        <div role="group" aria-label="Review status" className="grid scroll-mt-16 grid-cols-2 gap-2 sm:flex sm:flex-wrap">
           {(Object.keys(folders) as Folder[]).map(key => <button key={key} aria-pressed={folder === key} disabled={busy}
             className={`${key === folder ? 'tr-btn-primary' : 'tr-btn-ghost'} rounded-xl px-3`}
             onClick={() => { if (key !== folder && leave()) { setFolder(key); setSelectedId(''); } }}>
-            {folders[key]} · {queue.items.filter(item => folderOf(item) === key).length}
+            {folders[key]} · {key === 'manual' ? queue.needsReview.length : queue.items.filter(item => folderOf(item) === key).length}
           </button>)}
         </div>
-        {folder !== 'pending' && <p className="text-sm text-slate-600">Showing the latest 100 reviews across Approved and Archive.</p>}
-        {!selected ? <p className="tr-empty rounded-xl">{folder === 'pending' ? 'No drafts waiting for review.' : 'No prospects in this view.'}</p> :
+        {(folder === 'approved' || folder === 'archived') && <p className="text-sm text-slate-600">Showing the latest 100 reviews across Approved and Archive.</p>}
+        {folder === 'manual' ? <ManualChecks items={queue.needsReview} busy={busy} resolve={resolve} /> :
+          !selected ? <p className="tr-empty rounded-xl">{folder === 'pending' ? 'No drafts waiting for review.' : 'No prospects in this view.'}</p> :
           <div className="grid items-start gap-5 xl:grid-cols-[minmax(240px,1fr)_minmax(0,2.3fr)]">
             <label className="grid min-w-0 gap-1 text-sm font-semibold xl:hidden">Prospect
               <select className="tr-input min-w-0 rounded-xl" value={selected.id} disabled={busy}

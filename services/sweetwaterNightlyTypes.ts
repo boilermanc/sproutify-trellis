@@ -22,6 +22,16 @@ export interface NightlyItem extends ProspectDraft {
 }
 
 export type ReviewAction = 'save' | 'approve' | 'dismiss' | 'suppress';
+export type ResolveAction = 'dismiss' | 'suppress';
+
+// A manual check has no recipient, draft, or approval state.
+export const manualReasons = ['unavailable', 'invalid', 'franchise', 'area', 'inbox', 'ownership', 'name'] as const;
+export interface ManualProspect {
+  night: string;
+  domain: string;
+  category: 'landscaping' | 'painting' | 'home improvement';
+  reason: typeof manualReasons[number];
+}
 
 export interface NightlyQueue {
   run: {
@@ -33,4 +43,5 @@ export interface NightlyQueue {
     error: string | null;
   } | null;
   items: NightlyItem[];
+  needsReview: ManualProspect[];
 }
