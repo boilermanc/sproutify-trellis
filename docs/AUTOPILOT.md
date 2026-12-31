@@ -32,6 +32,18 @@ Pera starts with one detail a listener might ask about and gives the storyteller
 
 On December 31, 2026 **Compare drafts** shows the morning originals and a read-only second pass together. Its five calls per brand combine the creative and art decisions, leaving a separate final edit. The existing seven calls plus up to 35 additional calls fit the same daily limits. These alternatives have no review, upload, scheduling or delivery path. Original decisions stay on the daily screen.
 
+### Monday FrontageIQ walkthroughs
+
+In today's review, select **Frontage IQ** and expand **Preview Monday’s walkthrough**. This is a read-only sample outside the daily plan. On a walkthrough day the saved Facebook card itself shows the calculation. Compare **Open starting case** with **Open changed case** and check **How the numbers work** before reviewing the draft. Hold it if the published calculator or underlying assumptions have changed.
+
+The existing 10:30 UTC discovery run reserves FrontageIQ's Facebook slot on 104 New York Mondays from January 11, 2027 through January 1, 2029. The prior campaign runs through January 8, 2027. The six other brands can use up to 36 Gemini requests on those Mondays. A disabled or mismatched branch, missing guide, previous draft or duplicate cannot initiate replacement AI writing for that slot. Paused or missed editions do not catch up. Other days and the end of the calendar use normal discovery. This feature makes no delivery, account, timer or worker changes.
+
+The public Dr Bramblett Road example uses a hypothetical $650,000 purchase and four possible lots. These are sensitivity exercises, with no assertion of a listing, verified sale price, permitted subdivision or future return. Each week changes one of 13 inputs. The [model](../supabase/functions/autopilot-discovery/frontage-model.ts) follows FrontageIQ `landman@d32ad8d` and its shared case links. The three starting screens show the actual calculator's costs, lot sales and financing panels. The first two came from the first-party walkthrough captures `costs.png` and `revised.png`. The financing view was captured from the same offline app with the documented example inputs. No aerial, owner data or private scenarios are included. Only matching dated issues can use these three files.
+
+For development run `npm run dev:autopilot -- --force` and open `/?view=autopilot&agency=daily&walkthrough=1`. Before initial release, `node --experimental-strip-types scripts/autopilot/frontage-pack.ts` embeds the reviewed issues in the migration. Tests compare every embedded issue to its calculated counterpart. Keep released migrations immutable. For future editions preserve the original dates, source, calculator assumptions and art so existing drafts still verify.
+
+Release the private functions between discovery runs, then verify function definitions, restricted grants, unchanged history, delivery off, UI version and image digests. To stop new editions, restore only `autopilot_agency_request(text)` and `autopilot_discover()` plus their revocations from the Phase 5 migration together in a new transaction, then remove the unused calendar helper. Retain the compatible UI and images for saved drafts. No history deletion or rerun is required.
+
 ### Phase 3 artwork
 
 Open **Autopilot → Discovery**, check the image credit and caption together, then enlarge the card to **Save PNG**. A review decision applies only to that channel's draft. No decision can schedule or send a post. Cards are rendered from the saved draft when viewed. The scheduled writer still runs without a browser and makes no image requests or uploads.

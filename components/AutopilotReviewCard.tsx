@@ -6,7 +6,9 @@ import { REVIEW_BRANDS, reviewOrigin, type ReviewItem } from '../services/autopi
 import { BRAND_SITES, isDiscoveryUrl } from '../services/autopilot/discoverySources.ts';
 import { CARD_SIZE, drawCard } from '../utils/cardRenderer';
 import { artworkFor, loadArtwork } from '../services/autopilot/artwork.ts';
+import { walkthroughFor } from '../services/autopilot/frontage.ts';
 import { drawAutopilotArtwork } from '../utils/autopilotArtwork';
+import FrontageWalkthrough from './FrontageWalkthrough';
 
 type Actions = {
   busy: boolean;
@@ -88,22 +90,25 @@ function ChannelReview({ item, busy, onDecide, canReview }: Actions & {
 
 type CardProps = {
   key?: string; items: ReviewItem[]; day: string;
-} & (Actions & { comparison?: never; children?: React.ReactNode } | {
-  comparison: 'Morning draft' | 'Phase 5'; onDecide?: never; busy?: never; children?: never;
-});
+} & (Actions & { comparison?: never; preview?: never; children?: React.ReactNode } | {
+  onDecide?: never; busy?: never; children?: never;
+} & ({ comparison: 'Morning draft' | 'Phase 5'; preview?: never } | { preview: true; comparison?: never }));
 
 export default function AutopilotReviewCard(props: CardProps) {
-  const { items, day, comparison } = props;
-  const { brand, card, source, question, topicId } = items[0];
-  const discovery = reviewOrigin(items[0]) === 'fresh';
+  const { items, day, comparison, preview } = props;
+  const readOnly = Boolean(comparison || preview);
+  const item = items[0];
+  const { brand, card, source, question, topicId } = item;
+  const walkthrough = useMemo(() => walkthroughFor(item, day), [item, day]);
+  const discovery = reviewOrigin(item) === 'fresh';
   const link = discovery && source.url && isDiscoveryUrl(brand, source.url) ? source.url : null;
   const publicObservation = link !== null && link !== BRAND_SITES[brand];
-  const origin = !discovery ? 'Library' : publicObservation ? 'Fresh draft'
+  const origin = preview ? 'Walkthrough preview' : walkthrough ? 'Weekly walkthrough'
+    : !discovery ? 'Library' : publicObservation ? 'Fresh draft'
     : source.evidence.includes('Editorial fallback from brand evidence.') ? 'Editorial fallback' : 'Brand evidence only';
   const canvas = useRef<HTMLCanvasElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const visual = useMemo(() => artworkFor({ brand, topicId, question, card, source }, day),
-    [brand, topicId, question, card, source, day]);
+  const visual = useMemo(() => artworkFor(item, day), [item, day]);
   const [rendered, setRendered] = useState<{ card: typeof card; visual: typeof visual; ok: boolean } | null>(null);
   const current = rendered?.card === card && rendered.visual === visual;
   const ready = current && rendered.ok;
@@ -178,17 +183,18 @@ export default function AutopilotReviewCard(props: CardProps) {
           className="m-auto w-[min(90vw,64dvh)] rounded-xl bg-white shadow-xl backdrop:bg-slate-950/75">
           {ready && png && <img src={png} alt={title} className="block w-full" />}
           <div className="flex items-center justify-between p-2">
-            <a className="tr-btn-ghost rounded-md px-3 py-2" href={ready && png || undefined} download={topicId + '.png'}>
+            {!preview && <a className="tr-btn-ghost rounded-md px-3 py-2" href={ready && png || undefined} download={topicId + '.png'}>
               <Download size={16} /> Save PNG
-            </a>
-            <button type="button" className="tr-btn-ghost rounded-md px-3 py-2" onClick={() => dialog.current?.close()}>
+            </a>}
+            <button type="button" className="tr-btn-ghost ml-auto rounded-md px-3 py-2" onClick={() => dialog.current?.close()}>
               <X size={16} /> Close
             </button>
           </div>
         </dialog>
       </div>
-      {props.comparison ? items.map(item => (
-        <section key={item.id} className="border-t border-trellis-line pt-3">
+      {walkthrough && !comparison && <FrontageWalkthrough scenario={walkthrough.scenario} />}
+      {readOnly ? items.map(item => (
+        <section key={item.id} className={'border-t border-trellis-line pt-3 ' + (preview ? 'sm:col-start-2' : '')}>
           <h3 className="mb-2 text-sm font-bold">{item.channel === 'facebook' ? 'Facebook' : 'Instagram'}</h3>
           <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-slate-800">{item.caption}</p>
         </section>
@@ -208,7 +214,7 @@ export default function AutopilotReviewCard(props: CardProps) {
                 {publicObservation ? new URL(link).hostname : 'Brand website'} <ExternalLink size={14} aria-hidden="true" />
                 <span className="sr-only">Open source in a new tab</span>
               </a>
-              {publicObservation && source.observedAt && <span className="text-xs text-trellis-muted">
+              {!preview && publicObservation && source.observedAt && <span className="text-xs text-trellis-muted">
                 Checked <time dateTime={source.observedAt}>{observedTime.format(new Date(source.observedAt))}</time>
               </span>}
             </div>

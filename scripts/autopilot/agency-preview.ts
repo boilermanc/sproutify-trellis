@@ -1,4 +1,5 @@
 import { BRAND_SITES } from '../../services/autopilot/discoverySources.ts';
+import { walkthroughPreview } from '../../services/autopilot/frontage.ts';
 import { REVIEW_BRANDS, snapshotSchema, type ReviewClient, type ReviewItem } from '../../services/autopilot/review.ts';
 import { demos } from '../../supabase/functions/autopilot-discovery/catalogue.ts';
 
@@ -45,9 +46,10 @@ const january: Record<string, Example> = {
     'A letter in the drawer', 'Give them a moment. If they mention a letter, ask what they noticed first about the writing. If they’d rather leave it folded, let it be.'],
 };
 
-export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean) {
+export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean, walk = false) {
   const compare = mode === 'comparison';
-  const day = compare ? '2026-12-31' : '2027-01-01';
+  const example = !compare && walk ? walkthroughPreview('2027-01-01') : null;
+  const day = compare ? '2026-12-31' : example?.day ?? '2027-01-01';
   const morning: ReviewItem[] = [];
   const updated: ReviewItem[] = [];
   const traces: Record<string, unknown> = {};
@@ -55,6 +57,10 @@ export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean) {
     ({ label, scores: [score - 1, score + 1, score], reason, eligible: score >= 85 });
 
   for (const [brand, [repo, art, original, question, headline, answer, instagram]] of Object.entries(compare ? examples : january)) {
+    if (example && brand === 'frontageiq') {
+      updated.push(example.item);
+      continue;
+    }
     const demo = demos.find(d => d.brand === brand && d.id === art);
     const hold = withHold && brand === '247-morning-brief';
     traces[brand] = hold ? { hold: 'The date was missing from the local notice.' } : {
@@ -115,7 +121,7 @@ export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean) {
   };
   const agencyClient = async (selected: string) => selected === day ? {
     day, mode, status: 'finished', traces, items: compare ? updated : [],
-    usage: { model: 'gemini-3.1-flash-lite', calls: compare ? 35 : 42, estimatedMicros: 24000 },
+    usage: { model: 'gemini-3.1-flash-lite', calls: compare ? 35 : example ? 36 : 42, estimatedMicros: 24000 },
   } : null;
   return { client, agencyClient };
 }

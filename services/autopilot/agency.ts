@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { artworkFor } from './artwork.ts';
+import { mentionsWalkthrough, walkthroughFor } from './frontage.ts';
 import { REVIEW_BRANDS, reviewOrigin, snapshotSchema, type ReviewSnapshot } from './review.ts';
 import { BRAND_NAMES } from './types.ts';
 
@@ -50,13 +51,17 @@ export function checkedAgency(review: ReviewSnapshot, input: unknown): AgencySna
     requireMatch(!brands.length && !result.items.length);
     return result;
   }
-  const daily = review.items.filter(item => reviewOrigin(item) === 'fresh');
+  const daily = review.items.filter(item => {
+    if (!mentionsWalkthrough(item)) return reviewOrigin(item) === 'fresh';
+    requireMatch(!comparison && !brands.includes('frontageiq') && walkthroughFor(item, review.day));
+    return false;
+  });
   const items = comparison ? snapshotSchema.parse({ ...review, items: result.items }).items : daily;
   requireMatch(brands.length && items.every(item => Object.hasOwn(result.traces, item.brand)));
   if (comparison) {
     requireMatch(daily.every(item => Object.hasOwn(result.traces, item.brand)) &&
       brands.every(brand => daily.some(item => item.brand === brand)));
-    requireMatch(items.every(item => item.status === 'pending' && item.revision === 0 &&
+    requireMatch(items.every(item => !mentionsWalkthrough(item) && item.status === 'pending' && item.revision === 0 &&
       !review.items.some(original => original.topicId === item.topicId || original.id === item.id)));
   }
   for (const brand of brands) {

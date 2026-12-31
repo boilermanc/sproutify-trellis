@@ -2,6 +2,7 @@ import { catalogue, demoMatches, demos } from '../../supabase/functions/autopilo
 import { z } from 'zod';
 import { REVIEW_BRANDS, type ReviewItem, reviewOrigin } from './review.ts';
 import { imageDigests } from './imageDigests.ts';
+import { mentionsWalkthrough, walkthroughArt, walkthroughFor } from './frontage.ts';
 
 export type Artwork = Readonly<{
   brand: string;
@@ -12,7 +13,7 @@ export type Artwork = Readonly<{
   description: string;
 }>;
 
-type Subject = Pick<ReviewItem, 'brand' | 'topicId' | 'question' | 'card'> & Partial<Pick<ReviewItem, 'source'>>;
+type Subject = Pick<ReviewItem, 'brand' | 'topicId' | 'question' | 'card'> & Partial<ReviewItem>;
 const reviewDate = z.iso.date();
 
 export function artworkFor(item: Subject, day: string): Artwork | null {
@@ -23,6 +24,13 @@ export function artworkFor(item: Subject, day: string): Artwork | null {
     !reviewDate.safeParse(day).success || day < '2026-12-30' ||
     (day === '2026-12-30' && reviewOrigin(item) !== 'fresh')
   ) return null;
+  if (mentionsWalkthrough(item)) {
+    const walk = walkthroughFor(item, day);
+    if (!walk) return null;
+    const file = 'frontageiq/' + walk.issue.art + '.webp';
+    return { brand, file, digest: imageDigests[file] ?? '', kind: 'App demo',
+      credit: 'FrontageIQ · hypothetical starting case', description: walkthroughArt[walk.issue.art] };
+  }
   // A reviewed art direction is immutable, including an intentional type
   // card. Older drafts keep their date-specific keyword selection.
   const pin = card.creativeDirectionId?.startsWith('agency:')
@@ -59,7 +67,8 @@ export async function loadArtwork(visual: Artwork, signal: AbortSignal): Promise
   const { file, digest, brand } = visual;
   if (
     !Object.hasOwn(catalogue, brand) ||
-    !catalogue[brand].some(([id]) => file === brand + '/' + id + '.webp') ||
+    !(catalogue[brand].some(([id]) => file === brand + '/' + id + '.webp') ||
+      (brand === 'frontageiq' && Object.keys(walkthroughArt).some(id => file === 'frontageiq/' + id + '.webp'))) ||
     !/^[0-9a-f]{64}$/.test(digest) || !Object.hasOwn(imageDigests, file) || digest !== imageDigests[file]
   ) throw Error('Unrecognized artwork');
   const response = await fetch('/autopilot/' + file, {

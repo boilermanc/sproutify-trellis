@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { agencyPreview } from '../scripts/autopilot/agency-preview.ts';
 import { checkedAgency } from '../services/autopilot/agency.ts';
+import { walkthroughPreview } from '../services/autopilot/frontage.ts';
 import { REVIEW_BRANDS } from '../services/autopilot/review.ts';
 
 let server, ui, Card;
@@ -20,6 +21,19 @@ before(async () => {
   Card = (await server.ssrLoadModule('/components/AutopilotReviewCard.tsx')).default;
 });
 after(() => server?.close());
+
+test('the property preview opens both exact cases without a decision or delivery action', () => {
+  const { day, item } = walkthroughPreview('2027-01-01');
+  const html = renderToStaticMarkup(createElement(Card, { items: [item], day, preview: true }));
+  assert.match(html, /Frontage IQ · Walkthrough preview/);
+  assert.match(html, /FrontageIQ calculation/);
+  for (const value of ['$100,000', '$125,000', '$207,975', '$179,225', '18.9%', '16.3%']) {
+    assert.ok(html.includes(value));
+  }
+  assert.equal(html.match(/href="https:\/\/frontageiq.com\/explore\/#parcel=097080/g).length, 2);
+  assert.match(html, /work%22%3A125000/);
+  assert.doesNotMatch(html, /Mark reviewed|Reopen|> Hold|Copy .* caption|Approve|Schedule|Upload|<time/);
+});
 
 async function example(mode = 'comparison', withHold = false) {
   const { client, agencyClient } = agencyPreview(mode, withHold);
