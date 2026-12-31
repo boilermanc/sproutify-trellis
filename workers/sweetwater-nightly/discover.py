@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from datetime import date
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
@@ -19,11 +20,6 @@ TRADES = {
     ),
 }
 CATEGORY = {label: trade for trade, labels in TRADES.items() for label in labels}
-ROLES = (
-    "info", "office", "contact", "hello", "estimate", "estimates", "quote", "quotes",
-    "sales", "service", "services", "team", "inquiries", "admin", "support", "bookings",
-    "scheduling", "reception", "projects", "request",
-)
 SHARED_HOSTS = {
     "angi.com", "bbb.org", "bit.ly", "business.site", "facebook.com", "fb.com",
     "goo.gl", "google.com", "homeadvisor.com", "houzz.com", "instagram.com",
@@ -57,63 +53,67 @@ def homepage(raw):
         return None
     if not re.fullmatch(r"/(?:(?:home|index|en|en-us)(?:/|\.html?|\.php)?)?", url.path or "/", re.I):
         return None
-    return domain, f"https://{host}/"
+    return f"https://{host}/"
 
 
-def candidates(db, path):
-    # Projection and bbox predicates let DuckDB skip unrelated Parquet row groups.
-    # This is a coarse Forsyth-area filter. First-party pages must confirm the
-    # service area, trade, independent business and role inbox before drafting.
-    # Only boolean hints leave the query. A listing with multiple websites
-    # cannot lend an inbox match from one domain to a different homepage.
-    rows = db.execute(r"""
-        SELECT websites, taxonomy.primary AS label,
-               len(list_filter(addresses, a ->
-                   left(a.postcode, 5) IN ('30028', '30040', '30041')
-                   OR lower(trim(a.locality)) IN ('cumming', 'forsyth county')
-               )) > 0 AS local_listing,
-               list_transform(websites, w -> len(list_filter(emails, e ->
-                   regexp_full_match(lower(trim(e)), ?)
-                   AND split_part(lower(trim(e)), '@', 2)
-                       = regexp_extract(lower(w), '^https?://(?:www\.)?([^/?#]+)', 1)
-               )) > 0) AS role_matches
-        FROM read_parquet(?)
-        WHERE bbox.xmin BETWEEN -84.30 AND -83.90
-          AND bbox.ymin BETWEEN 34.03 AND 34.35
-          AND operating_status = 'open' AND confidence >= 0.70
-          AND brand.names.primary IS NULL AND brand.wikidata IS NULL
-          AND taxonomy.primary IN (SELECT unnest(?))
-          AND len(websites) > 0 AND len(sources) > 0
-          AND NOT list_contains(list_transform(sources, s -> lower(s.dataset)), 'foursquare')
-        ORDER BY confidence DESC, label, websites
-        LIMIT 5000
-    """, ["(" + "|".join(ROLES) + ")@[^@]+", path, list(CATEGORY)]).fetchall()
-    found = {}
-    for sites, label, local, roles in rows:
-        for site, role in zip(sites, roles, strict=True):
-            result = homepage(site)
-            if result:
-                domain, website = result
-                rank = 2 * int(bool(role)) + int(bool(local))
-                found.setdefault(domain, {"website": website, "category": CATEGORY[label], "rank": rank})
-                break
-        if len(found) == 1000:
-            break
-    return list(found.values())
+def first_homepage(websites):
+    for site in websites or []:
+        url = homepage(site)
+        if url:
+            return url
+    return None
 
 
-def discover():
+def candidates(db, path, night, limit):
+    # Select one rotating window of distinct homepages in the directory itself.
+    # No contact fields are needed. Only the selected sites can supply evidence.
+    offset = date.fromisoformat(night).toordinal() * limit
+    db.create_function("first_homepage", first_homepage, ["VARCHAR[]"], "VARCHAR", null_handling="special")
+    try:
+        rows = db.execute(r"""
+            WITH local_listings AS MATERIALIZED (
+                SELECT websites, taxonomy.primary AS label, confidence
+                FROM read_parquet(?)
+                WHERE bbox.xmin BETWEEN -84.30 AND -83.90
+                  AND bbox.ymin BETWEEN 34.03 AND 34.35
+                  AND operating_status = 'open' AND confidence >= 0.70
+                  AND brand.names.primary IS NULL AND brand.wikidata IS NULL
+                  AND taxonomy.primary IN (SELECT unnest(?))
+                  AND len(websites) > 0 AND len(sources) > 0
+                  AND NOT list_contains(list_transform(sources, s -> lower(s.dataset)), 'foursquare')
+            ), homepages AS MATERIALIZED (
+                SELECT first_homepage(websites) AS url, label, confidence FROM local_listings
+            ), businesses AS (
+                SELECT DISTINCT ON (domain)
+                       regexp_replace(url, '^https://(www[.])?', '') AS domain, url, label
+                FROM homepages WHERE url IS NOT NULL
+                ORDER BY domain, confidence DESC, label, url
+            ), numbered AS (
+                SELECT url, label, row_number() OVER (ORDER BY domain) - 1 AS position,
+                       count(*) OVER () AS total
+                FROM businesses
+            )
+            SELECT url, label FROM numbered
+            ORDER BY (position + total - (? % total)) % total
+            LIMIT ?
+        """, [path, list(CATEGORY), offset, limit]).fetchall()
+    finally:
+        db.remove_function("first_homepage")
+    return [{"website": url, "category": CATEGORY[label]} for url, label in rows]
+
+
+def discover(night, limit):
     with urlopen(CATALOG, timeout=15) as response:
         path = release_path(json.loads(response.read(512 * 1024))["latest"])
     with duckdb.connect(config={"threads": 4, "memory_limit": "512MB"}) as db:
         db.execute("INSTALL httpfs FROM core; LOAD httpfs; SET s3_region='us-west-2';")
         db.execute("SET http_timeout=30; SET http_retries=1; SET enable_progress_bar=false;")
-        return candidates(db, path)
+        return candidates(db, path, night, limit)
 
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(discover(), separators=(",", ":")))
+        print(json.dumps(discover(sys.argv[1], int(sys.argv[2])), separators=(",", ":")))
     except Exception:
         # Tracebacks from readers can include request details. Fail distinctly
         # from a successful empty search without dumping the data into CI logs.

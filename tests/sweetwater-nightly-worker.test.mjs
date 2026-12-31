@@ -55,15 +55,16 @@ test('every evening and overnight backup use the same New York calendar night, i
   ]) assert.equal(evening(new Date(utc)), day);
 });
 
-test('one claim per night, prefilter before capture, five complete reports with drafts at most', async () => {
+test('five businesses total across trades, one shared claim and no extra backup batch', async () => {
   const queue = mockQueue();
   const seen = [];
-  queue.candidates = async (day, domains) => {
-    assert.equal(day, night);
-    assert.equal(domains.length, 70);
-    return domains.slice(50);
+  const requests = [];
+  let discoveryCalls = 0;
+  const discover = async (day, limit) => {
+    discoveryCalls++;
+    requests.push([day, limit]);
+    return directory; // Simulate a source returning too many businesses.
   };
-  const discover = async () => [...directory, directory[0], { website: 'file:///private', category: 'painting' }];
   const result = await runNight(night, queue, discover, url => {
     seen.push(url);
     return capture(url);
@@ -72,71 +73,73 @@ test('one claim per night, prefilter before capture, five complete reports with 
   assert.deepEqual(queue.result, result);
   assert.equal(new Set(queue.items.map(item => item.category)).size, 3);
   for (const item of queue.items) {
-    assert.match(item.website, /^https:\/\/garden[56]\d\.example\/$/);
+    assert.match(item.website, /^https:\/\/garden[0-4]\.example\/$/);
     assert.ok(item.findings[0].fix && item.body.includes(item.findings[0].fix));
     assert.equal(item.email, 'office@' + item.domain);
     assert.equal('html' in item, false);
   }
-  assert.equal(await runNight(night, queue, assert.fail, assert.fail), null);
+  assert.equal(await runNight(night, queue, discover, assert.fail), null);
+  assert.equal(discoveryCalls, 1);
+  assert.deepEqual(requests, [[night, 5]]);
   assert.equal(seen.length, 5);
 });
 
-test('stale suppression decisions skip the write, not the cap, and a blocked site does not stop the search', async () => {
+test('pre-screen only five domains and never replace a prior contact, blocked site or late suppression', async () => {
   const queue = mockQueue();
-  let calls = 0, writes = 0;
-  queue.add = async () => ++writes > 1;
+  const screened = [], seen = [];
+  queue.candidates = async (day, domains) => {
+    screened.push([day, domains]);
+    return [...domains.slice(1), 'garden5.example'];
+  };
+  queue.add = async (day, item) => item.domain !== 'garden2.example';
   const result = await runNight(night, queue, async () => directory, url => {
-    if (++calls === 1) throw new Error('blocked');
+    seen.push(url);
+    if (seen.length === 1) throw new Error('blocked');
     return capture(url);
   });
-  assert.deepEqual(result, { checked: 7, added: 5, failed: 1, error: null });
+  const firstFive = [0, 1, 2, 3, 4].map(i => 'garden' + i + '.example');
+  assert.deepEqual(screened, [[night, firstFive]]);
+  assert.deepEqual(seen, firstFive.slice(1).map(domain => 'https://' + domain + '/'));
+  assert.deepEqual(result, { checked: 4, added: 2, failed: 1, error: null });
 });
 
-test('prioritize local directory hints but verify independently and keep space for unlisted inboxes', async () => {
-  const data = directory.map((row, i) => ({ ...row, rank: i < 15 ? 3 : i < 30 ? 2 : i < 50 ? 1 : 0 }));
-  const totals = [0, 0, 0, 0];
+test('empty results never trigger another search or a sixth visit', async () => {
+  const queue = mockQueue();
   const reasons = [];
-  const result = await runNight(night, mockQueue(), async () => data, async url => {
-    const number = Number(url.match(/garden(\d+)/)[1]);
-    if (reasons.length < 40) totals[data[number].rank]++;
+  let searches = 0, visits = 0;
+  const result = await runNight(night, queue, async () => {
+    searches++;
+    return directory;
+  }, async url => {
     const site = await capture(url);
-    site.home.html = site.home.html.replace('office@', 'personal@');
+    if (++visits <= 5) site.home.html = site.home.html.replace('office@', 'personal@');
     return site;
   }, reason => reasons.push(reason));
-  assert.deepEqual(totals, [12, 16, 8, 4]);
-  assert.equal(result.added, 0);
-  assert.deepEqual(reasons, Array(70).fill('inbox'));
+  assert.deepEqual(result, { checked: 5, added: 0, failed: 0, error: null });
+  assert.equal(searches, 1);
+  assert.equal(visits, 5);
+  assert.deepEqual(reasons, Array(5).fill('inbox'));
+  queue.candidates = async () => [];
+  const excluded = await runNight('2026-12-31', queue, async () => directory, assert.fail);
+  assert.deepEqual(excluded, { checked: 0, added: 0, failed: 0, error: null });
 });
 
-test('check a second batch only after an empty search and never visit a domain twice', async () => {
-  for (const firstMatch of [22, 42, 90]) {
-    const websites = new Set();
-    const data = Array.from({ length: 100 }, (_, i) => ({ website: 'https://garden' + i + '.example/', category: 'painting' }));
-    const result = await runNight(night, mockQueue(), async () => data, async url => {
-      websites.add(url);
-      const site = await capture(url);
-      if (websites.size !== firstMatch) site.home.html = site.home.html.replace('office@', 'personal@');
-      return site;
-    });
-    assert.equal(result.checked, firstMatch <= 40 ? 40 : 80);
-    assert.equal(websites.size, result.checked);
-    assert.equal(result.added, firstMatch <= 80 ? 1 : 0);
-  }
+test('invalid and duplicate listings do not make room for more candidates', async () => {
+  const data = [directory[0], directory[0], { website: 'file:///private', category: 'painting' }, ...directory.slice(1)];
+  const queue = mockQueue();
+  const result = await runNight(night, queue, async () => data, capture);
+  assert.deepEqual(result, { checked: 3, added: 3, failed: 0, error: null });
+  assert.deepEqual(queue.items.map(item => item.domain), ['garden0.example', 'garden1.example', 'garden2.example']);
 });
 
-test('stop after 40 unavailable sites, rotate, and distinguish empty nights from failures', async () => {
-  const days = [];
-  for (const date of [night, '2026-12-31']) {
-    const websites = [];
-    const queue = mockQueue();
-    const result = await runNight(date, queue, async () => directory, async url => {
-      websites.push(url);
-      throw new Error('unavailable');
-    });
-    assert.deepEqual(result, { checked: 40, added: 0, failed: 40, error: 'capture_unavailable' });
-    days.push(new Set(websites));
-  }
-  assert.notDeepEqual(days[0], days[1]);
+test('stop after five unavailable sites and distinguish empty nights from failures', async () => {
+  let visits = 0;
+  const result = await runNight(night, mockQueue(), async () => directory, async () => {
+    visits++;
+    throw new Error('unavailable');
+  });
+  assert.deepEqual(result, { checked: 5, added: 0, failed: 5, error: 'capture_unavailable' });
+  assert.equal(visits, 5);
   const empty = await runNight(night, mockQueue(), async () => [], assert.fail);
   assert.deepEqual(empty, { checked: 0, added: 0, failed: 0, error: null });
   const source = await runNight(night, mockQueue(), async () => { throw new Error('sensitive'); }, assert.fail);

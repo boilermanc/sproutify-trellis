@@ -51,13 +51,14 @@ export function scheduledQueue(env: NodeJS.ProcessEnv, request = fetch): Queue {
   };
 }
 
-export async function directory() {
+export async function directory(night: string, limit: number) {
   const path = fileURLToPath(new URL('./discover.py', import.meta.url));
   const windows = process.platform === 'win32';
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
     /^(path|home|temp|tmp|tmpdir|pythonpath|systemroot|localappdata|userprofile|appdata)$/i.test(key)));
   const { stdout } = await promisify(execFile)(windows ? 'py' : 'python',
-    [...(windows ? ['-3.11'] : []), '-B', path], { timeout: 180_000, windowsHide: true, env });
+    [...(windows ? ['-3.11'] : []), '-B', path, night, String(limit)],
+    { timeout: 180_000, windowsHide: true, env });
   return JSON.parse(stdout);
 }
 

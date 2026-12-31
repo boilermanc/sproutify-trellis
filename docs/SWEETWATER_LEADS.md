@@ -4,6 +4,8 @@
 
 The active Trellis owner can open [Audience → Sweetwater Leads → Local prospects](https://trellis.sproutify.app/?view=sweetwater-leads&panel=local-prospects) after release. The inbox in the combined Leads view stays focused on inbound inquiries.
 
+Each night Trellis selects up to five businesses total across the three trades. It skips known contacts without replacing them, so the number of websites checked can be lower than five. A night can produce zero drafts.
+
 The latest search shows its Eastern calendar date and counts. **To review** includes unfinished drafts from earlier nights. Each company has a printable **Customer report**, **Evidence** with the homepage and inbox source, and an **Email draft**. Check the live site and recipient before approving. A public contact address does not establish consent.
 
 **Approve draft** records the saved recipient and text for manual use. Editing an approved message requires fresh approval. Copying it rechecks the approval and exclusions. **Dismiss** archives a business. **Suppress business** permanently reserves the business identity and hides the draft. Neither action reopens it on a future search.
