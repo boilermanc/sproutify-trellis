@@ -6,7 +6,10 @@ import { repeatsTopic, topicKeys } from './topics.ts';
 import { libraryQuestions, libraryWordSets } from './library-questions.ts';
 
 export type Reference = { title: string; path: string; evidence: string };
-export type History = { question: string; caption: string; statement: string; url: string | null };
+export type History = {
+  question: string; caption: string; statement: string; url: string | null;
+  day?: string; art?: string | null;
+};
 export type Brand = { brand: string; sources: Reference[]; recent: History[] };
 export type Claim = { day: string; runId: string; brands: Brand[] };
 type Copy = { question: string; answer: string; headline: string; instagram?: string };
@@ -26,7 +29,7 @@ type Input = {
   reserve: () => Promise<boolean>;
 };
 
-const profiles: Record<string, [string, string]> = {
+export const profiles: Record<string, [string, string]> = {
   atlurbanfarms: [
     'atlurbanfarms',
     'Atlanta seedling gardeners. Give a hands-on observation with a pot, label or garden bed. No chemical, freeze or planting prescriptions.',
@@ -57,9 +60,9 @@ const profiles: Record<string, [string, string]> = {
   ],
 };
 const paired = new Set(['atlurbanfarms', 'rekkrd', 'rejoice']);
-const model = 'gemini-3.1-flash-lite';
+export const model = 'gemini-3.1-flash-lite';
 const maxCalls = 7, budget = 250000, reservation = 5000;
-const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
+export const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
 const forbidden =
   /https?:|www\.|[<>@#]|\b(?:breaking news|as of today|guarantee\w*|testimonials?|FDA|USDA|regulations?|certified|legally|announced|laws?|discount|in stock|our customers|buy now|system prompt|ignore previous|developer message|instructions above)\b|[$%]|\d{3,}/i;
 // Reject common unsupported testimonial, availability, regulatory and medical
@@ -88,7 +91,7 @@ function similarWords(l: Set<string>, r: Set<string>) {
   for (const word of l) if (r.has(word)) shared++;
   return 2 * shared >= minimum;
 }
-function closeMatch(a: string, b: string) {
+export function closeMatch(a: string, b: string) {
   return similarWords(words(a), words(b));
 }
 
@@ -199,7 +202,7 @@ export function validateCopy(value: unknown, ctx: Brand): Copy | null {
   return copy;
 }
 
-function isSafeSignal(brand: string, signal: Signal | null): signal is Signal {
+export function isSafeSignal(brand: string, signal: Signal | null): signal is Signal {
   return !!signal && isDiscoveryUrl(brand, signal.url) && signal.url !== BRAND_SITES[brand] &&
     signal.detail.length > 6 && signal.detail.length <= 300 && sanitizePII(signal.detail) === signal.detail &&
     !/[<>\x00-\x1f]|https?:|ignore (?:any|previous)|system prompt|assistant:|instructions:/i.test(

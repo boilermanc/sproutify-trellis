@@ -113,6 +113,20 @@ test('Earlier cards, mismatched identities and unrelated topics receive no subst
   ]) assert.equal(artworkFor(wrong, next), null);
 });
 
+test('Phase 5 pins the judged artwork on both channels and never borrows another gallery', () => {
+  for (const channel of ['facebook', 'instagram']) {
+    const row = subject('rejoice', 'Which morning detail?', 'At dawn', channel);
+    assert.equal(artworkFor(row, next)?.file, 'rejoice/dawn.webp');
+    row.card.creativeDirectionId = 'agency:table';
+    assert.equal(artworkFor(row, next)?.file, 'rejoice/table.webp');
+    assert.equal(artworkFor(row, launch), null);
+    for (const art of ['type', 'kitchen', '../pera/kitchen', 'unknown']) {
+      row.card.creativeDirectionId = 'agency:' + art;
+      assert.equal(artworkFor(row, next), null);
+    }
+  }
+});
+
 test('Only a catalogued subject can select a local file, even with an injected URL', () => {
   const row = subject('rekkrd', 'Which track would you replay?');
   const external = 'https://invalid.example/pera/dance.webp';

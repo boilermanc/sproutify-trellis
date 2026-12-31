@@ -9,9 +9,9 @@ The Hub uses the date in `America/New_York` and runs without an open browser. Ea
 | Daily run | What happens |
 |---|---|
 | **10:30 UTC** (5:30 a.m. EST or 6:30 a.m. EDT) | **Discovery** starts inactive. After administrator activation, the worker checks public sources and prepares drafts from each brand's reviewed evidence. |
-| **11:00 UTC** (6 a.m. EST or 7 a.m. EDT) | The **library** supplies a reviewed topic for each eligible brand still missing drafts. It also runs when discovery is inactive. |
+| **11:00 UTC** (6 a.m. EST or 7 a.m. EDT) | The **library** can fill missing topics on days without a Phase 5 daily run. Once the agency has started it leaves all editorial holds and failures intact. |
 
-Discovery can make one billable Gemini 3.1 Flash-Lite request per eligible brand, up to seven per day. The [worker](../supabase/functions/autopilot-discovery/writer.ts) applies a **$0.25 daily estimate ceiling**. Before generation the Hub reserves $0.005 per eligible call, up to $0.035 at the current seven-brand limit. Missing usage reports leave the reservation in place. Provider billing determines actual charges. The worker never retries a billable request. Review actions and library preparation make no model calls.
+Phase 5 uses Gemini 3.1 Flash-Lite for up to six text requests per eligible brand, **42 calls and $0.25 estimated cost per New York day** across Autopilot. The [worker](../supabase/functions/autopilot-discovery/agency-worker.ts) limits each request to 11 KiB and 1,450 output tokens. The Hub reserves $0.0058 per call in advance, at most $0.2436. Each step requires a one-use authorization. Missing receipts keep their full reservation. Provider billing determines actual charges. There are no paid retries. Review and library preparation make no model calls.
 
 | Brands | Drafts per brand | Daily total |
 |---|---|---|
@@ -20,9 +20,15 @@ Discovery can make one billable Gemini 3.1 Flash-Lite request per eligible brand
 
 With all seven brands active, a full day normally has **10 channel drafts**. If library drafts already exist when discovery runs, both sets remain reviewable, up to **20 drafts**. Earlier decisions stay attached to their original drafts. The initial library alone covers 21 full days with 147 topics and 210 drafts. Pera uses the `pera` branch for [hellopera.com](https://hellopera.com/). Pera Home is excluded. Check notices when a brand is inactive or usable material runs out.
 
-### Writing and repeat checks
+### Phase 5 editorial review
 
-The [voice guide](../supabase/functions/autopilot-discovery/voice.ts) sets the audience, tone, concrete details and channel treatment for each brand. One request asks for two different ideas within the same token limit. Only the first acceptable idea can enter review. The Facebook and Instagram adaptations for a paired brand deliberately share one subject and one 1080 × 1350 graphic.
+The [creative team](../supabase/functions/autopilot-discovery/agency.ts) uses separate prompts for five evidence-based pitches, a ballot on audience fit, brand and originality, three executions of the chosen idea, a second ballot on hook, voice and value, art direction, and final editing. Each ballot rates three dimensions in one request. A candidate needs a rounded mean of 85 and at least 65 on every dimension. Unsupported facts, repeats, a mismatched visual or a failed final check can still veto a winner. Scores express editorial preferences, never approval to publish.
+
+Open **Why this post?** for pitches, draft openings, ratings and the editor's reason. Each brand sees only its own evidence, a seven-day list of earlier lessons including today's existing drafts, and older headlines from the last month. Local checks also compare recent copy and the reserved library. The database checks normalized questions, headlines and captions against all saved drafts. Comparison winners enter future topic memory only. An editorial hold explains why a brand has no draft. It cannot be released by marking another draft reviewed.
+
+The art director chooses one [approved image description](../supabase/functions/autopilot-discovery/catalogue.ts) or an intentional type card. The editor checks the description and the browser verifies the asset bytes. Check the finished image visually. Paired Facebook and Instagram drafts share one 1080 × 1350 graphic.
+
+On December 31, 2026 **Compare drafts** shows the morning originals and a read-only second pass together. Its five calls per brand combine the creative and art decisions, leaving a separate final edit. The existing seven calls plus up to 35 additional calls fit the same daily limits. These alternatives have no review, upload, scheduling or delivery path. Original decisions stay on the daily screen.
 
 ### Phase 3 artwork
 
@@ -35,7 +41,7 @@ The [first collection](../services/autopilot/artwork.ts) applies to the December
 
 Use only cleared public artwork. Keep the files under `public/autopilot/<brand>/`, check their centered 1080 × 912 crops and pin SHA-256 values in [imageDigests.ts](../services/autopilot/imageDigests.ts). The browser checks same-origin WebP bytes before drawing. It never takes an image URL from a model or source page. Preserve existing assets and rules. Add new collections with a future effective review date and update the date, brand, layout and integrity tests. To recover from a bad release, redeploy the preceding frontend build. No database or worker rollback is required.
 
-The [writer](../supabase/functions/autopilot-discovery/writer.ts) checks both options and the brand’s editorial alternatives against recent questions, answers, captions and headlines, including drafts on hold. It also reserves the library questions for the later daily run. All 90 days of available history participate in local checks even when the prompt contains only a shorter list. Word overlap and [brand-specific subject cues](../supabase/functions/autopilot-discovery/topics.ts) catch common paraphrases. They cannot recognize every possible rewording. The database still rejects exact duplicates from older runs. When no acceptable option remains, the library can fill a gap with an unused complete topic.
+The [copy checks](../supabase/functions/autopilot-discovery/writer.ts) compare each execution with 90 days of recent questions, captions and headlines, including reviewed and held drafts. Word overlap and [brand-specific subject cues](../supabase/functions/autopilot-discovery/topics.ts) catch common paraphrases. They cannot recognize every possible rewording.
 
 When changing the library seed, run `node --experimental-strip-types scripts/autopilot/library-questions.ts`, then `npm run test:autopilot`. The parity test verifies that the worker’s questions and word sets match the approved seed. The worker compares each field against the library and other brands’ editorial alternatives locally. Only the current brand’s material goes into the prompt. Include the generated list, topic checks and voice guide when deploying the worker. For a writing-only rollback, restore the previous verified function bundle. Keep the existing database, approvals, daily limit and timer intact.
 
@@ -46,8 +52,8 @@ Every topic includes a reference to a specific version of the brand's own materi
 The **Discovery** filter includes three kinds of draft.
 
 - **Fresh draft** uses public context. Follow the linked source and check the evidence. **Checked** shows when the worker checked that source in Eastern time. Verify publication dates and time-sensitive claims independently, especially for Morning Brief.
-- **Brand evidence only** uses a model draft based on the reviewed brand material when no usable public update was available.
-- **Editorial fallback** uses a [reviewed alternative](../supabase/functions/autopilot-discovery/backup.ts) when the model was unavailable or its copy failed checks.
+- **Brand evidence only** uses reviewed brand material without relying on a public update.
+- **Editorial fallback** on earlier runs used a [reviewed alternative](../supabase/functions/autopilot-discovery/backup.ts) when copy failed checks. Phase 5 holds the brand instead.
 
 The last two show a **Brand website** link for reference. Neither claims a new website observation. **Library** identifies a draft from the original topic pack. Hold a draft if the evidence falls short.
 
@@ -59,6 +65,15 @@ The last two show a **Brand website** link for reference. Neither claims a new w
 4. **Pause preparation** stops both runs globally and invalidates unfinished discovery results. Calls already sent can still incur charges. Existing drafts remain reviewable. **Resume preparation** permits the next enabled runs. It leaves an inactive discovery timer inactive. To fill gaps immediately, select **Prepare today** after resuming.
 
 ## Release and recovery
+
+### Upgrade an existing discovery deployment to Phase 5
+
+1. Confirm the Hub binding, seven active brands, no unexpired discovery requests, delivery disabled, and zero scheduled Autopilot jobs. Record the day's original review count, revisions and usage. Keep a verified prior worker bundle and UI revision. Release between scheduled runs.
+2. Apply only the reviewed `autopilot_agency` migration. It reuses the discovery timer, adds a private ledger and protects the new RPCs. Deploy the complete `autopilot-discovery` directory and its shared trend-radar module with the existing nonce-authenticated gateway configuration. Check the exact worker files, migration grants and UI build. The UI handles a missing editorial snapshot without replacing the daily review. Do not change the delivery timer.
+3. For the authorized December 31 comparison only, invoke `SELECT private.autopilot_compare()` once after verifying the earlier run and inactive delivery timer. Inspect status, calls, estimated micros, holds and counts in `private.autopilot_agency_runs` and open **Compare drafts**. Verify that the original rows are unchanged. Never log nonces, model requests, authorization headers or credentials.
+4. For subsequent daily runs check `private.autopilot_agency_runs` and **Daily review**. The timer's HTTP acknowledgement does not prove completion. An expired authorization is spent. Never replay a request or clear the ledger. If a release fails, pause preparation before restoring the last compatible UI. Preserve both ledgers and decisions. Correct the worker and migration together in a forward release. Do not reactivate an older scheduler on an already reserved date.
+
+For offline testing, run `npm run dev:autopilot` and use `/?view=autopilot&agency=comparison` or `/?view=autopilot&agency=daily&hold=1`. Both are synthetic.
 
 ### Verify offline
 
@@ -96,7 +111,7 @@ Before exhaustion, review new questions, evidence, captions and cards against th
 
 1. Select **Today → Pause preparation**, then **Refresh** and confirm the paused state. If the UI is unavailable, use the same authenticated owner/admin session through the Hub review RPC with action `pause` and empty data. Verify `paused: true` with `snapshot`. If that cannot be confirmed, stop the release and obtain authorization for a database operator to suspend just the two named Autopilot timers.
 2. A discovery request has five minutes to be claimed. Once claimed, the worker has five minutes to finish. If a run failed or expired, keep its record. Never replay a request, clear the daily limit or assume a missing usage report means no charge. Check the library run for missing brands.
-3. For a discovery-only failure, an authorized administrator can disable the discovery timer and confirm it is inactive before resuming library preparation. **Prepare today** can fill remaining gaps. Keep a UI that understands fresh evidence and both draft origins. The original library-only client rejects mixed days.
+3. For a discovery-only failure, an authorized administrator can disable the discovery timer and confirm it is inactive before resuming library preparation on a future day. **Prepare today** cannot fill gaps on a day claimed by Phase 5. Keep a UI that understands fresh evidence and both draft origins.
 4. Preserve the private source pack, run records, drafts, decisions, audit history and access controls. Correct the issue in a reviewed forward change and repeat the offline checks. Verify the Hub, both schedules, pause state and prior decisions before any authorized reactivation.
 
 ## Local simulator only

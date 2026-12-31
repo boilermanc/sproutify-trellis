@@ -36,12 +36,12 @@ function runtime(accept) {
   const env = (name) => ({ SUPABASE_URL: hub, SUPABASE_SERVICE_ROLE_KEY: 'stub-service' }[name]);
   const fetchFn = async (path, init) => {
     calls.push({ path, init });
-    if (path.endsWith('discovery_claim')) {
-      return accept ? Response.json(claim) : new Response(null, { status: 403 });
+    if (path.endsWith('agency_claim')) {
+      return accept ? Response.json({ ...claim, mode: 'daily', steps: 6 }) : new Response(null, { status: 403 });
     }
-    if (path.endsWith('discovery_reserve')) return Response.json(true);
+    if (path.endsWith('agency_reserve') || path.endsWith('agency_step')) return Response.json(true);
     if (path.includes('tenant_secrets?')) return Response.json([{ gemini_api_key: 'stub-model' }]);
-    if (path.endsWith('discovery_finish')) return Response.json({});
+    if (path.endsWith('agency_finish')) return Response.json({});
     return new Response(null, { status: 503 });
   };
   return { calls, tasks, fetchFn, env, waitUntil: (t) => tasks.push(t) };
@@ -91,13 +91,14 @@ test('only the database can grant work and a replay receives the same opaque res
       assert.doesNotMatch(path, /publish|social_posts|schedule|oauth/);
     }
     const last = rt.calls.at(-1);
-    assert.match(last.path, /discovery_finish$/);
+    assert.match(last.path, /agency_finish$/);
     const receipt = JSON.parse(last.init.body);
     assert.equal(receipt.p_run_id, claim.runId);
-    assert.equal(receipt.p_topics.length, 7);
-    assert.equal(receipt.p_usage.estimatedMicros, 35000);
+    assert.equal(receipt.p_topics.length, 0);
+    assert.equal(receipt.p_usage.estimatedMicros, 40600);
     assert.equal(receipt.p_usage.calls, 7);
-    assert.ok(receipt.p_topics.every((t) => t.source.evidence.includes('Editorial fallback')));
+    assert.equal(receipt.p_issues.length, 7);
+    assert.ok(receipt.p_issues.every(slug => receipt.p_traces[slug].hold.includes('503')));
   }
 });
 

@@ -7,6 +7,7 @@ import TRELLIS_FACEBOOK_PUBLISHING_SQL from './supabase/migrations/2026123016251
 import AUTOPILOT_REVIEW_SQL from './supabase/migrations/20261230194540_autopilot_daily_review.sql?raw';
 import AUTOPILOT_DISCOVERY_SQL from './supabase/migrations/20261230201309_autopilot_discovery.sql?raw';
 import AUTOPILOT_BATCH_SQL from './supabase/migrations/20261230223434_autopilot_batches.sql?raw';
+import AUTOPILOT_AGENCY_SQL from './supabase/migrations/20261231140004_autopilot_agency.sql?raw';
 import TRELLIS_REJOICE_SQL from './supabase/migrations/20261231001609_trellis_rejoice.sql?raw';
 import { deferLegacyMetaCheck } from './services/metaSchema';
 import HARDEN_SOCIAL_CREDENTIALS_SQL from './supabase/migrations/20261229140438_harden_social_credentials.sql?raw';
@@ -3132,6 +3133,7 @@ ${AUTOPILOT_DISCOVERY_SQL}
 
 ${AUTOPILOT_BATCH_SQL}
 ${TRELLIS_REJOICE_SQL}
+${AUTOPILOT_AGENCY_SQL}
 ${SWEETWATER_CONTACT_SQL_SCHEMA}
 ${SWEETWATER_CHECKLIST_SQL_SCHEMA}
 ${SWEETWATER_NIGHTLY_SQL}
