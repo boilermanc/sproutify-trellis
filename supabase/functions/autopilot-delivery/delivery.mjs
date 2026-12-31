@@ -15,8 +15,10 @@ const fbPermissions = ['pages_manage_posts', 'pages_read_engagement', 'pages_sho
 // Legacy and single-Page grants have disjoint sources. A legacy grant cannot
 // fill in for a missing dedicated Page grant or another brand's Instagram.
 const pages = new Map([
-  ['atlurbanfarms', { pageId: '613693648665942', instagram: '17841409884536455', appId: '4336246873255158' }],
-  ['rekkrd', { pageId: '1058684254005354', instagram: '17841437293597946', appId: '1042307554921137' }],
+  ['atlurbanfarms', { pageId: '613693648665942', instagram: '17841409884536455', appId: '4336246873255158', legacyFacebook: true }],
+  ['rekkrd', { pageId: '1058684254005354', instagram: '17841437293597946', appId: '1042307554921137', legacyFacebook: true }],
+  // Only Instagram uses the older Rejoice app. Facebook must match the
+  // separate, approved Trellis Rejoice route even if a legacy grant exists.
   ['rejoice', { pageId: '887035347819963', instagram: '17841478187689724', appId: '2339658906483600' }],
   ['frontageiq', { pageId: '1616428924879090' }],
   ['247-morning-brief', { pageId: '1518246971375845' }],
@@ -45,7 +47,7 @@ function validateTarget(row) {
   const route = pages.get(row.brand);
   const instagram = row.channel === 'instagram';
   check(route && (instagram || row.channel === 'facebook') && route.pageId === row.pageId);
-  check(row.legacy === Boolean(route.instagram) && (!instagram || route.instagram) &&
+  check(row.legacy === (instagram || route.legacyFacebook === true) && (!instagram || route.instagram) &&
     row.accountId === (instagram ? route.instagram : route.pageId));
   const dedicated = facebookRoute(row.pageId);
   check(row.legacy ? route.appId === row.appId : dedicated?.requiresApproval && dedicated.appId === row.appId);

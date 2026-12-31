@@ -9,26 +9,19 @@ import {
 } from 'lucide-react';
 import { Branch, SocialPlatform, SocialConnectionStatus, BranchSocialAccountsMap } from '../types';
 import { saveAppCredentials, openSocialOAuthPopup, checkConnections, disconnectPlatform, testConnection, canCheckMetaIdentity } from '../services/socialService';
-import MetaConnectionSetup, { rejoicePageId } from '../components/MetaConnectionSetup';
+import MetaConnectionSetup from '../components/MetaConnectionSetup';
+import { rejoiceInstagramId, trellisSetupPage } from '../services/metaConnectionService';
 
 // ——— Types ————————————————————————————————————————————————
 type Platform = 'instagram' | 'x' | 'linkedin' | 'facebook' | 'tiktok' | 'youtube';
 const isMeta = (platform: Platform): platform is 'facebook' | 'instagram' =>
   platform === 'facebook' || platform === 'instagram';
 
-// Visibility only. The server must independently approve the branch, app and
-// exact numeric identities. Pera Home and Sweetwater Urban Farms are separate.
-const managedMetaPages = new Map([
-  ['frontageiq', 'Frontage IQ'], ['247-morning-brief', '24/7 Morning Brief'],
-  ['sweetwater-technology', 'Sweetwater Technology'], ['pera', 'Pera'],
-]);
-
-export function RejoiceIdentityCheck({ allowed, branch, platform, rows, onReconnect }: {
+export function RejoiceIdentityCheck({ allowed, branch, platform, rows }: {
   allowed: boolean;
   branch: Pick<Branch, 'id' | 'slug' | 'is_active'>;
   platform: 'facebook' | 'instagram';
   rows: SocialConnectionStatus[];
-  onReconnect?: () => void;
 }) {
   const [status, setStatus] = useState<'idle' | 'checking' | 'verified' | 'direct' | 'failed'>('idle');
   const [guidance, setGuidance] = useState('');
@@ -37,8 +30,9 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows, onReconn
       rows.length !== 1 || row.platform !== platform || !row.is_connected ||
       !row.credential_id || row.branch_social_account_id || !/^[1-9]\d{0,29}$/.test(row.platform_user_id ?? '')) return null;
 
+  const expected = platform === 'facebook' ? trellisSetupPage('rejoice', platform)?.pageId : rejoiceInstagramId;
+  if (row.platform_user_id !== expected) return null;
   const label = platform === 'facebook' ? 'Facebook Page' : 'Instagram account';
-  const reconnectable = platform === 'facebook' && row.platform_user_id === rejoicePageId && !!onReconnect;
   const check = async () => {
     if (status === 'checking') return;
     setStatus('checking');
@@ -61,17 +55,13 @@ export function RejoiceIdentityCheck({ allowed, branch, platform, rows, onReconn
           {status === 'checking' ? <Loader2 aria-hidden size={16} className="animate-spin" /> : <ShieldCheck aria-hidden size={16} />}
           {status === 'checking' ? 'Checking…' : 'Check identity'}
         </button>
-        {reconnectable && <button type="button" onClick={onReconnect} disabled={status === 'checking'}
-          className="min-h-11 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60">
-          Reconnect Facebook
-        </button>}
       </div>
-      {reconnectable && <p className="text-xs text-slate-600">
-        Check identity tests the renewed read-only login when available. Trellis keeps its saved publishing and Instagram credentials.
+      {platform === 'facebook' && <p className="text-xs text-slate-600">
+        Check identity tests read access only. Choose Review setup to check the dedicated Facebook login and publishing permission.
       </p>}
       <p role="status" className={`text-xs font-medium ${status === 'failed' ? 'text-red-700' : status === 'verified' || status === 'direct' ? 'text-emerald-800' : 'text-slate-600'}`}>
         {status === 'verified' ? `Rejoice ${label} verified. Publishing access is untested.`
-          : status === 'direct' ? 'Rejoice Facebook read access verified by Page ID. Publishing is untested.'
+          : status === 'direct' ? 'Legacy Facebook read access verified by Page ID. Publishing is untested.'
           : status === 'failed' ? (guidance || `Could not verify the Rejoice ${label}.`)
           : status === 'checking' ? `Checking the saved ${label} with Meta…` : 'Read-only check of the saved account. No posts or permission changes.'}
       </p>
@@ -731,7 +721,6 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
   const [allConnections, setAllConnections] = useState<Record<string, SocialConnectionStatus[]>>({});
   const [loadingConnections, setLoadingConnections] = useState(false);
   const [metaCheckAllowed, setMetaCheckAllowed] = useState(false);
-  const [rejoiceBranchId, setRejoiceBranchId] = useState<string | null>(null);
   const [disconnectingKey, setDisconnectingKey] = useState<string | null>(null);
   const [testState, setTestState] = useState<Record<string, { loading?: boolean; ok?: boolean; username?: string; error?: string }>>({});
 
@@ -924,17 +913,6 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
 
   // ——— Management View (landing dashboard) ————————————————————————
   if (mode === 'manage') {
-    // Only the dedicated legacy account action can open this view. Rejoice
-    // stays outside the generic Page administrator and platform pickers.
-    if (rejoiceBranchId) {
-      const branch = activeBranches.find(b => b.id === rejoiceBranchId && b.slug === 'rejoice');
-      const close = () => setRejoiceBranchId(null);
-      if (!branch || !metaCheckAllowed) {
-        return <button type="button" onClick={close}>Account unavailable. Back to connections</button>;
-      }
-      return <MetaConnectionSetup branch={branch} platform="facebook" reconnectRejoice
-        onBack={close} onComplete={close} />;
-    }
     const PLATFORM_ORDER: Platform[] = ['instagram', 'facebook', 'x', 'linkedin', 'tiktok', 'youtube'];
     const statusMeta = {
       active: { label: 'Connected', cls: 'bg-emerald-100 text-emerald-700' },
@@ -1001,7 +979,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                       const Icon = cfg.icon;
                       if (isMeta(p)) {
                         const legacy = conns.filter(c => c.platform === p);
-                        const pageName = managedMetaPages.get(b.slug);
+                        const page = trellisSetupPage(b.slug, p);
                         return (
                           <div key={`${p}:${legacy[0]?.credential_id}:${legacy[0]?.platform_user_id}`} className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-slate-50 p-3">
                             <div className={`rounded-lg border border-slate-200 bg-white p-2 ${cfg.color}`}><Icon size={16} /></div>
@@ -1011,13 +989,13 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
                                 Legacy · {row.is_connected ? 'active on file' : 'inactive'}
                                 {row.platform_username && ' · ' + row.platform_username}
                               </p>)}
-                              <p className="text-xs text-slate-600">{pageName ? `Managed Page · ${pageName}`
-                                : b.slug === 'rejoice' && p === 'facebook' ? 'Read-only Facebook identity' : 'Outside current identity setup'}</p>
+                              <p className="text-xs text-slate-600">{page ? `Managed Page · ${page.pageName}`
+                                : b.slug === 'rejoice' ? 'Instagram stays separate from Facebook setup.' : 'Outside current identity setup'}</p>
+                              {page?.slug === 'rejoice' && <p className="text-xs font-semibold text-slate-700">Dedicated sign-in · {page.appLabel}</p>}
                             </div>
                             {!loadingConnections &&
-                              <RejoiceIdentityCheck allowed={metaCheckAllowed} branch={b} platform={p} rows={legacy}
-                                onReconnect={() => setRejoiceBranchId(b.id)} />}
-                            {pageName && <button type="button" onClick={() => setupConnection(b.id, p)}
+                              <RejoiceIdentityCheck allowed={metaCheckAllowed} branch={b} platform={p} rows={legacy} />}
+                            {page && <button type="button" onClick={() => setupConnection(b.id, p)}
                               aria-label={`${b.name} · ${cfg.name} identity setup`}
                               className="min-h-11 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white hover:bg-emerald-700">
                               Review setup
@@ -1227,8 +1205,9 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-2xl mx-auto">
           {(Object.values(configs) as PlatformConfig[]).map((cfg) => {
             const Icon = cfg.icon;
-            const meta = isMeta(cfg.id);
-            const unavailable = meta && !managedMetaPages.has(selectedBranch?.slug || '');
+            const platform = cfg.id;
+            const meta = isMeta(platform);
+            const unavailable = meta && !trellisSetupPage(selectedBranch?.slug || '', platform);
             return (
               <button
                 key={cfg.id}
@@ -1260,7 +1239,7 @@ const PlatformSetupWizard: React.FC<PlatformSetupWizardProps> = ({
 
   // ——— Wizard Flow ————————————————————————————————————————
   if (isMeta(selectedPlatform)) {
-    if (!selectedBranch || !managedMetaPages.has(selectedBranch.slug)) {
+    if (!selectedBranch || !trellisSetupPage(selectedBranch.slug, selectedPlatform)) {
       return <button type="button" onClick={backToManage}>Brand unavailable. Back to connections</button>;
     }
     return <MetaConnectionSetup branch={selectedBranch} platform={selectedPlatform}

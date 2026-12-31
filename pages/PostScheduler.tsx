@@ -12,6 +12,7 @@ import {
 } from '../services/scheduledPostService';
 import { TIKTOK_PUBLISHING_DISABLED } from '../services/socialService';
 import { trellisPages } from '../services/metaConnectionService';
+import { allowsManualFacebook } from '../services/facebookPostService';
 import FacebookPostReview from '../components/FacebookPostReview';
 import { fetchLatestInsights, getDisplayInsights, PostInsightSnapshot } from '../services/socialInsightsService';
 
@@ -150,7 +151,9 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
   // ── Branch selection ──
   const branchOptions = branchContext?.allBranches ?? [];
   const selectedBranch = branchOptions.find(b => b.slug === selectedBranchSlug) || null;
-  const manualPage = trellisPages.find(p => p.slug === selectedBranch?.slug);
+  const managedPage = trellisPages.find(p => p.slug === selectedBranch?.slug);
+  const batchOnly = managedPage && !allowsManualFacebook(managedPage);
+  const batchNotice = 'Review Facebook posts for this Page in Autopilot. Each batch requires approval.';
 
   // Resolve the header-selected branch for queue labels.
   const brandNameBySlug = useMemo(() => {
@@ -295,8 +298,8 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
 
   const handleSave = async () => {
     if (!selectedBranch) { addToast?.('Choose a brand first.', 'error'); return; }
-    if (manualPage && rows.some(r => r.platform === 'facebook')) {
-      addToast?.('Use the Facebook review panel for this Page.', 'error');
+    if (managedPage && rows.some(r => r.platform === 'facebook')) {
+      addToast?.(batchOnly ? batchNotice : 'Use the Facebook review panel for this Page.', 'error');
       return;
     }
     if (rows.length === 0) { addToast?.('Add some images first.', 'error'); return; }
@@ -487,8 +490,8 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
         </button>
       </div>
 
-      {selectedBranch && manualPage && <React.Fragment key={selectedBranch.id}>
-        <FacebookPostReview branchId={selectedBranch.id} page={manualPage}
+      {selectedBranch && managedPage && !batchOnly && <React.Fragment key={selectedBranch.id}>
+        <FacebookPostReview branchId={selectedBranch.id} page={managedPage}
           onPublished={() => void loadQueue()} addToast={addToast} />
       </React.Fragment>}
 
@@ -496,7 +499,8 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
       <div className="flex items-start gap-2 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
         <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
         <p className="text-xs text-slate-500">
-          {manualPage ? 'Facebook posts for this Page require individual review above. The queue below handles other supported channels.'
+          {batchOnly ? batchNotice
+            : managedPage ? 'Facebook posts for this Page require individual review above. The queue below handles other supported channels.'
             : 'The publishing worker checks for due posts roughly every 10 minutes. Scheduled times are approximate.'}
         </p>
       </div>
@@ -648,7 +652,7 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                         className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
                       >
                         <option value="instagram">Instagram</option>
-                        {!manualPage && <option value="facebook">Facebook</option>}
+                        {!managedPage && <option value="facebook">Facebook</option>}
                         <option value="tiktok" disabled>TikTok (publishing disabled)</option>
                       </select>
                       <input
@@ -777,7 +781,8 @@ const PostScheduler: React.FC<PostSchedulerProps> = ({ selectedBranchSlug, branc
                     const PlatformIcon = platformMeta.icon;
                     const ChipIcon = chip.icon;
                     const isEditing = editingId === post.id;
-                    const blockedReason = post.platform === 'tiktok' ? TIKTOK_PUBLISHING_DISABLED : editBlockedReason(post.status);
+                    const blockedReason = post.platform === 'tiktok' ? TIKTOK_PUBLISHING_DISABLED
+                      : post.platform === 'facebook' && batchOnly ? batchNotice : editBlockedReason(post.status);
                     const editIsPast = isEditing && editDraft ? isLocalValueInPast(editDraft.scheduledFor) : false;
                     return (
                       <div key={post.id} className="border border-slate-100 rounded-xl p-2.5 space-y-2">

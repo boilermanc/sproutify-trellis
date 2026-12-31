@@ -10,6 +10,13 @@ const reviewSchema = z.strictObject({
 });
 export type FacebookReview = z.infer<typeof reviewSchema>;
 
+// Trellis Rejoice is approved for Autopilot batches only. The server
+// independently rejects manual review and send requests for this Page.
+export function allowsManualFacebook(page: FacebookPage) {
+  return trellisPages.some(row => row.manualPost && row.slug === page.slug &&
+    row.pageId === page.pageId && row.appId === page.appId);
+}
+
 export async function uploadFacebookPhoto(page: { slug: string }, file: File) {
   if (!/^[a-z0-9-]{1,64}$/.test(page.slug)) throw new Error('Invalid brand');
   const { supabase } = await import('../lib/supabase');
@@ -26,6 +33,7 @@ export async function uploadFacebookPhoto(page: { slug: string }, file: File) {
 }
 
 export async function facebookDestination(branchId: string, page: FacebookPage): Promise<PostDestination | null> {
+  if (!allowsManualFacebook(page)) return null;
   const { bindings } = await fetchFacebookPublishingOptions(branchId, page.slug);
   const [b] = bindings;
   if (bindings.length !== 1 || !activeIdentity(b) || b.pageId !== page.pageId ||
@@ -49,6 +57,7 @@ export function checkFacebookReceipt(result: unknown, pageId: string): string {
 }
 
 async function invoke(target: PostDestination, draft: FacebookDraft, review?: FacebookReview) {
+  if (!allowsManualFacebook(target.page)) throw new Error('Manual publishing is unavailable for this Page.');
   const { supabase } = await import('../lib/supabase');
   const { data, error } = await supabase.functions.invoke('social-oauth', { body: {
     action: review ? 'sendFacebookPost' : 'prepareFacebookPost',

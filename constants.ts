@@ -7,6 +7,8 @@ import TRELLIS_FACEBOOK_PUBLISHING_SQL from './supabase/migrations/2026123016251
 import AUTOPILOT_REVIEW_SQL from './supabase/migrations/20261230194540_autopilot_daily_review.sql?raw';
 import AUTOPILOT_DISCOVERY_SQL from './supabase/migrations/20261230201309_autopilot_discovery.sql?raw';
 import AUTOPILOT_BATCH_SQL from './supabase/migrations/20261230223434_autopilot_batches.sql?raw';
+import TRELLIS_REJOICE_SQL from './supabase/migrations/20261230235000_trellis_rejoice.sql?raw';
+import { deferLegacyMetaCheck } from './services/metaSchema';
 import HARDEN_SOCIAL_CREDENTIALS_SQL from './supabase/migrations/20261229140438_harden_social_credentials.sql?raw';
 import SWEETWATER_TRACE_SQL_SCHEMA from './supabase/migrations/20261119165427_sweetwater_trace_clients.sql?raw';
 import NEWSLETTER_SCHEDULER_AUTH_SQL_SCHEMA from './supabase/migrations/20261116151934_newsletter_scheduler_authorization.sql?raw';
@@ -3120,14 +3122,15 @@ ${HARDEN_SOCIAL_CREDENTIALS_SQL}
 ${META_OAUTH_SQL}
 ${META_ADMIN_SQL}
 ${REJOICE_RECONNECT_SQL}
-${TRELLIS_META_APP_SQL}
-${TRELLIS_SWEETWATER_PERA_SQL}
+${deferLegacyMetaCheck(TRELLIS_META_APP_SQL)}
+${deferLegacyMetaCheck(TRELLIS_SWEETWATER_PERA_SQL)}
 ${TRELLIS_FACEBOOK_PUBLISHING_SQL}
 ${AUTOPILOT_REVIEW_SQL}
 
 ${AUTOPILOT_DISCOVERY_SQL}
 
 ${AUTOPILOT_BATCH_SQL}
+${TRELLIS_REJOICE_SQL}
 ${SWEETWATER_CONTACT_SQL_SCHEMA}
 ${SWEETWATER_CHECKLIST_SQL_SCHEMA}
 ${TIKTOK_METRICS_SQL_SCHEMA}

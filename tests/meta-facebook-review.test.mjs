@@ -2,8 +2,28 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { verifiedFacebookPhoto } from '../supabase/functions/social-oauth/facebook-post.mjs';
-import { checkFacebookReceipt, checkFacebookReview } from '../services/facebookPostService.ts';
+import {
+  allowsManualFacebook, checkFacebookReceipt, checkFacebookReview, facebookDestination,
+  prepareFacebookPost, sendFacebookPost,
+} from '../services/facebookPostService.ts';
 import { trellisPages } from '../services/metaConnectionService.ts';
+
+test('Rejoice has a dedicated login but no manual review or send path', async t => {
+  t.mock.method(globalThis, 'fetch', () => assert.fail('Unexpected network request'));
+  const rejoice = trellisPages.find(page => page.slug === 'rejoice');
+  assert.ok(rejoice);
+  const manual = trellisPages.filter(allowsManualFacebook);
+  assert.deepEqual(manual.map(page => page.slug), ['frontageiq', '247-morning-brief', 'sweetwater-technology', 'pera']);
+  const draft = { caption: 'Example', imageUrl: null };
+  for (const page of [rejoice, { ...rejoice, slug: 'pera' }, { ...manual[0], pageId: rejoice.pageId }]) {
+    const target = { page, branchId: crypto.randomUUID(), bindingId: crypto.randomUUID() };
+    const review = { ...draft, success: true, pageId: page.pageId, pageName: page.pageName, appId: page.appId,
+      reviewId: crypto.randomUUID(), expiresAt: new Date(Date.now() + 600000).toISOString() };
+    assert.equal(await facebookDestination(target.branchId, page), null);
+    await assert.rejects(prepareFacebookPost(target, draft), /Manual publishing is unavailable/);
+    await assert.rejects(sendFacebookPost(target, review), /Manual publishing is unavailable/);
+  }
+});
 
 test('public storage cannot change the reviewed photo or trigger arbitrary fetches', async () => {
   const photo = new Uint8Array([82,73,70,70,10,32,16,7,87,69,66,80]);

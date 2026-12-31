@@ -162,16 +162,13 @@ export async function handleMetaRequest(req, {
     if (target?.pending === true) return json({ success: false, pending: true }, 409);
     let saving = false;
     try {
-      // Claim checks the source revision. Each Trellis destination also
-      // requires a current approval. Only Rejoice renews its own legacy Page.
+      // Claim checks the source revision. Recheck the current business
+      // approval before exchanging any code, including read-only logins.
       if (!matchesRoute(target) || target.instagramId !== null || (target.publishing ?? false) !== publishing ||
-        (publishing && !facebookRoute(target.pageId).requiresApproval)) throw new Error('META_PAGE_MISMATCH');
-      let businessVerified = false;
-      if (facebookRoute(target.pageId).requiresApproval !== false) {
-        const approval = await adminStep('adminStatus', context);
-        businessVerified = trellisStatus(approval) && approval.state === 'approved' && approval.pageId === target.pageId;
-        if (!businessVerified) throw new Error('META_PAGE_MISMATCH');
-      }
+        facebookRoute(target.pageId).requiresApproval !== true) throw new Error('META_PAGE_MISMATCH');
+      const approval = await adminStep('adminStatus', context);
+      const businessVerified = trellisStatus(approval) && approval.state === 'approved' && approval.pageId === target.pageId;
+      if (!businessVerified) throw new Error('META_PAGE_MISMATCH');
       const grant = await verify({ ...target, redirectUri, platform, scopes, version, businessVerified });
       if (grant?.pageId !== target.pageId || grant.pageName !== target.pageName ||
         grant.instagramId !== target.instagramId || !grant.pageToken || !(Date.parse(grant.expiresAt) > Date.now()) ||

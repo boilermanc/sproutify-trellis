@@ -144,6 +144,16 @@ test('invalid callers, content, targets, external media, overrides and missing c
   assert.deepEqual(f.photos, []);
 });
 
+test('Trellis Rejoice approval cannot activate the separate manual posting endpoint', async () => {
+  const route = { pageId: '887035347819963', pageName: 'Rejoice, the app', appId: '981570941560809' };
+  const f = fixture({ claim: { ...route, pageToken: privateMarker } });
+  for (const input of [prepare, post]) {
+    await expectReply(await f.run({ ...input, pageId: route.pageId, imageUrl: image.replace('frontageiq', 'rejoice') }),
+      409, reviewRequired);
+  }
+  assert.deepEqual([f.requests, f.calls, f.photos], [[], [], []]);
+});
+
 test('exact text and photo payloads send once and return only the durable Page post receipt', async () => {
   for (const imageUrl of [null, image]) {
     const receipt = imageUrl ? { id: '456', post_id: postId } : { id: postId };

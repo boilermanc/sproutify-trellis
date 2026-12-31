@@ -42,10 +42,12 @@ export async function handleFacebookPost(input, actor, { dispatch, publishPaused
   const preparing = action === 'prepareFacebookPost';
   const keys = ['action','branchId','platform','bindingId','pageId','caption','imageUrl',
     ...(preparing ? [] : ['reviewId','confirmed'])];
-  if (platform !== 'facebook' || route?.requiresApproval !== true ||
+  // A dedicated login alone does not enable the manual Post Scheduler.
+  if (platform !== 'facebook' || route?.requiresApproval !== true || route.manualPost !== true ||
       !['owner','admin'].includes(actor?.role) || !uuid(actor.actorId) || !uuid(actor.sessionId) ||
       !uuid(branchId) || !uuid(bindingId) || Object.keys(input).some(k => !keys.includes(k)) ||
       typeof caption !== 'string' || !caption || caption.length > 5000 || caption.trim() !== caption ||
+      // deno-lint-ignore no-control-regex -- Reject ASCII controls except line feeds.
       /[\u0000-\u0009\u000b-\u001f\u007f]/.test(caption) ||
       (imageUrl !== null && (typeof imageUrl !== 'string' || !image.test(imageUrl))) ||
       (!preparing && (action !== 'sendFacebookPost' || input.confirmed !== true || !uuid(reviewId)))) {
