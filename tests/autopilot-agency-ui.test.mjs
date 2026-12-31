@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { agencyPreview } from '../scripts/autopilot/agency-preview.ts';
 import { checkedAgency } from '../services/autopilot/agency.ts';
-import { walkthroughPreview } from '../services/autopilot/frontage.ts';
+import { walkthroughFor, walkthroughPreview } from '../services/autopilot/frontage.ts';
 import { REVIEW_BRANDS } from '../services/autopilot/review.ts';
 
 let server, ui, Card;
@@ -22,17 +22,58 @@ before(async () => {
 });
 after(() => server?.close());
 
-test('the property preview opens both exact cases without a decision or delivery action', () => {
-  const { day, item } = walkthroughPreview('2027-01-01');
+function parcelPreview(today, monday) {
+  const { day, item } = walkthroughPreview(today);
+  assert.equal(day, monday);
+  const { parcel, scenario } = walkthroughFor(item, day);
   const html = renderToStaticMarkup(createElement(Card, { items: [item], day, preview: true }));
   assert.match(html, /Frontage IQ · Walkthrough preview/);
-  assert.match(html, /FrontageIQ calculation/);
-  for (const value of ['$100,000', '$125,000', '$207,975', '$179,225', '18.9%', '16.3%']) {
-    assert.ok(html.includes(value));
+  assert.match(html, /<h2[^>]*>Would You Buy This Land\?<\/h2>/);
+  assert.match(html, /aria-label="FrontageIQ parcel screen"/);
+  for (const text of [item.question, 'Site details', parcel.reason, 'Check next', parcel.check, item.source.path]) {
+    assert.ok(html.includes(renderToStaticMarkup(text)), text);
   }
-  assert.equal(html.match(/href="https:\/\/frontageiq.com\/explore\/#parcel=097080/g).length, 2);
-  assert.match(html, /work%22%3A125000/);
-  assert.doesNotMatch(html, /Mark reviewed|Reopen|> Hold|Copy .* caption|Approve|Schedule|Upload|<time/);
+  assert.doesNotMatch(html, /Mark reviewed|Reopen|> Hold|Copy .* caption|Save PNG|Approve|Schedule|Upload|Checked|<time|Brand website/);
+  const links = Array.from(html.matchAll(/href="([^"]+)"/g), match => match[1].replaceAll('&amp;', '&'));
+  return { html, links, parcel, scenario };
+}
+
+test('the Crow Road preview compares only the two hypothetical Lot 1 cases', () => {
+  const { html, links, scenario } = parcelPreview('2027-01-01', '2027-01-11');
+  assert.match(html, /Crow Road/);
+  assert.match(html, /Parcel screen · Review/);
+  assert.match(html, /Hypothetical purchase · \$800,000/);
+  assert.match(html, /Layout and prices are assumptions/);
+  const table = html.match(/<table[^>]*aria-label="FrontageIQ calculation".*?<\/table>/s)?.[0];
+  assert.match(table, /Lot 1.*\$245,000.*\$215,000/s);
+  assert.match(table, /Pretax profit.*\$227,200.*\$199,000/s);
+  assert.match(table, /Margin.*17\.8%.*15\.9%/s);
+  assert.deepEqual(links, [scenario.beforeUrl, scenario.afterUrl]);
+  assert.ok(links.every(url => url.startsWith('https://frontageiq.com/explore/#parcel=269045')));
+});
+
+test('Hold and Size only previews show the stop reason and a single parcel link without financials', () => {
+  for (const [today, monday, name, status, reason] of [
+    ['2027-01-12', '2027-01-18', 'Howard Rd', 'Hold', 'Stream / Flood / Terrain'],
+    ['2027-01-19', '2027-01-25', 'Hyde Rd', 'Size only', 'No accepted layout'],
+  ]) {
+    const { html, links, parcel } = parcelPreview(today, monday);
+    assert.ok(html.includes(name));
+    assert.ok(html.includes('Parcel screen · ' + status));
+    assert.ok(html.includes(reason));
+    assert.match(html, /Open parcel in FrontageIQ/);
+    assert.deepEqual(links, [parcel.url]);
+    assert.doesNotMatch(html, /\$\d|<table|Pretax profit|How the numbers work|[?&]case=|Open starting case|Open changed case/);
+  }
+});
+
+test('a parcel on Hold still has its own independent Trellis review status', () => {
+  const { day, item } = walkthroughPreview('2027-01-18');
+  const html = render(Card, { items: [item], day, busy: false, onDecide: () => assert.fail() });
+  assert.match(html, /Parcel screen · Hold/);
+  assert.match(html, />Pending</);
+  assert.match(html, /Mark reviewed/);
+  assert.doesNotMatch(html, /Release hold|Checked|<time|Brand website/);
 });
 
 async function example(mode = 'comparison', withHold = false) {

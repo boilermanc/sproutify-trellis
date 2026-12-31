@@ -1,17 +1,17 @@
 // Build the reviewed calendar before releasing its migration. The server has
 // no runtime dependency on a browser, a live parcel lookup, or a text model.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { frontageIssue } from '../../services/autopilot/frontageIssues.ts';
-import { FRONTAGE_SCENARIOS } from '../../supabase/functions/autopilot-discovery/frontage-model.ts';
+import { frontageIssue, LAND_CALENDAR } from '../../services/autopilot/frontageIssues.ts';
 
 const directory = new URL('../../supabase/migrations/', import.meta.url);
-const files = readdirSync(directory).filter(name => name.endsWith('_autopilot_frontage_walkthrough.sql'));
-if (files.length !== 1 || FRONTAGE_SCENARIOS.length !== 104) throw Error('Unexpected walkthrough calendar');
+const files = readdirSync(directory).filter(name => name.endsWith('_autopilot_land_series.sql'));
+if (files.length !== 1 || LAND_CALENDAR.length !== 104 || new Set(LAND_CALENDAR).size !== 104 ||
+  LAND_CALENDAR.some(key => !/^[0-9]{6}$/.test(key))) throw Error('Unexpected property calendar');
 const file = new URL(files[0], directory);
 const delimiter = '$walks$';
 const sql = readFileSync(file, 'utf8');
 const parts = sql.split(delimiter);
-const rows = FRONTAGE_SCENARIOS.map((_, n) => JSON.stringify(frontageIssue(n)));
+const rows = LAND_CALENDAR.map((_, n) => JSON.stringify(frontageIssue(n)));
 if (parts.length !== 3 || rows.some(row => /\$(?:walks|discover)\$/.test(row))) {
   throw Error('Invalid walkthrough block');
 }

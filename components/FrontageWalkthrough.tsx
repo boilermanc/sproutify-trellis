@@ -3,18 +3,57 @@ import { ExternalLink } from 'lucide-react';
 import type { walkthroughFor } from '../services/autopilot/frontage.ts';
 import { dollars, margin } from '../services/autopilot/frontageIssues.ts';
 
-type Scenario = NonNullable<ReturnType<typeof walkthroughFor>>['scenario'];
+type Walkthrough = NonNullable<ReturnType<typeof walkthroughFor>>;
+const screenLabels = { review: 'Review', hold: 'Hold', size: 'Size only' };
 
-export default function FrontageWalkthrough({ scenario }: { scenario: Scenario }) {
-  const { before, after, beforeUrl, afterUrl } = scenario;
+export default function FrontageWalkthrough({ walk }: { walk: Walkthrough }) {
+  const { parcel } = walk;
+  const scenario = parcel.kind === 'review' ? walk.scenario : null;
+  const links = scenario
+    ? [[scenario.beforeUrl, 'Open starting case'], [scenario.afterUrl, 'Open changed case']]
+    : [[parcel.url, 'Open parcel in FrontageIQ']];
+  return (
+    <section aria-label="FrontageIQ parcel screen" className="min-w-0 rounded-xl border border-trellis-line px-3 text-sm sm:col-start-2 sm:px-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-3">
+        <h3 className="text-base font-bold">{parcel.title}</h3>
+        <span className={'rounded-md px-2 py-1 text-xs font-semibold ' +
+          (scenario ? 'bg-sky-50 text-sky-900' : 'bg-amber-50 text-amber-900')}>
+          Parcel screen · {screenLabels[parcel.kind]}
+        </span>
+      </div>
+      <dl className="my-3 grid gap-x-4 gap-y-1 leading-relaxed text-slate-700 md:grid-cols-[auto_1fr]">
+        <dt className="font-semibold">Site details</dt>
+        <dd>{parcel.reason}</dd>
+        <dt className="font-semibold">Check next</dt>
+        <dd>{parcel.check}</dd>
+      </dl>
+      {scenario ? <Comparison scenario={scenario} /> : (
+        <p className="mb-3 font-semibold text-amber-900">Resolve the site questions before modeling a purchase.</p>
+      )}
+      <div className="flex flex-wrap gap-x-5 border-t border-trellis-line">
+        {links.map(([url, label]) => (
+          <a key={url} href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
+            className="inline-flex min-h-11 items-center gap-1 font-semibold text-trellis-brand underline underline-offset-2">
+            {label} <ExternalLink size={14} aria-hidden="true" />
+            <span className="sr-only">{scenario ? ' in FrontageIQ' : ''} in a new tab</span>
+          </a>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Comparison({ scenario }: { scenario: NonNullable<Walkthrough['scenario']> }) {
+  const { before, after } = scenario;
   const rows = [
     [scenario.label, scenario.from, scenario.to],
     ['Pretax profit', dollars(before.profit), dollars(after.profit)],
     ['Margin', margin(before.margin), margin(after.margin)],
   ];
   return (
-    <section className="min-w-0 rounded-xl border border-trellis-line px-3 text-sm sm:col-start-2 sm:px-4">
-      <h3 className="pt-3 font-bold">FrontageIQ · Hypothetical four-lot purchase</h3>
+    <div className="border-t border-trellis-line pt-3">
+      <h4 className="font-bold">Hypothetical purchase · {dollars(scenario.buy)}</h4>
+      <p className="mt-1 text-trellis-muted">The model starts with {scenario.lots} proposed lots. Layout and prices are assumptions.</p>
       <table className="mt-2 w-full text-right text-xs tabular-nums sm:text-sm" aria-label="FrontageIQ calculation">
         <thead className="text-trellis-muted">
           <tr>
@@ -42,15 +81,6 @@ export default function FrontageWalkthrough({ scenario }: { scenario: Scenario }
           ))}
         </ul>
       </details>
-      <div className="flex flex-wrap gap-x-5 border-t border-trellis-line">
-        {[[beforeUrl, 'Open starting case'], [afterUrl, 'Open changed case']].map(([url, label]) => (
-          <a key={url} href={url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
-            className="inline-flex min-h-11 items-center gap-1 font-semibold text-trellis-brand underline underline-offset-2">
-            {label} <ExternalLink size={14} aria-hidden="true" />
-            <span className="sr-only"> in FrontageIQ in a new tab</span>
-          </a>
-        ))}
-      </div>
-    </section>
+    </div>
   );
 }

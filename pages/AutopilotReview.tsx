@@ -5,6 +5,7 @@ import AutopilotBatch from '../components/AutopilotBatch';
 import { AgencyComparison, AgencySummary, WhyThisPost } from '../components/AutopilotAgency';
 import { agencySnapshot, checkedAgency, type AgencyClient, type AgencySnapshot } from '../services/autopilot/agency.ts';
 import { walkthroughFor, walkthroughPreview } from '../services/autopilot/frontage.ts';
+import { SERIES_TITLE } from '../services/autopilot/frontageIssues.ts';
 import {
   REVIEW_BRANDS, reviewAutopilot, reviewOrigin, type ReviewClient, type ReviewItem, type ReviewSnapshot,
 } from '../services/autopilot/review.ts';
@@ -49,8 +50,8 @@ function NextWalkthrough({ snapshot }: { snapshot: ReviewSnapshot }) {
     <details className="rounded-2xl border border-sky-200 bg-sky-50"
       onToggle={event => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer rounded-2xl p-4 text-sm font-semibold text-trellis-brand">
-        Preview Monday’s walkthrough · <time dateTime={preview.day}>{dateFormat.format(new Date(preview.day))}</time>
-        <span className="ml-2 inline-block font-normal text-trellis-muted">Read only · Outside the daily plan</span>
+        {SERIES_TITLE} · Preview Monday’s walkthrough · <time dateTime={preview.day}>{dateFormat.format(new Date(preview.day))}</time>
+        <span className="mt-1 block font-normal text-trellis-muted">Read only · Outside the daily plan</span>
       </summary>
       {open && <AutopilotReviewCard preview day={preview.day} items={[preview.item]} />}
     </details>

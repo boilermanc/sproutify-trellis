@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { batchFixture, id, user } from './helpers/autopilot-batch-fixture.mjs';
 import { checkedAgency } from '../services/autopilot/agency.ts';
+import { frontageIssue, landCase } from '../services/autopilot/frontageIssues.ts';
 import { snapshotSchema } from '../services/autopilot/review.ts';
 import { BRAND_SITES } from '../services/autopilot/discoverySources.ts';
 import { catalogue } from '../supabase/functions/autopilot-discovery/catalogue.ts';
@@ -95,10 +96,12 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
   const agency = await installed('AUTOPILOT_AGENCY_SQL');
   const artwork = await installed('AUTOPILOT_ART_LIBRARY_SQL');
   const frontage = await installed('AUTOPILOT_FRONTAGE_SQL');
+  const land = await installed('AUTOPILOT_LAND_SQL');
   async function installAgency() {
     await exec(agency);
     await exec(artwork);
     await exec(frontage);
+    await exec(land);
   }
   await installAgency();
 
@@ -129,7 +132,7 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
     const ids = new Set(Object.values(catalogue).flatMap(entries => entries.map(([id]) => id)));
     for (const slug of [...slugs, 'pera-home']) {
       const allowed = (catalogue[slug] ?? []).map(([id]) => id);
-      const candidates = [...ids, '../pera/photo', 'unknown', 'https://invalid.example/image.webp'];
+      const candidates = [...ids, 'land-269045', '../pera/photo', 'unknown', 'https://invalid.example/image.webp'];
       if (slugs.includes(slug)) {
         candidates.push('type');
         allowed.push('type');
@@ -437,9 +440,9 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
   const monday = '2027-01-11';
   const earlierRequests = await requests();
   const otherBrands = slugs.filter(brand => brand !== 'frontageiq');
-  const firstWalk = 'topic_frontageiq_fresh_walk_001';
-  const walkFor = async day => (await review('snapshot', { day })).items.find(row => row.brand === 'frontageiq');
-  // A missing or blocked walkthrough must not turn into a paid fallback.
+  const firstProperty = 'topic_frontageiq_fresh_land_269045';
+  const propertyFor = async day => (await review('snapshot', { day })).items.find(row => row.brand === 'frontageiq');
+  // A missing or blocked property must not turn into a paid fallback.
   async function claimMondayAgency() {
     assert.equal(await requests(), earlierRequests + 1);
     const scope = await scalar(`SELECT jsonb_agg(brand ORDER BY brand) FROM private.autopilot_agency_runs r
@@ -452,7 +455,7 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
   }
 
   t.mock.timers.setTime(clock(monday));
-  await t.test('the Monday draft requires the original active discovery timer, enabled brand and pinned source', async () => {
+  await t.test('the Monday draft requires the original active discovery timer, enabled brand and both pinned sources', async () => {
     for (const role of ['anon', 'authenticated', 'service_role']) {
       assert.equal(await scalar("SELECT has_function_privilege($1,'private.autopilot_discover()','EXECUTE')", [role]), false);
     }
@@ -464,7 +467,7 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
       await exec(discover);
       assert.equal(await requests(), earlierRequests);
       assert.equal(await snapshot(monday), null);
-      assert.equal(await walkFor(monday), undefined);
+      assert.equal(await propertyFor(monday), undefined);
     });
     for (const change of [
       "UPDATE branches SET is_active=false WHERE slug='frontageiq'",
@@ -472,14 +475,48 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
         FROM jsonb_array_elements(content) i WHERE i->>'brand'<>'frontageiq')`,
       `UPDATE private.autopilot_sources SET content=replace(content::text,
         'landman@2bc9021/guide.html:46-80','lantern@2bc9021/guide.html:46-80')::jsonb`,
+      `UPDATE private.autopilot_sources SET content=replace(content::text,
+        'landman@2bc9021/landing.html:112-113','lantern@2bc9021/landing.html:112-113')::jsonb`,
+      `UPDATE private.autopilot_sources SET content=replace(content::text,
+        'The feasibility demo distinguishes acreage estimates','Unsupported claim')::jsonb`,
     ]) await withChange(change, async () => {
       await exec(discover);
-      assert.equal(await walkFor(monday), undefined);
+      assert.equal(await propertyFor(monday), undefined);
       await claimMondayAgency();
     });
   });
 
-  await t.test('the 104 Monday slots use New York dates across both clock changes and stop without recycling', async () => {
+  await t.test('a paused Monday is skipped without backfilling the property after resume', async () => {
+    await noChange(async () => {
+      assert.equal((await review('pause', {})).paused, true);
+      await exec(discover);
+      assert.equal(await requests(), earlierRequests);
+      t.mock.timers.setTime(clock('2027-01-18'));
+      assert.equal((await review('resume', {})).paused, false);
+      await exec(discover);
+      assert.equal(await propertyFor(monday), undefined);
+      assert.equal((await propertyFor('2027-01-18')).topicId, 'topic_frontageiq_fresh_land_011133');
+    });
+  });
+
+  await t.test('a mismatched artwork or parcel link blocks the draft and the replacement agency request', async () => {
+    t.mock.timers.setTime(clock(monday));
+    for (const altered of [
+      land.replaceAll('land-269045', 'land-011133'),
+      land.replaceAll('parcel=269045', 'parcel=011133'),
+      land.replaceAll('parcel=269045', 'parcel=2690459'),
+      land.replaceAll('parcel=269045', 'parcel=269045 https://frontageiq.com/explore/#parcel=011133'),
+    ]) {
+      assert.notEqual(altered, land);
+      await withChange(altered, async () => {
+        await exec(discover);
+        assert.equal(await propertyFor(monday), undefined);
+        await claimMondayAgency();
+      });
+    }
+  });
+
+  await t.test('104 different Monday properties use New York dates across both clock changes and stop without recycling', async () => {
     for (const [instant, day] of [
       ['2027-01-04T10:30:00Z', '2027-01-04'], // Monday before launch
       ['2027-01-12T10:30:00Z', '2027-01-12'], // Tuesday
@@ -492,9 +529,14 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
       const ordinary = await claim(await nonce());
       assert.equal(ordinary.day, day);
       assert.deepEqual(ordinary.brands.map(row => row.brand).sort(), slugs);
-      assert.equal(await walkFor(day), undefined);
+      assert.equal(await propertyFor(day), undefined);
     });
     await noChange(async () => {
+      const firstThree = [
+        ['269045', 'Crow Road', 'review'],
+        ['011133', 'Howard Rd', 'hold'],
+        ['033232', 'Hyde Rd', 'size'],
+      ];
       for (let week = 1; week <= 104; ++week) {
         const day = new Date(clock(monday) + (week - 1) * 7 * 86_400_000).toISOString().slice(0, 10);
         // One minute after midnight in New York on both transition Mondays.
@@ -502,26 +544,53 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
         t.mock.timers.setTime(Date.parse(day + 'T' + time + ':00Z'));
         await exec(discover);
         // Exercise the signed-in reader's full date, evidence, copy and art checks.
-        assert.ok(snapshotSchema.safeParse(await review('snapshot', { day })).success, day);
+        const { items } = snapshotSchema.parse(await review('snapshot', { day }));
+        assert.equal(items.length, 1, day);
+        const [item] = items;
+        const { parcel } = landCase(week - 1);
+        const issue = frontageIssue(week - 1);
+        if (week <= firstThree.length) assert.deepEqual([parcel.key, parcel.title, parcel.kind], firstThree[week - 1]);
+        assert.match(parcel.key, /^\d{6}$/);
+        assert.equal(item.topicId, 'topic_frontageiq_fresh_land_' + parcel.key);
+        assert.equal(item.card.creativeDirectionId, 'agency:land-' + parcel.key);
+        assert.equal(item.card.statement, issue.headline);
+        assert.equal(item.caption, issue.caption);
+        assert.equal(item.question, issue.question);
+        assert.deepEqual(item.source, {
+          title: 'Parcel review', path: 'landman@2bc9021/landing.html:112-113',
+          evidence: issue.evidence, url: BRAND_SITES.frontageiq, observedAt: new Date().toISOString(),
+        });
+        assert.ok(item.caption.includes('https://frontageiq.com/explore/#parcel=' + parcel.key), day);
+        if (parcel.kind === 'review') {
+          assert.match(item.source.evidence, /Preliminary layout/);
+          assert.match(item.caption, /&case=/);
+        } else {
+          assert.match(item.source.evidence, parcel.kind === 'hold' ? /On hold/ : /Size estimate only/);
+          assert.match(item.caption, parcel.kind === 'hold' ? /On hold\./ : /Size only\./);
+          assert.doesNotMatch(item.caption, /&case=|\$\d/);
+        }
         assert.ok(await scalar(`SELECT count(*)=1 AND bool_and(i.brand='frontageiq' AND b.slug=i.brand
           AND i.channel='facebook' AND i.discovered AND i.status='pending' AND i.revision=0 AND i.topic_id=$2)
           FROM private.autopilot_items i JOIN branches b ON b.id=i.branch_id WHERE i.day=$1`,
-        [day, 'topic_frontageiq_fresh_walk_' + String(week).padStart(3, '0')]), day);
+        [day, item.topicId]), day);
       }
-      assert.ok(await scalar(`SELECT count(*)=104 AND count(DISTINCT question)=104 AND count(DISTINCT caption)=104
+      assert.ok(await scalar(`SELECT count(*)=104 AND count(DISTINCT topic_id)=104
+        AND count(DISTINCT question)=104 AND count(DISTINCT caption)=104
         FROM private.autopilot_items WHERE day >= $1`, [monday]));
+      assert.ok(await scalar(`SELECT NOT private.autopilot_delivery_enabled()
+        AND NOT EXISTS(TABLE private.autopilot_deliveries) AND NOT EXISTS(TABLE public.scheduled_social_posts)`));
     });
   });
 
   t.mock.timers.setTime(clock(monday));
-  await t.test('the walkthrough alone needs no agency request and respects prior FrontageIQ questions', async () => {
+  await t.test('a property alone needs no agency request and respects prior FrontageIQ questions', async () => {
     let question;
     await withChange("UPDATE branches SET is_active=false WHERE slug<>'frontageiq'", async () => {
       await exec(discover);
       await exec(discover);
-      const walk = await walkFor(monday);
-      assert.equal(walk.topicId, firstWalk);
-      question = walk.question;
+      const property = await propertyFor(monday);
+      assert.equal(property.topicId, firstProperty);
+      question = property.question;
       assert.equal(await snapshot(monday), null);
       assert.equal(await requests(), earlierRequests);
     });
@@ -529,8 +598,25 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
       assert.ok(await scalar(`UPDATE private.autopilot_items SET question=upper($1)
         WHERE day=$2 AND brand=$3 RETURNING true`, [question, baselineDay, brand]));
       await exec(discover);
-      assert.equal((await walkFor(monday))?.topicId, brand === 'frontageiq' ? undefined : firstWalk);
+      assert.equal((await propertyFor(monday))?.topicId, brand === 'frontageiq' ? undefined : firstProperty);
       await claimMondayAgency();
+    });
+  });
+
+  await t.test('a held property on another day blocks the same parcel even when the copy differs', async () => {
+    await noChange(async () => {
+      const prior = await propertyFor(baselineDay);
+      assert.notEqual(prior.question, frontageIssue(0).question);
+      await review('decide', { id: prior.id, revision: prior.revision, status: 'held' });
+      assert.ok(await scalar(`UPDATE private.autopilot_items SET topic_id=$1,
+        card=jsonb_set(card,'{id}',to_jsonb($1::text || '_facebook'))
+        WHERE id=$2 AND status='held' RETURNING true`, [firstProperty, prior.id]));
+      await exec(discover);
+      await exec(discover);
+      assert.equal(await propertyFor(monday), undefined);
+      await claimMondayAgency();
+      assert.ok(await scalar(`SELECT count(*)=1 AND bool_and(day=$2 AND status='held')
+        FROM private.autopilot_items WHERE topic_id=$1`, [firstProperty, baselineDay]));
     });
   });
 
@@ -550,11 +636,11 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
     await exec(discover);
     const saved = snapshotSchema.parse(await review('prepare', {}));
     assert.equal(saved.items.length, 1);
-    const [walk] = saved.items;
-    assert.equal(walk.topicId, firstWalk);
-    assert.equal(walk.source.url, BRAND_SITES.frontageiq);
-    assert.match(walk.card.creativeDirectionId, /^agency:walk-/);
-    assert.ok(walk.caption.includes('$28,750') && walk.caption.includes('$207,975') && walk.caption.includes('$179,225'));
+    const [property] = saved.items;
+    assert.equal(property.topicId, firstProperty);
+    assert.equal(property.source.url, 'https://frontageiq.com/');
+    assert.equal(property.card.creativeDirectionId, 'agency:land-269045');
+    assert.match(property.caption, /Crow Road/);
     const agencyDay = await claimMondayAgency();
     assert.equal(await runUsage(agencyDay.runId), null);
     await reserve(agencyDay.runId);
@@ -570,23 +656,23 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
     const notes = checkedAgency(combined, await snapshot(monday));
     assert.deepEqual(notes.traces, full.traces);
     assert.deepEqual(notes.usage, usage(36, 208800));
-    assert.deepEqual(await walkFor(monday), walk);
+    assert.deepEqual(await propertyFor(monday), property);
     assert.ok(await scalar(`SELECT count(*)=1 AND sum(created_count)=1 FROM private.autopilot_audit
       WHERE action='prepare' AND day=$1`, [monday]));
   });
 
-  await t.test('a held walkthrough survives reinstallation and retries, stays out of delivery and only enters its own history', async () => {
-    const walk = await walkFor(monday);
-    await review('decide', { id: walk.id, revision: 0, status: 'held' });
+  await t.test('a held property survives reinstallation and retries, stays out of delivery and only enters its own history', async () => {
+    const property = await propertyFor(monday);
+    await review('decide', { id: property.id, revision: 0, status: 'held' });
     await installAgency();
     await exec(discover);
     const after = await review('prepare', {});
     assert.deepEqual(after.history[0], { day: monday, total: 10, reviewed: 0, held: 1 });
-    assert.deepEqual(await walkFor(monday), { ...walk, status: 'held', revision: 1 });
+    assert.deepEqual(await propertyFor(monday), { ...property, status: 'held', revision: 1 });
     assert.equal(await requests(), earlierRequests + 1);
     const queue = await batch('snapshot', { day: monday });
     assert.equal(queue.enabled, false);
-    const row = queue.rows.find(r => r.id === walk.id);
+    const row = queue.rows.find(r => r.id === property.id);
     assert.equal(row.state, 'blocked');
     assert.equal(row.pin, null);
     assert.match(row.reason, /hold/i);
@@ -595,16 +681,22 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
     const tomorrow = await claim(await nonce());
     assert.deepEqual(tomorrow.brands.map(row => row.brand).sort(), slugs);
     for (const { brand, recent } of tomorrow.brands) {
-      const prior = recent.filter(r => r.day === monday && r.caption === walk.caption);
+      const prior = recent.filter(r => r.day === monday && r.caption === property.caption);
       assert.equal(prior.length, brand === 'frontageiq' ? 1 : 0);
       if (brand === 'frontageiq') {
-        assert.equal(prior[0].url, walk.source.url);
-        assert.equal('agency:' + prior[0].art, walk.card.creativeDirectionId);
+        assert.equal(prior[0].url, property.source.url);
+        assert.equal('agency:' + prior[0].art, property.card.creativeDirectionId);
       }
     }
     const ordinary = reportFor(tomorrow, 5);
     await reserve(tomorrow.runId);
     await authorize(tomorrow, ordinary.topics);
+    // An ordinary worker cannot issue a reserved parcel topic or borrow its artwork.
+    await invalid(finish(tomorrow.runId, { ...ordinary, topics: ordinary.topics.map(topic =>
+      topic.brand === 'frontageiq' ? { ...topic, topicId: property.topicId } : topic) }));
+    await invalid(finish(tomorrow.runId, { ...ordinary, traces: {
+      ...ordinary.traces, frontageiq: { ...ordinary.traces.frontageiq, art: 'land-269045' },
+    } }));
     assert.deepEqual(await finish(tomorrow.runId, ordinary), { brands: 7, created: 10 });
     const tuesday = snapshotSchema.parse(await review('snapshot', {}));
     assert.equal(tuesday.items.find(i => i.brand === 'frontageiq').card.creativeDirectionId, 'agency:type');
