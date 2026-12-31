@@ -9,7 +9,7 @@ import AUTOPILOT_DISCOVERY_SQL from './supabase/migrations/20261230201309_autopi
 import AUTOPILOT_BATCH_SQL from './supabase/migrations/20261230223434_autopilot_batches.sql?raw';
 import AUTOPILOT_AGENCY_SQL from './supabase/migrations/20261231141500_autopilot_agency.sql?raw';
 import AUTOPILOT_ART_LIBRARY_SQL from './supabase/migrations/20261231144441_autopilot_art_library.sql?raw';
-import AUTOPILOT_FRONTAGE_SQL from './supabase/migrations/20261231153500_autopilot_frontage_walkthrough.sql?raw';
+import AUTOPILOT_FRONTAGE_SQL from './supabase/migrations/20261231151840_autopilot_frontage_walkthrough.sql?raw';
 import TRELLIS_REJOICE_SQL from './supabase/migrations/20261231001609_trellis_rejoice.sql?raw';
 import { deferLegacyMetaCheck } from './services/metaSchema';
 import HARDEN_SOCIAL_CREDENTIALS_SQL from './supabase/migrations/20261229140438_harden_social_credentials.sql?raw';
