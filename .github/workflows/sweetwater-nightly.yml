@@ -61,5 +61,5 @@ jobs:
         with:
           python-version: '3.11'
       - run: npm ci --ignore-scripts --no-audit --no-fund --omit=dev
-      - run: python -m pip install --only-binary=:all: duckdb==1.4.4
+      - run: 'python -m pip install --only-binary=:all: duckdb==1.4.4'
       - run: npm run sweetwater:nightly

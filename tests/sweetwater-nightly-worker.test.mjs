@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { parse } from 'yaml';
 import { evening, runNight } from '../workers/sweetwater-nightly/nightly.ts';
 
 const night = '2026-12-30';
@@ -37,8 +38,14 @@ function mockQueue() {
 
 test('every evening and overnight backup use the same New York calendar night, including DST and weekends', async () => {
   const workflow = await readFile('.github/workflows/sweetwater-nightly.yml', 'utf8');
-  assert.match(workflow, /cron: '0 21 \* \* \*'\s+timezone: America\/New_York/);
-  assert.match(workflow, /cron: '17 3 \* \* \*'\s+timezone: America\/New_York/);
+  const config = parse(workflow);
+  assert.deepEqual(config.on.schedule, [
+    { cron: '0 21 * * *', timezone: 'America/New_York' },
+    { cron: '17 3 * * *', timezone: 'America/New_York' },
+  ]);
+  const steps = config.jobs.search.steps;
+  assert.ok(steps.every(step => step.uses || typeof step.run === 'string'));
+  assert.equal(steps.at(-1).run, 'npm run sweetwater:nightly');
   assert.doesNotMatch(workflow, /secrets\.|workflow_dispatch|pull_request_target/);
   for (const [utc, day] of [
     ['2027-01-01T01:59Z', null], ['2027-01-01T02:00Z', '2026-12-31'],
