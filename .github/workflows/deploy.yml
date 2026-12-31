@@ -107,7 +107,8 @@ jobs:
             '</IfModule>' \
             > dist/.htaccess
           echo "::group::Built dist/ contents"
-          ls -laR dist | head -80
+          # Drain the full listing so large artwork libraries cannot trip pipefail.
+          ls -laR dist | sed -n '1,80p'
           echo "::endgroup::"
           echo "Built commit ${GITHUB_SHA} — $(du -sh dist | cut -f1) total"
 
