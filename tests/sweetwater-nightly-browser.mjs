@@ -24,6 +24,7 @@ const base = 'http://127.0.0.1:4393';
 const user = {id: 'owner', role: 'authenticated', email: 'owner@fixture.example'};
 const errors = [];
 const actions = [];
+const decisions = [];
 let owner = true;
 let conflict = false;
 let failLoad = false;
@@ -41,8 +42,12 @@ const item = {
   subject: 'One idea for your landscaping website', body: 'Hello Laurel team,\n\nHere is an idea for your homepage.',
 };
 const data = {
-  run: {night: today, status: 'completed', checked: 8, failed: 1, added: 1, error: null},
+  run: {night: today, status: 'completed', checked: 5, failed: 1, added: 1, error: null},
   items: [item, {...item, id: 'pine', night: earlier, category: 'painters', name: 'Pine Painting', domain: 'pine.example', email: 'info@pine.example'}],
+  needsReview: [
+    {night: today, category: 'painting', domain: 'cypress.example.com', reason: 'inbox'},
+    {night: today, category: 'landscaping', domain: 'orchard.example.com', reason: 'unavailable'},
+  ],
 };
 let browser;
 try {
@@ -83,6 +88,14 @@ try {
       reads++;
       return failLoad ? reply({message: 'Unavailable'}, 403) : reply(data);
     }
+    if (endpoint === 'sw_nightly_resolve') {
+      const body = request.postDataJSON();
+      decisions.push(body);
+      const index = data.needsReview.findIndex(row => row.domain === body.p_domain && row.night === body.p_night);
+      if (conflict || index < 0) return reply({message: 'Changed'}, 409);
+      data.needsReview.splice(index, 1);
+      return reply(null);
+    }
     if (endpoint === 'sw_nightly_review') {
       const {p_id, p_revision, p_action, p_subject, p_body} = request.postDataJSON();
       const row = data.items.find(row => row.id === p_id);
@@ -108,15 +121,57 @@ try {
     assert(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
   };
   const snapshot = async label => {
-    if (process.env.NIGHTLY_SCREENSHOTS) await page.screenshot({path: join(process.env.NIGHTLY_SCREENSHOTS, label + '.png')});
+    if (process.env.NIGHTLY_SCREENSHOTS) await page.screenshot({path: join(process.env.NIGHTLY_SCREENSHOTS, label + '.png'), animations: 'disabled'});
   };
   await page.goto(base + '/?view=sweetwater-leads&panel=local-prospects', {timeout: 180000});
   await panel.getByText('Name the service area', {exact: true}).waitFor({timeout: 90000});
   assert.equal(inquiries, 0);
-  assert.equal(await button(/To review · 2/).getAttribute('aria-pressed'), 'true');
+  assert.equal(await button(/Drafts · 2/).getAttribute('aria-pressed'), 'true');
   await button(/Pine Painting/).waitFor();
   await fits();
   await snapshot('morning');
+  await button(/Needs Review · 2/).click();
+  const sites = panel.getByRole('region', {name: 'Websites to check'});
+  assert.deepEqual(await sites.getByRole('heading').allTextContents(), ['orchard.example.com', 'cypress.example.com']);
+  const broken = sites.getByRole('article', {name: 'orchard.example.com'});
+  await broken.getByText('Possible broken website').waitFor();
+  await broken.getByText(/blocking automated visits/).waitFor();
+  const link = broken.getByRole('link');
+  assert.equal(await link.getAttribute('href'), 'https://orchard.example.com/');
+  assert.equal(await link.getAttribute('target'), '_blank');
+  assert.match(await link.getAttribute('rel'), /noopener noreferrer/);
+  assert.equal(await button(/Copy|Approve draft|Send|Email draft/).count(), 0);
+  assert.equal(await panel.getByRole('textbox').count(), 0);
+  assert.equal(await panel.locator('a[href^="mailto:"]').count(), 0);
+  await fits();
+  await snapshot('needs-review-desktop');
+  await page.setViewportSize({width: 390, height: 896});
+  await page.waitForFunction(() => document.querySelector('aside').getBoundingClientRect().right <= 0);
+  await fits();
+  await panel.getByRole('group', {name:'Review status'}).evaluate(node => node.scrollIntoView({block:'start'}));
+  await snapshot('needs-review-mobile');
+  page.once('dialog', dialog => dialog.dismiss());
+  await broken.getByRole('button', {name: 'Dismiss'}).click();
+  assert.deepEqual(decisions, []);
+  conflict = true;
+  page.once('dialog', dialog => dialog.accept());
+  await broken.getByRole('button', {name: 'Suppress business'}).click();
+  await panel.getByRole('alert').filter({hasText: /Could not update this website/}).waitFor();
+  assert.equal(await panel.getByRole('article').count(), 0);
+  conflict = false;
+  await button('Refresh').click();
+  page.once('dialog', dialog => dialog.accept());
+  await broken.getByRole('button', {name: 'Suppress business'}).click();
+  await button(/Needs Review · 1/).waitFor();
+  assert.equal(await broken.count(), 0);
+  page.once('dialog', dialog => dialog.accept());
+  await sites.getByRole('button', {name: 'Dismiss'}).click();
+  await panel.getByText('No websites waiting for a manual check.').waitFor();
+  const suppress = {p_night: today, p_domain: 'orchard.example.com', p_action: 'suppress'};
+  assert.deepEqual(decisions, [suppress, suppress, {p_night:today, p_domain:'cypress.example.com', p_action:'dismiss'}]);
+  assert.deepEqual(actions, []);
+  await page.setViewportSize({width: 1440, height: 960});
+  await button(/Drafts · 2/).click();
   await button('Evidence').click();
   await panel.getByText('<title>Home</title>', {exact: true}).waitFor();
   await button('Email draft').click();
@@ -125,6 +180,9 @@ try {
   const subject = panel.getByLabel('Subject');
   await subject.fill('One local idea for Laurel');
   assert.equal(await button('Approve draft').count(), 0);
+  page.once('dialog', dialog => dialog.dismiss());
+  await button(/Needs Review · 0/).click();
+  assert.equal(await subject.inputValue(), 'One local idea for Laurel');
   page.once('dialog', dialog => dialog.dismiss());
   await page.getByRole('button', {name:'Inbound inquiries'}).click();
   assert.equal(await subject.inputValue(), 'One local idea for Laurel');
@@ -169,7 +227,7 @@ try {
   await panel.getByRole('combobox').locator('option').filter({hasText: /suppressed/}).waitFor({state:'attached'});
   assert.equal(await button('Email draft').count(), 0);
   await fits();
-  await button(/To review · 1/).click();
+  await button(/Drafts · 1/).click();
   await button('Email draft').click();
   conflict = true;
   await button('Approve draft').click();
@@ -188,11 +246,26 @@ try {
   assert.equal(await panel.getByRole('article').count(), 0);
   failLoad = false;
   data.items = [];
+  delete data.needsReview;
   data.run = {...data.run, night: earlier, status:'running'};
   await page.clock.setFixedTime(new Date(today + 'T16:00:00Z'));
   await button('Refresh').click();
   await panel.getByText(/No drafts waiting/).waitFor();
   await panel.getByText(/Last night’s search did not finish/).waitFor();
+  await button(/Needs Review · 0/).waitFor();
+  data.needsReview = [{night: today, category: 'landscaping', domain: 'javascript:alert(1)', reason: 'unavailable'}];
+  await button('Refresh').click();
+  await panel.getByRole('alert').filter({hasText: /Could not verify the websites/}).waitFor();
+  assert.equal(await panel.getByRole('link').count(), 0);
+  data.needsReview = [
+    {night: today, category: 'painting', domain: 'orchard.example.com', reason: 'franchise'},
+    {night: today, category: 'home improvement', domain: 'office.local', reason: 'unavailable'},
+  ];
+  await page.reload({timeout:180000});
+  await panel.getByText('Franchise mentioned').waitFor({timeout: 90000});
+  assert.equal(await button(/Needs Review · 2/).getAttribute('aria-pressed'), 'true');
+  await sites.getByText(/reserved domain/).waitFor();
+  assert.equal(await sites.getByRole('article', {name: 'office.local'}).getByRole('link').count(), 0);
   await page.getByRole('button', {name: 'Inbound inquiries'}).click();
   await page.getByText(/No inquiries match/).waitFor();
   assert(inquiries > 0);
@@ -204,7 +277,7 @@ try {
   assert.equal(await page.getByRole('button', {name: 'Local prospects'}).count(), 0);
   assert.deepEqual(actions, ['save', 'save', 'approve', 'save', 'dismiss', 'suppress', 'approve', 'save']);
   assert.deepEqual(errors, []);
-  console.log('Nightly prospect review passed desktop, mobile, print, owner access, stale runs, saved revisions and no sending.');
+  console.log('Nightly prospect review passed desktop, mobile, print, owner access, manual checks, stale runs, saved revisions and no sending.');
 } catch (error) {
   console.error({actions, reads, inquiries, errors});
   throw error;

@@ -8,7 +8,7 @@ type Element = DefaultTreeAdapterMap['element'];
 type Node = DefaultTreeAdapterMap['node'];
 
 const trades = new Map([
-  ['landscaping', /\b(?:landscap(?:e|es|ing|ers?)|lawn care|hardscaping)\b/i],
+  ['landscaping', /\b(?:landscap(?:e|es|ing|ers?)|lawn (?:care|maintenance|mowing|services?)|hardscap(?:e|es|ing))\b/i],
   ['painting', /\b(?:painters?|painting)\b/i],
   ['home improvement', /\b(?:home improvements?|renovations?|remodel(?:s|ing|ers?)?|general contractors?|handym[ae]n)\b/i],
 ]);
@@ -215,11 +215,11 @@ export function createReport(capture: SiteCapture, category: string, skipped?: (
   const extra = [capture.contact, capture.about].filter((page): page is CapturedPage => !!page);
   if (!domain || !trade || extra.some(page => pageDomain(page) !== domain)) return skip('invalid');
   const home = inspect(capture.home, domain);
-  if (home.text.length < 80 || /captcha|access denied|just a moment|verify you are human/i.test(home.title)) return skip('invalid');
   const pages = [home, ...extra.map(page => inspect(page, domain))];
   if (pages.some(page => excluded.test(page.text))) return skip('restricted');
+  if (home.text.length < 80 || /captcha|access denied|just a moment|verify you are human/i.test(home.title)) return skip('invalid');
   if (pages.some(page => franchise.test(page.text))) return skip('franchise');
-  if (!trade.test(home.text)) return skip('trade');
+  if (!pages.some(page => trade.test(page.text))) return skip('trade');
   const area = pages.map(page => serviceArea(page.text)).find(Boolean);
   if (!area) return skip('area');
   const name = companyName(pages, domain);

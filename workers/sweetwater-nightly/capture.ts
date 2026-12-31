@@ -13,8 +13,9 @@ export type SiteCapture = { home: CapturedPage; contact?: CapturedPage; about?: 
 
 const bot = 'SweetwaterReviewBot';
 const homePath = /^\/(?:$|(?:home|index|en|en-us)(?:\/|\.html?|\.php)?$)/i;
-const contactPath = /^\/(?:contact(?:-?us)?|get-in-touch)(?:\/|\.html?|\.php)?$/i;
-const aboutPath = /^\/(?:about(?:-?us)?|our-story|who-we-are|our-company|our-history)(?:\/|\.html?|\.php)?$/i;
+// Only follow conventional company pages, including a single known directory prefix.
+const contactPath = /^\/(?:(?:en|en-us|pages|company|about(?:-?us)?)\/)?(?:contact(?:-?us)?|get-in-touch)(?:\/|\.html?|\.php)?$/i;
+const aboutPath = /^\/(?:(?:en|en-us|pages|company)\/)?(?:about(?:-?us)?|our-story|who-we-are|our-company|our-history)(?:\/|\.html?|\.php)?$/i;
 const robotsPath = /^\/robots\.txt$/;
 const unavailable = () => new Error('Website capture unavailable.');
 
@@ -108,8 +109,10 @@ function linkedPages(home: CapturedPage): { contact?: URL; about?: URL } {
       if (node.tagName === 'meta' && ['robots', bot.toLowerCase()].includes(attr('name').toLowerCase()) &&
         robotsBlocks(attr('content'), 'nofollow')) return {};
       if (node.tagName === 'a' && !attr('rel').toLowerCase().split(/[\t\n\f\r ]+/).includes('nofollow')) {
-        const href = attr('href');
-        const path = href.length <= 2048 && URL.parse(href, from)?.pathname;
+        const raw = attr('href');
+        // An anchor identifies a section within a page. Never send or persist it.
+        const href = raw.length <= 2048 ? raw.split('#', 1)[0] : '';
+        const path = href && URL.parse(href, from)?.pathname;
         if (path) {
           try {
             if (!links.contact && contactPath.test(path)) links.contact = sameSite(href, from, contactPath);

@@ -5,6 +5,7 @@ import https from 'node:https';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { captureSite } from '../workers/sweetwater-nightly/capture.ts';
+import { createReport } from '../workers/sweetwater-nightly/report.ts';
 
 const domain = 'demo-business.com';
 const base = 'https://' + domain;
@@ -220,6 +221,41 @@ test('optional About pages share site limits and cannot bypass crawler rules', a
   assert.equal(second.about, undefined);
   assert.equal(second.contact.url, base + '/contact');
   assert.equal(requests.length - 3, 8);
+});
+
+test('reads linked About and Contact evidence on conventional paths without fragments or subresources', async t => {
+  let about, contact;
+  const { requests } = network(t, url => {
+    if (url.pathname === '/robots.txt') return noRobots;
+    if (url.pathname === '/') return page('<title>Demo Business | Services</title>' +
+      '<p>Demo Business has worked with homeowners in the community on outdoor projects since 1995.</p>' +
+      `<a href="${about}#story">About</a><a href="${contact}#map">Contact</a>`);
+    if (url.pathname === about) return page('Demo Business is a family-owned landscape design company.');
+    if (url.pathname === contact) return page(`<p>Cumming, GA</p><p>office@${domain}</p><form action="/send"></form>`);
+    return { status: 404 };
+  });
+  for ([about, contact] of [
+    ['/about-us.html', '/contact-us.html'], ['/pages/about-us', '/company/contact/'],
+    ['/en-us/our-story/', '/en/contact'], ['/company/who-we-are', '/about/contact-us'],
+  ]) {
+    const start = requests.length;
+    const site = await captureSite(domain);
+    assert.deepEqual(requests.slice(start).map(r => r.url), [base + '/robots.txt', base + '/', base + contact, base + about]);
+    const draft = createReport(site, 'landscaping');
+    assert.equal(draft.contactUrl, base + contact);
+    assert.equal(draft.email, 'office@' + domain);
+  }
+});
+
+test('nested links still obey robots, rel, same-origin and query restrictions', async t => {
+  const { requests } = network(t, url => url.pathname === '/robots.txt'
+    ? rules('User-agent: *\nDisallow: /company/about')
+    : page('<a href="/company/about-us#team">About</a><a href="/pages/contact?submit=1#form">Contact</a>' +
+      '<a href="/account/contact">Account</a><a href="/company/contact" rel="nofollow">No follow</a>' +
+      '<a href="https://thirdparty.example/pages/contact">Other company</a>'));
+  const site = await captureSite(domain);
+  assert.deepEqual(Object.keys(site), ['home']);
+  assert.deepEqual(requests.map(r => r.url), [base + '/robots.txt', base + '/']);
 });
 
 test('rejects challenge, partial, oversized, failed or non-HTML responses', async t => {
