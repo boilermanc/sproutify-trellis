@@ -9,11 +9,19 @@ The [scheduled workflow](../.github/workflows/sweetwater-nightly.yml) runs on th
 3. A draft requires first-party evidence of the target service and area, local ownership, a published same-domain business inbox and a specific improvement. No personal or guessed addresses. Observations concern the captured HTML, including indexing directives, headings, metadata and structured business information. The report does not measure actual rankings or recommendations from AI services. No model or paid search API is called.
 4. The Hub checks domain, company name, inbox, suppressions and Sweetwater contact history again before accepting each report. It keeps up to five new drafts per evening in a private queue. A completed search may find none. The source changes periodically and the available local market is finite. Failed captures, ineligible businesses and prior contacts never count as new drafts.
 
+## Morning summary
+
+The [morning workflow](../.github/workflows/sweetwater-morning.yml) runs daily at 7:15 a.m. Eastern. The server uses the prior Eastern calendar date. It reports zero drafts, missing and interrupted searches as well as successful ones. Each selected business has a domain, trade and first observed outcome. The summary distinguishes a mention of franchising from a contact restriction. A skipped business may warrant human review. No eligibility rule is relaxed.
+
+Only the signed morning workflow on main can request delivery, between 7 a.m. and noon Eastern. The gateway checks the single configured destination against suppressions and builds the message itself. GitHub receives only a success or failure indicator. Retries for the same evening use the same Resend idempotency key. The owner gets a link to Trellis. The summary contains no prospect email addresses, draft text, raw pages or approval controls.
+
+Manual dispatch of **Sweetwater morning summary** on main is a readiness check. It verifies GitHub identity, private settings, the database read and rendering, then stops before the provider call. A passing check does not establish inbox delivery. To pause summary emails, disable only that workflow and cancel active summary runs. The nightly search and owner review queue continue independently.
+
 ## Access and recovery
 
-The GitHub runner uses short-lived OpenID Connect credentials. The gateway checks the GitHub signature, issuer, audience, repository and owner IDs, main ref, workflow and scheduled event. A pull request or manual dispatch cannot populate the queue. Only the gateway can call the worker RPCs through the Hub service role. A signed-in active owner session is required for the review RPCs. Approval never calls the gateway or a mail provider.
+The GitHub runner uses short-lived OpenID Connect credentials. The gateway checks the GitHub signature, issuer, audience, repository and owner IDs, main ref, workflow and event. A pull request or manual dispatch cannot populate the queue or send a summary. Only the gateway can call the worker RPCs through the Hub service role. A signed-in active owner session is required for the review RPCs. Approval never calls the gateway or a mail provider.
 
-For an approved production release, use Supabase Switchboard for the Trellis repository. Verify the default Hub binding, a current recovery point, the existing Sweetwater tables and a single active Trellis owner. Apply only [the new migration](../supabase/migrations/20261231132741_sweetwater_nightly.sql). Deploy only the [sweetwater-nightly function](../supabase/functions/sweetwater-nightly/index.ts) with platform JWT verification disabled for that function alone because it verifies GitHub's signed tokens itself. Confirm an unauthenticated POST returns 401 and that anonymous users cannot run the queue RPCs. No new long-lived credentials are needed.
+For an approved production release, use Supabase Switchboard for the Trellis repository. Verify the default Hub binding, a current recovery point, the existing Sweetwater tables and a single active Trellis owner. Verify the [nightly migration](../supabase/migrations/20261231132741_sweetwater_nightly.sql) is present before applying the [outcomes migration](../supabase/migrations/20261231152700_sweetwater_morning.sql). Set the approved delivery address privately as `SW_MORNING_RECIPIENT`. Reuse the existing `AI_VISIBILITY_EMAIL_FROM` and `RESEND_API_KEY` configuration. Never commit recipient addresses or keys. Deploy only the [sweetwater-nightly function](../supabase/functions/sweetwater-nightly/index.ts) with platform JWT verification disabled for that function alone because it verifies GitHub's signed tokens itself. Confirm an unauthenticated POST returns 401 and that anonymous users cannot run the queue or digest RPCs.
 
 Merge the reviewed branch into main only after the required review and checks. The existing deployment workflow publishes the frontend. Verify owner and non-owner access, then compare the first scheduled workflow's aggregate counts against the morning queue. Check that the backup reports an existing claim. A blocked website is an individual failure. An inaccessible directory, complete capture failure, interrupted claim or unavailable queue needs investigation. Inspect aggregate counters in the Actions log without printing pages, inboxes or tokens.
 
@@ -28,7 +36,7 @@ python -m pip install --only-binary=:all: -r workers/sweetwater-nightly/requirem
 python -B tests/sweetwater_nightly_discover_test.py
 npm run test:sweetwater-nightly
 npm run test:sweetwater-nightly-browser
-deno check --no-lock supabase/functions/sweetwater-nightly/index.ts
+deno check --no-config --no-lock --node-modules-dir=none supabase/functions/sweetwater-nightly/index.ts
 node node_modules/typescript/bin/tsc --noEmit --allowJs false
 node node_modules/typescript/bin/tsc --strict --noEmit --allowImportingTsExtensions --target ES2022 --module ESNext --moduleResolution bundler --skipLibCheck --types node workers/sweetwater-nightly/run.ts
 npm run build

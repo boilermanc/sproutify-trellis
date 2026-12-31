@@ -73,10 +73,12 @@ test('runner and gateway agree on the full draft-only protocol, renewing identit
   assert.equal(await queue.claim(night), true);
   assert.deepEqual(await queue.candidates(night, candidates.domains), ['one.example']);
   assert.equal(await queue.add(night, item), true);
-  await queue.finish(night, { checked: 1, failed: 0, added: 1, error: null });
+  const outcomes = [{ domain: item.domain, category: item.category, reason: 'queued' }];
+  await queue.finish(night, { checked: 1, failed: 0, added: 1, error: null }, outcomes);
   assert.equal(renewals, 4);
   assert.deepEqual(calls.map(([rpc]) => rpc),
-    ['sw_nightly_claim', 'sw_nightly_candidates', 'sw_nightly_add', 'sw_nightly_finish']);
+    ['sw_nightly_claim', 'sw_nightly_candidates', 'sw_nightly_add', 'sw_nightly_finish_v2']);
+  assert.deepEqual(calls.at(-1)[1].p_outcomes, outcomes);
 });
 
 test('only the scheduled main workflow can claim a night, with either GitHub subject format', async () => {
@@ -107,7 +109,9 @@ test('reject browsers, missing or invalid signatures and malformed bodies before
   for (const body of [
     '{', ' '.repeat(260001), { action: 'send', night }, { action: 'review', night },
     { ...claim, night: '2026-02-30' }, { ...claim, rpc: 'sw_nightly_review' },
-    { ...candidates, domains: Array(1001).fill('one.example') },
+    { ...candidates, domains: Array(6).fill('one.example') },
+    { ...finish, checked: 6 }, { ...finish, outcomes: [item] },
+    { ...finish, outcomes: [{ domain: item.domain, category: item.category, reason: 'approved' }] },
     ...['www.one.example', 'localhost', 'a.example:443', '127.0.0.1', 'https://one.example'].map(
       domain => ({ ...candidates, domains: [domain] })),
     { action: 'add', night, item: { ...item, status: 'approved' } },

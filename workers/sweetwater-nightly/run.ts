@@ -45,8 +45,8 @@ export function scheduledQueue(env: NodeJS.ProcessEnv, request = fetch): Queue {
       return result;
     },
     add: (night, item) => accepted({ action: 'add', night, item }),
-    async finish(night, { checked, failed, error }) {
-      await post({ action: 'finish', night, checked, failed, error });
+    async finish(night, { checked, failed, error }, outcomes) {
+      await post({ action: 'finish', night, checked, failed, error, outcomes });
     },
   };
 }
@@ -71,7 +71,7 @@ async function main() {
   const result = await runNight(night, scheduledQueue(process.env), directory, captureSite, reason => {
     skipped[reason] = (skipped[reason] || 0) + 1;
   });
-  // Only aggregate counts leave the worker. Never log pages, addresses, drafts, or credentials.
+  // Only aggregate counts go to the workflow log. Never log sites, addresses, drafts, or credentials.
   console.log(night, result ?? 'Already claimed', skipped);
   if (result?.error) process.exitCode = 1;
 }

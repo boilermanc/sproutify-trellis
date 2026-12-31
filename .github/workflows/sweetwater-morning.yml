@@ -1,0 +1,38 @@
+name: Sweetwater morning summary
+on:
+  schedule:
+    - cron: '15 7 * * *'
+      timezone: America/New_York
+  # Manual runs only verify configuration and rendering. The gateway checks the signed event.
+  workflow_dispatch:
+permissions:
+  id-token: write
+concurrency: sweetwater-morning
+jobs:
+  summary:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request morning summary or run a delivery-free check
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          github-token: ${{ github.token }}
+          script: |
+            const check = context.eventName === 'workflow_dispatch'
+            const endpoint = 'https://horvjqqifgrzxesuxtfm.supabase.co/functions/v1/sweetwater-nightly'
+            for (let attempt = 0; attempt < 3; attempt++) {
+              if (attempt) await new Promise(resolve => setTimeout(resolve, 15000 * attempt))
+              const identity = await core.getIDToken('trellis-sweetwater-nightly')
+              const response = await fetch(endpoint, {
+                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+                headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + identity },
+                body: JSON.stringify({ action: check ? 'check' : 'morning' })
+              }).catch(() => null)
+              if (response?.ok && (await response.json()).ok === true) {
+                core.info(check ? 'Delivery-free check passed.' : 'Morning summary accepted.')
+                return
+              }
+              if (response && response.status < 500 && response.status !== 429) break
+            }
+            core.setFailed('Could not confirm the morning summary. Check the Trellis gateway.')

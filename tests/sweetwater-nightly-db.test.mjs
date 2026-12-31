@@ -52,6 +52,7 @@ test('nightly drafts are review-only, bounded, deduplicated and gated by live ow
     CREATE TABLE branches (id uuid PRIMARY KEY, slug text, is_active boolean);
     INSERT INTO branches VALUES ('${sweetwater}','sweetwater-technology',true),('${otherBrand}','other-brand',true);
     CREATE TABLE email_suppressions (email text, scope text);
+    GRANT SELECT (email) ON email_suppressions TO service_role;
     CREATE TABLE profiles (id int, email text, branches jsonb, branch_consent jsonb,
       status text DEFAULT 'active', is_subscribed boolean DEFAULT true, marketing_pause boolean DEFAULT false);
     CREATE TABLE leads (id int, profile_id int, branch_id uuid);
@@ -216,6 +217,62 @@ test('nightly drafts are review-only, bounded, deduplicated and gated by live ow
   assert.equal(stale.items.length,5);
   await rpc("SELECT sw_nightly_finish($1,80,80,'capture_unavailable')",[tomorrow]);
   assert.deepEqual((await queue()).run,{ night:tomorrow,status:'failed',checked:80,failed:80,added:0,error:'capture_unavailable' });
+  await t.test('morning summary stores five bounded decisions without exposing the queue or bypassing suppressions', async () => {
+    const path = master.match(/import SWEETWATER_MORNING_SQL from '[.]\/supabase\/migrations\/(\d+_sweetwater_morning[.]sql)\?raw'/);
+    assert.ok(path && master.includes('${SWEETWATER_MORNING_SQL}'));
+    assert.ok(master.indexOf('${SWEETWATER_NIGHTLY_SQL}') < master.indexOf('${SWEETWATER_MORNING_SQL}'));
+    const morning = await readFile(new URL('../supabase/migrations/' + path[1], import.meta.url), 'utf8');
+    await exec(morning);
+    await exec(morning);
+    const day = '2027-01-06';
+    const digest = (date, recipient = 'owner@digest.example', role) =>
+      rpc('SELECT sw_morning_digest($1,$2)', [date,recipient], role);
+    const finish = (date, checked, failed, error, rows, role) =>
+      rpc('SELECT sw_nightly_finish_v2($1,$2,$3,$4,$5)', [date,checked,failed,error,JSON.stringify(rows)], role);
+    for (const role of ['anon','authenticated']) {
+      await reject(digest(night,undefined,role));
+      await reject(finish(day,0,0,null,[],role));
+    }
+    for (const recipient of [null, '', '  ', 'INFO@a.example', 'office@b.example', 'hello@c.example']) {
+      await reject(digest(night, recipient));
+    }
+    assert.deepEqual(await digest(night), {night,status:'completed',checked:80,failed:2,added:5,outcomes:null});
+    assert.equal(await digest(day), null);
+    await exec("SET LOCAL test.clock='2027-01-07T02:30:00Z'");
+    assert.equal(await claim(day), true);
+    const row = {domain:'garden6.example',category:'landscaping',reason:'trade'};
+    const initial = {night:day,status:'running',checked:0,failed:0,added:0,outcomes:null};
+    for (const invalid of [
+      null, {}, [null], [row,row], Array.from({length:6}, (_,i) => ({...row,domain:'site'+i+'.example'})),
+      [{...row,email:'info@site.example'}], [{...row,domain:'contact@example.com'}],
+      [{...row,domain:'www.example.com'}], [{...row,domain:'site.example/path'}],
+      [{...row,category:null}], [{...row,category:'other'}], [{domain:row.domain,category:row.category}],
+      [{...row,reason:'free text'}], [{...row,reason:'incomplete'}], [{...row,reason:'queued'}],
+    ]) await reject(finish(day,1,0,null,invalid),'23514');
+    await reject(finish(day,6,0,null,[]),'22023');
+    assert.deepEqual(await digest(day), initial);
+    assert.equal(await rpc('SELECT sw_nightly_add($1,$2)', [day,{...draft(6),capturedAt:'2027-01-07T02:31:00Z'}]),true);
+    const outcomes = ['queued','franchise','trade','unavailable','excluded'].map((reason,i) =>
+      ({...row, domain:draft(6+i).domain, reason}));
+    await finish(day,4,1,null,outcomes);
+    await reject(finish(day,0,0,null,[]),'22023');
+    assert.deepEqual(await digest(day), {night:day,status:'completed',checked:4,failed:1,added:1,outcomes});
+    assert.equal('outcomes' in (await queue()).run, false);
+
+    // An interrupted capture may leave both attempted and unattempted selections.
+    const later = '2027-01-07';
+    await exec("SET LOCAL test.clock='2027-01-08T02:30:00Z'");
+    assert.equal(await claim(later), true);
+    const partial = ['one.example','two.example'].map(domain => ({...row,domain,reason:'incomplete'}));
+    await finish(later,1,0,'worker_failed',partial);
+    assert.deepEqual(await digest(later), {night:later,status:'failed',checked:1,failed:0,added:0,outcomes:partial});
+    await exec("SET LOCAL test.clock='2027-01-09T02:30:00Z'");
+    assert.equal(await claim('2027-01-08'), true);
+    await finish('2027-01-08',0,0,null,[]);
+    assert.deepEqual((await digest('2027-01-08')).outcomes, []);
+    await exec('REVOKE SELECT (email) ON email_suppressions FROM service_role');
+    await reject(digest(day));
+  });
   await exec('ALTER TABLE sw_client_accounts RENAME TO unavailable');
   await assert.rejects(queue());
   await exec('ROLLBACK');
