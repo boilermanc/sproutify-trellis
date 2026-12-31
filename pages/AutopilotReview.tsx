@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CalendarDays, History, Lock, Pause, Play, RefreshCw } from 'lucide-react';
 import AutopilotReviewCard, { groupReviewItems, REVIEW_STATUS } from '../components/AutopilotReviewCard';
 import AutopilotBatch from '../components/AutopilotBatch';
 import { AgencyComparison, AgencySummary, WhyThisPost } from '../components/AutopilotAgency';
 import { agencySnapshot, checkedAgency, type AgencyClient, type AgencySnapshot } from '../services/autopilot/agency.ts';
+import { walkthroughFor, walkthroughPreview } from '../services/autopilot/frontage.ts';
 import {
   REVIEW_BRANDS, reviewAutopilot, reviewOrigin, type ReviewClient, type ReviewItem, type ReviewSnapshot,
 } from '../services/autopilot/review.ts';
@@ -36,6 +37,24 @@ export function reviewSelection(items: ReviewItem[], brand: string, origin: Orig
     return status === 'all' || status === item.status;
   });
   return { originCounts, statusCounts, groups: groupReviewItems(visible) };
+}
+
+function NextWalkthrough({ snapshot }: { snapshot: ReviewSnapshot }) {
+  const [open, setOpen] = useState(false);
+  // Use the full day's plan so filtering out a held issue cannot bring its preview back.
+  const preview = useMemo(() => snapshot.items.some(item => walkthroughFor(item, snapshot.day))
+    ? null : walkthroughPreview(snapshot.day), [snapshot]);
+  if (!preview) return null;
+  return (
+    <details className="rounded-2xl border border-sky-200 bg-sky-50"
+      onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer rounded-2xl p-4 text-sm font-semibold text-trellis-brand">
+        Preview Monday’s walkthrough · <time dateTime={preview.day}>{dateFormat.format(new Date(preview.day))}</time>
+        <span className="ml-2 inline-block font-normal text-trellis-muted">Read only · Outside the daily plan</span>
+      </summary>
+      {open && <AutopilotReviewCard preview day={preview.day} items={[preview.item]} />}
+    </details>
+  );
 }
 
 export default function AutopilotReview({
@@ -271,6 +290,7 @@ export default function AutopilotReview({
         <div role="status" className={feedback ? 'text-sm font-semibold text-emerald-800' : 'sr-only'}>
           {busy ? 'Updating daily review…' : feedback}
         </div>
+        {today && brand === 'frontageiq' && <NextWalkthrough snapshot={snapshot} />}
         {groups.length === 0 && <div className="tr-empty rounded-2xl">
           {snapshot.items.length === 0 ? 'No drafts were prepared for this date.' :
             <button type="button" className="tr-btn-ghost rounded-lg" onClick={clearFilters}>

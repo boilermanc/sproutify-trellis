@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isDiscoveryUrl } from './discoverySources.ts';
 import { BRAND_NAMES } from './types.ts';
+import { mentionsWalkthrough, walkthroughFor } from './frontage.ts';
 
 export const REVIEW_BRANDS: Record<string, string> = {
   ...BRAND_NAMES, frontageiq: 'Frontage IQ', '247-morning-brief': '24/7 Morning Brief',
@@ -65,7 +66,8 @@ export const snapshotSchema = z.strictObject({
   history: z.array(z.strictObject({ day, total: count, reviewed: count, held: count })),
   items: z.array(item).max(20),
 }).refine(s => new Set(s.items.map(i => i.brand + '/' + i.channel + '/' + reviewOrigin(i))).size === s.items.length
-  && new Set(s.items.map(i => i.id)).size === s.items.length);
+  && new Set(s.items.map(i => i.id)).size === s.items.length
+  && s.items.every(i => !mentionsWalkthrough(i) || walkthroughFor(i, s.day)));
 
 export type ReviewItem = z.infer<typeof item>;
 export type ReviewSnapshot = z.infer<typeof snapshotSchema>;

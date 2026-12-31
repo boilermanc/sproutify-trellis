@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { artworkFor, loadArtwork } from '../services/autopilot/artwork.ts';
 import { imageDigests } from '../services/autopilot/imageDigests.ts';
+import { walkthroughPreview } from '../services/autopilot/frontage.ts';
 import { catalogue, demos, thirdEdition } from '../supabase/functions/autopilot-discovery/catalogue.ts';
 import { sourcePack } from '../scripts/autopilot/seed.ts';
 import { REVIEW_BRANDS } from '../services/autopilot/review.ts';
@@ -208,6 +209,26 @@ test('Every shipped image has the expected credit, SHA-256, WebP structure and u
       verified.push(file);
     }
   }
+  const screens = new Set();
+  for (let n = 0; n < 13; n++) {
+    const day = new Date(Date.parse('2027-01-11') + n * 604800000).toISOString().slice(0, 10);
+    const art = artworkFor(walkthroughPreview(day).item, day);
+    assert.equal(art.kind, 'App demo');
+    assert.match(art.credit, /hypothetical starting case/);
+    assert.match(art.file, /^frontageiq\/walk-(costs|lots|purchase)\.webp$/);
+    if (screens.has(art.file)) continue;
+    screens.add(art.file);
+    const data = read(art.file);
+    assert.equal(createHash('sha256').update(data).digest('hex'), art.digest);
+    assert.ok(data.length <= 2_000_000);
+    assert.equal(data.toString('ascii', 0, 4), 'RIFF');
+    assert.equal(data.readUInt32LE(4) + 8, data.length);
+    assert.equal(data.toString('ascii', 8, 16), 'WEBPVP8 ');
+    assert.equal(data.readUInt16LE(26), 1080);
+    assert.equal(data.readUInt16LE(28), 912);
+    verified.push(art.file);
+  }
+  assert.equal(screens.size, 3);
   assert.deepEqual(verified.sort(), Object.keys(imageDigests).sort());
   assert.equal(new Set(Object.values(imageDigests)).size, verified.length);
 });
