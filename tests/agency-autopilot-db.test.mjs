@@ -6,6 +6,7 @@ import { batchFixture, id, user } from './helpers/autopilot-batch-fixture.mjs';
 import { checkedAgency } from '../services/autopilot/agency.ts';
 import { snapshotSchema } from '../services/autopilot/review.ts';
 import { BRAND_SITES } from '../services/autopilot/discoverySources.ts';
+import { catalogue } from '../supabase/functions/autopilot-discovery/catalogue.ts';
 
 const baselineDay = '2026-12-31';
 const dailyDay = '2027-01-01';
@@ -92,10 +93,13 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
   const baseline = await review('snapshot', {});
   assert.equal(baseline.day, baselineDay);
   const agency = await installed('AUTOPILOT_AGENCY_SQL');
+  const artwork = await installed('AUTOPILOT_ART_LIBRARY_SQL');
   await exec(agency);
+  await exec(artwork);
 
   await t.test('upgrades and replays keep existing drafts, delivery locks and all three timers intact', async () => {
     await exec(agency);
+    await exec(artwork);
     await exec(discover);
     assert.deepEqual(await review('snapshot', {}), baseline);
     assert.equal(await requests(), 1);
@@ -110,6 +114,27 @@ test('Autopilot agency uses a bounded daily ledger and a separate read-only comp
       assert.equal(await scalar("SELECT has_function_privilege($1,'private.autopilot_compare()','EXECUTE')", [role]), false);
       assert.equal(await scalar(`SELECT has_table_privilege($1,'private.autopilot_agency_runs',
         'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')`, [role]), false);
+    }
+  });
+
+  await t.test('the private validator admits only each brand’s own catalogued art and text cards', async () => {
+    await exec(artwork);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+      assert.equal(await scalar("SELECT has_function_privilege($1,'private.autopilot_agency_trace(text,jsonb,boolean)','EXECUTE')", [role]), false);
+    }
+    const ids = new Set(Object.values(catalogue).flatMap(entries => entries.map(([id]) => id)));
+    for (const slug of [...slugs, 'pera-home']) {
+      const allowed = (catalogue[slug] ?? []).map(([id]) => id);
+      const candidates = [...ids, '../pera/photo', 'unknown', 'https://invalid.example/image.webp'];
+      if (slugs.includes(slug)) {
+        candidates.push('type');
+        allowed.push('type');
+      }
+      const accepted = await scalar(`SELECT coalesce(jsonb_agg(id ORDER BY id), '[]'::jsonb)
+        FROM jsonb_array_elements_text($1::text::jsonb) AS candidates(id)
+        WHERE private.autopilot_agency_trace($2, $3::text::jsonb || jsonb_build_object('art', id), false)`,
+      [JSON.stringify(candidates), slug, JSON.stringify(trace(slug))]);
+      assert.deepEqual(accepted.sort(), allowed.sort(), slug);
     }
   });
 

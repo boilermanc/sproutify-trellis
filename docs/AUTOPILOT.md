@@ -28,6 +28,8 @@ Open **Why this post?** for pitches, draft openings, ratings and the editor's re
 
 The art director chooses one [approved image description](../supabase/functions/autopilot-discovery/catalogue.ts) or an intentional type card. The editor checks the description and the browser verifies the asset bytes. Check the finished image visually. Paired Facebook and Instagram drafts share one 1080 × 1350 graphic.
 
+Pera starts with one detail a listener might ask about and gives the storyteller room to pass. Consent to record and permission to share are separate. Sweetwater Technology follows one fictional test job through a concrete check. The editorial votes and final review look for reversed consent, assumed memories, generic advice and promises of results.
+
 On December 31, 2026 **Compare drafts** shows the morning originals and a read-only second pass together. Its five calls per brand combine the creative and art decisions, leaving a separate final edit. The existing seven calls plus up to 35 additional calls fit the same daily limits. These alternatives have no review, upload, scheduling or delivery path. Original decisions stay on the daily screen.
 
 ### Phase 3 artwork
@@ -37,7 +39,19 @@ Open **Autopilot → Discovery**, check the image credit and caption together, t
 The [first collection](../services/autopilot/artwork.ts) applies to the December 30, 2026 discovery batch and subsequent review days. Earlier drafts and the December 30 library retain their original type cards. The same saved question, headline, brand and date select the same image across both channels. The collection may reuse an image. An unmatched subject gets a branded type card. If a matched image fails to load, verify or render, **Mark reviewed** and download stay unavailable. Hold the draft and check the image before proceeding.
 
 - **Brand photo** uses the public ATL Urban Farms gallery. The original files under `email-assets/atlurbanfarms/gallery/` were `1796767245122_kih4kt_ATL-greenhouse-brightened.jpg` and `1785874174479_greenhouse__1_.png`. The WebPs contain no customer data.
-- **AI illustration** covers original illustrations created for Trellis and the existing Rejoice opening artwork (`assets/rejoice-dawn.jpg`). From December 31, 2026 each brand has one additional illustration. The collection now has 23 assets, including the two ATL photos. Illustrations do not establish a real location, event, property condition or product feature. Verify claims separately against the draft evidence.
+- **AI illustration** covers original illustrations created for Trellis and the existing Rejoice opening artwork (`assets/rejoice-dawn.jpg`). December 31, 2026 added one illustration per brand for 23 assets. Illustrations do not establish a real location, event, property condition or product feature. Verify claims separately against the draft evidence.
+
+### January 1 artwork and product demonstrations
+
+The third collection brings the total to **41**. It adds nine original illustrations, two brand photos, six demonstrations and a disclosed design concept. Keep earlier files and rules for historical cards.
+
+- **App demo** artwork uses first-party store previews with sample data. Rekkrd screens come from `crowe_collection@75339e6/docs/app-store/screenshots/v1.2/source/` (spins, wantlist, stakkd). Rejoice screens come from `rejoice@d69abe8/docs/marketing/store-screenshots/final/apple/` (02, 06, 08). Each graphic labels examples, including sample prices. A screenshot alone cannot establish a live fact or offer.
+- **AI concept** uses `lantern@1fe7e92/sites/pera-launch/assets/hero-v16-poster.jpg`, with the development disclosure on the image. Only Pera's approved tabletop design reference can select it.
+- **Brand photo** additions come from the public ATL Urban Farms About page (`atlurbanfarms@6bbd3f3/components/AboutPage.tsx`, lines 168 and 245). The two crops use `story-image_url-1770243474872.jpg` and `seedlings-image_url-1770243906338.jpg`.
+
+The same six requests cover demonstration days. The strategist can pitch one relevant walkthrough. A product view is optional and unavailable for seven days after any product view from that brand. It requires the matching source title and path, a matching feature in each caption, a selection by the art director and a final editorial check. Library keyword selection cannot assign one. No generated user interfaces or live customer data are needed. Run `npm run dev:autopilot` and check `/?view=autopilot&agency=daily` for synthetic examples.
+
+Release between discovery runs. Apply just the `autopilot_art_library` migration to extend the private validator, confirm the previous grants, then verify the UI and all asset digests before enabling the new choices via the updated discovery worker. Keep delivery off. To stop new selections, roll back the discovery worker first. Retain the backward-compatible validator, frontend and files for existing pins. Only restore the prior validator and UI if no saved drafts use the new edition.
 
 Use only cleared public artwork. Keep the files under `public/autopilot/<brand>/`, check their centered 1080 × 912 crops and pin SHA-256 values in [imageDigests.ts](../services/autopilot/imageDigests.ts). The browser checks same-origin WebP bytes before drawing. It never takes an image URL from a model or source page. Preserve existing assets and rules. Add new collections with a future effective review date and update the date, brand, layout and integrity tests. To recover from a bad release, redeploy the preceding frontend build. No database or worker rollback is required.
 

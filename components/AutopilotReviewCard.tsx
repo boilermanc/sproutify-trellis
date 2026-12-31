@@ -102,7 +102,8 @@ export default function AutopilotReviewCard(props: CardProps) {
     : source.evidence.includes('Editorial fallback from brand evidence.') ? 'Editorial fallback' : 'Brand evidence only';
   const canvas = useRef<HTMLCanvasElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
-  const visual = useMemo(() => artworkFor({ brand, topicId, question, card }, day), [brand, topicId, question, card, day]);
+  const visual = useMemo(() => artworkFor({ brand, topicId, question, card, source }, day),
+    [brand, topicId, question, card, source, day]);
   const [rendered, setRendered] = useState<{ card: typeof card; visual: typeof visual; ok: boolean } | null>(null);
   const current = rendered?.card === card && rendered.visual === visual;
   const ready = current && rendered.ok;

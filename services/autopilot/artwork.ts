@@ -1,4 +1,4 @@
-import { catalogue } from '../../supabase/functions/autopilot-discovery/catalogue.ts';
+import { catalogue, demoMatches, demos } from '../../supabase/functions/autopilot-discovery/catalogue.ts';
 import { z } from 'zod';
 import { REVIEW_BRANDS, type ReviewItem, reviewOrigin } from './review.ts';
 import { imageDigests } from './imageDigests.ts';
@@ -7,12 +7,12 @@ export type Artwork = Readonly<{
   brand: string;
   file: string;
   digest: string;
-  kind: 'Brand photo' | 'AI illustration';
+  kind: 'Brand photo' | 'AI illustration' | 'App demo' | 'AI concept';
   credit: string;
   description: string;
 }>;
 
-type Subject = Pick<ReviewItem, 'brand' | 'topicId' | 'question' | 'card'>;
+type Subject = Pick<ReviewItem, 'brand' | 'topicId' | 'question' | 'card'> & Partial<Pick<ReviewItem, 'source'>>;
 const reviewDate = z.iso.date();
 
 export function artworkFor(item: Subject, day: string): Artwork | null {
@@ -32,14 +32,20 @@ export function artworkFor(item: Subject, day: string): Artwork | null {
     (!from || day >= from) && (pin === undefined ? subject.test(text) : pin === id));
   if (!visual) return null; // Do not substitute a photo from an unrelated topic.
   const [id, description] = visual;
+  const demo = demos.find(d => d.brand === brand && d.id === id);
+  if (demo && !demoMatches(demo, item.source)) return null;
   const file = brand + '/' + id + '.webp';
   const digest = imageDigests[file] ?? '';
+  const base = { brand, file, digest, description };
+  if (demo) return demo.id === 'concept'
+    ? { ...base, kind: 'AI concept', credit: 'Pera design in development' }
+    : { ...base, kind: 'App demo', credit: REVIEW_BRANDS[brand] + ' app · sample data' };
+  if (brand === 'atlurbanfarms' && (id === 'entrance' || id === 'propagation')) {
+    return { ...base, kind: 'Brand photo', credit: 'ATL Urban Farms · About the farm' };
+  }
   const isGalleryPhoto = brand === 'atlurbanfarms' && (id === 'greenhouse' || id === 'seedlings');
   return {
-    brand,
-    file,
-    digest,
-    description,
+    ...base,
     kind: isGalleryPhoto ? 'Brand photo' : 'AI illustration',
     credit: isGalleryPhoto
       ? 'ATL Urban Farms gallery'

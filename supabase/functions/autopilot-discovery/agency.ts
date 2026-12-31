@@ -1,6 +1,7 @@
 import { sanitizePII } from '../_shared/trend-radar.mjs';
 import { type Brand, type Reference, validateCopy } from './writer.ts';
 import { libraryQuestions } from './library-questions.ts';
+import { demoMatches, demos, thirdEdition } from './catalogue.ts';
 import { repeatsTopic } from './topics.ts';
 import { artDirection, directing, editing, editorialBrief, judging, strategy, writing } from './agency-prompts.ts';
 
@@ -109,6 +110,7 @@ function memory(ctx: Brand, day: string) {
       lastWeek, lastMonth: [...month].slice(0, 24), library,
     },
     recentArt: [...images].slice(0, 3),
+    recentDemo: demos.some(d => d.brand === ctx.brand && images.has(d.id)),
   };
 }
 
@@ -130,11 +132,18 @@ export async function runAgency({ ctx, day, signal, steps, ask, art }: Inputs): 
   const refs = [...new Map(ctx.sources.map(r => [r.path + ' ' + r.title, r])).values()];
   if (!refs.length) return { hold: 'No approved brand evidence available.' };
   const sources = refs.map(({ title, evidence }, i) => ({ id: i + 1, title, evidence }));
-  const { exclusions, prior, recentArt } = memory(ctx, day);
+  const { exclusions, prior, recentArt, recentDemo } = memory(ctx, day);
+  const productArt = demos.filter(d => d.brand === brand);
+  const eligible = steps === 6 && day >= thirdEdition && !recentDemo
+    ? productArt.filter(d => art.some(a => a.id === d.id) && refs.some(r => demoMatches(d, r))) : [];
+  const features = eligible.filter(d => d.id.startsWith('screen-')).map(d => d.title);
+  const suggestion = features.length
+    ? ' Where fresh, include one practical walkthrough pitch using one of these sources: ' + features.join(', ') + '.'
+    : '';
   const context = { day, publicContext: signal?.detail ?? null };
   const paired = ['atlurbanfarms', 'rekkrd', 'rejoice'].includes(brand);
   const brief = editorialBrief(brand) + ' ';
-  const ideas = parseIdeas(await ask('ideas', brief + strategy, { ...context, sources, ...exclusions },
+  const ideas = parseIdeas(await ask('ideas', brief + strategy + suggestion, { ...context, sources, ...exclusions },
     object({ ideas: list({ theme: text, source: integer }, '5') }), .88), refs);
   if (!ideas) return { hold: 'The strategist did not return five safe pitches tied to valid sources.' };
   const old = new Set([...prior, ...ctx.recent.map(r => r.question)].map(normalized));
@@ -169,7 +178,8 @@ export async function runAgency({ ctx, day, signal, steps, ask, art }: Inputs): 
   const answers = drafts.map(d => d && normalized(d.answer));
   if (new Set(answers).size === 1) return { hold: 'The writer returned the same execution three times.' };
   const candidates = drafts.map((draft, i) => draft ? { id: i + 1, ...draft } : { id: i + 1, excluded: true });
-  const options = [...art, { id: 'type', description: 'Text only. Use the brand typography.' }];
+  const options = [...art.filter(a => !productArt.some(d => d.id === a.id)),
+    { id: 'type', description: 'Text only. Use the brand typography.' }];
   const artField = { type: 'STRING', enum: options.map(o => o.id) };
   const menu = { options, recentArt };
   // On comparison day the earlier writer already spent one call per brand.
@@ -186,8 +196,18 @@ export async function runAgency({ ctx, day, signal, steps, ask, art }: Inputs): 
     i => !drafts[i] || answers.indexOf(answers[i]) !== i);
   if (!directed) return { hold: 'No execution cleared the creative and evidence checks.' };
   const copy = drafts[directed.winner]!;
+  // Offer the real screen only after the winning execution is known. Both
+  // captions share the same image, so each must cover its specific feature.
+  const demo = eligible.find(d => demoMatches(d, refs[idea.source - 1]) &&
+    d.feature.test(copy.question + ' ' + copy.answer) && (!paired || d.feature.test(copy.instagram ?? '')));
+  if (demo) {
+    options.push({ id: demo.id, description: demo.description });
+    artField.enum.push(demo.id);
+  }
   const artwork = compact ? { art: directed.vote.art }
-    : await ask('art', brief + artDirection, { ...selected, copy, ...menu }, object({ art: artField }), .2);
+    : await ask('art', brief + artDirection + (demo
+      ? ' Prefer the product view when it illustrates the exact action. Demo data never proves a claim.' : ''),
+      { ...selected, copy, ...menu }, object({ art: artField }), .2);
   const chosen = exact(artwork, { art: true }) ? options.find(o => o.id === artwork.art) : null;
   if (!chosen) return { hold: 'The art choice was outside the approved brand library.' };
   const checks = { grounded: flag, fresh: flag, voice: flag, visual: flag, useSignal: flag, reason: text };

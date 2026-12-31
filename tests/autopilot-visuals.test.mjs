@@ -4,6 +4,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { artworkFor, loadArtwork } from '../services/autopilot/artwork.ts';
 import { imageDigests } from '../services/autopilot/imageDigests.ts';
+import { catalogue, demos, thirdEdition } from '../supabase/functions/autopilot-discovery/catalogue.ts';
+import { sourcePack } from '../scripts/autopilot/seed.ts';
 import { REVIEW_BRANDS } from '../services/autopilot/review.ts';
 import { BRANDS } from '../services/autopilot/types.ts';
 import { backupDraft } from '../supabase/functions/autopilot-discovery/backup.ts';
@@ -171,7 +173,43 @@ test('Every shipped image has the expected credit, SHA-256, WebP structure and u
       verified.push(file);
     }
   }
+  for (const [brand, assets] of Object.entries(catalogue)) {
+    const edition = assets.filter(([, , , from]) => from === thirdEdition);
+    assert.ok(edition.length >= 2, brand);
+    for (const [id, description] of edition) {
+      const file = brand + '/' + id + '.webp';
+      const demo = demos.find(d => d.brand === brand && d.id === id);
+      const row = subject(brand, 'What do you notice first?');
+      row.card.creativeDirectionId = 'agency:' + id;
+      if (demo) {
+        assert.equal(artworkFor(row, thirdEdition), null, 'Missing feature evidence');
+        row.source = sourcePack().find(r => r.brand === brand && r.source.title === demo.title).source;
+        const wrong = { ...row.source, path: row.source.path + '0' };
+        assert.equal(artworkFor({ ...row, source: wrong }, thirdEdition), null);
+        assert.equal(artworkFor({ ...row, source: { ...row.source, title: 'Unrelated' } }, thirdEdition), null);
+      }
+      assert.equal(artworkFor(row, next), null);
+      const art = artworkFor(row, thirdEdition);
+      assert.equal(art?.file, file);
+      assert.equal(art.description, description);
+      assert.equal(art.kind, demo ? (brand === 'pera' ? 'AI concept' : 'App demo')
+        : brand === 'atlurbanfarms' ? 'Brand photo' : 'AI illustration');
+      assert.ok(art.credit.includes(demo ? (brand === 'pera' ? 'in development' : 'sample data')
+        : brand === 'atlurbanfarms' ? 'About' : 'original'));
+      const data = read(file);
+      assert.ok(data.length <= 2_000_000);
+      assert.equal(createHash('sha256').update(data).digest('hex'), art.digest, file);
+      assert.equal(data.toString('ascii', 0, 4), 'RIFF');
+      assert.equal(data.readUInt32LE(4) + 8, data.length);
+      assert.equal(data.toString('ascii', 8, 16), 'WEBPVP8 ');
+      assert.equal(data.toString('hex', 23, 26), '9d012a');
+      assert.equal(data.readUInt16LE(26), 1080);
+      assert.equal(data.readUInt16LE(28), 912);
+      verified.push(file);
+    }
+  }
   assert.deepEqual(verified.sort(), Object.keys(imageDigests).sort());
+  assert.equal(new Set(Object.values(imageDigests)).size, verified.length);
 });
 
 const visual = () => artworkFor(subject('rekkrd', 'Where is the needle?'), launch);
