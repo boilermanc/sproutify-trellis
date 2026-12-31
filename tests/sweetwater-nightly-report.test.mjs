@@ -54,6 +54,17 @@ test('report missing image descriptions with a count and no image URLs or claims
   assert.doesNotMatch(JSON.stringify(draft), /photo1|photo2/);
 });
 
+test('indexing checks consider each complete directive, excluding parameter values and partial names', () => {
+  const head = description + ld;
+  for (const header of ['noarchive, noindex', 'max-snippet:40, NONE, noarchive', 'follow NOINDEX']) {
+    assert.match(report({ head, header }).findings[0].evidence, /X-Robots-Tag header/);
+  }
+  for (const directive of ['max-image-preview:none', 'max-image-preview: none', 'other-noindex', 'noindex-extra']) {
+    assert.equal(report({ head, header: directive }), null);
+    assert.equal(report({ head: head + '<meta name="robots" content="' + directive + '">' }), null);
+  }
+});
+
 test('accepts a published first-party role mailto without carrying over query parameters', () => {
   const contact = contactPage('<a href="mailto:Projects%40Quillpine.example?body=untrusted&amp;cc=abc">Get in touch</a>');
   const draft = report({ inbox: '' }, contact);

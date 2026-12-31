@@ -6,6 +6,7 @@ import { addAbortSignal } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import robotsParser from 'robots-parser';
+import { robotsBlocks } from './robots.ts';
 
 export type CapturedPage = { url: string; html: string; capturedAt: string; xRobotsTag?: string };
 export type SiteCapture = { home: CapturedPage; contact?: CapturedPage; about?: CapturedPage };
@@ -95,8 +96,7 @@ async function readBody(response: IncomingMessage, robots: boolean) {
 }
 
 function linkedPages(home: CapturedPage): { contact?: URL; about?: URL } {
-  const noFollow = /\b(?:nofollow|none)\b/i;
-  if (noFollow.test(home.xRobotsTag || '')) return {};
+  if (robotsBlocks(home.xRobotsTag, 'nofollow', bot)) return {};
   const nodes: DefaultTreeAdapterMap['node'][] = [parse(home.html)];
   const from = new URL(home.url);
   const links: { contact?: URL; about?: URL } = {};
@@ -106,8 +106,8 @@ function linkedPages(home: CapturedPage): { contact?: URL; about?: URL } {
       const attr = (name: string) => node.attrs.find(a => a.name === name)?.value || '';
       if (node.tagName === 'base' && attr('href') && URL.parse(attr('href'), home.url)?.href !== home.url) return {};
       if (node.tagName === 'meta' && ['robots', bot.toLowerCase()].includes(attr('name').toLowerCase()) &&
-        noFollow.test(attr('content'))) return {};
-      if (node.tagName === 'a' && !noFollow.test(attr('rel'))) {
+        robotsBlocks(attr('content'), 'nofollow')) return {};
+      if (node.tagName === 'a' && !robotsBlocks(attr('rel'), 'nofollow')) {
         const href = attr('href');
         const path = href.length <= 2048 && URL.parse(href, from)?.pathname;
         if (path) {

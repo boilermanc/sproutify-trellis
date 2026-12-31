@@ -120,6 +120,30 @@ test('skips blocked or ambiguous robots policies, repeat redirects and nonpublic
   assert.ok(requests.length - count <= 8);
 });
 
+test('image preview limits do not block contact and about pages, but standalone crawler restrictions do', async t => {
+  let header, content;
+  network(t, url => {
+    if (url.pathname === '/robots.txt') return noRobots;
+    if (url.pathname !== '/') return page('Details');
+    return page('<meta name="robots" content="' + content + '"><a href="/contact">Contact</a><a href="/about">About</a>',
+      { 'x-robots-tag': header });
+  });
+  for (const [tag, meta, follow] of [
+    ['max-image-preview:none', 'index, follow', true],
+    ['noarchive', 'max-image-preview: none, index', true],
+    ['max-image-preview:none, NoFollow', '', false],
+    ['noarchive, NONE', '', false],
+    ['SweetwaterReviewBot: nofollow', '', false],
+    ['', 'max-image-preview:none, nofollow', false],
+  ]) {
+    header = tag;
+    content = meta;
+    const site = await captureSite(domain);
+    assert.equal(!!site.contact, follow, tag + meta);
+    assert.equal(!!site.about, follow, tag + meta);
+  }
+});
+
 test('checks robots for each contact page and does not follow nofollow links or forms', async t => {
   let robots, html;
   const { requests } = network(t, url => url.pathname === '/robots.txt' ? robots : page(html));

@@ -1,6 +1,7 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import type { ProspectDraft } from '../../services/sweetwaterNightlyTypes.ts';
 import type { CapturedPage, SiteCapture } from './capture.ts';
+import { robotsBlocks } from './robots.ts';
 
 type Finding = ProspectDraft['findings'][number];
 type Element = DefaultTreeAdapterMap['element'];
@@ -93,7 +94,7 @@ function inspect(page: CapturedPage, domain: string) {
       if (tag === 'meta') {
         const name = attr(node, 'name').toLowerCase(), content = attr(node, 'content');
         if (name === 'description') description ||= content;
-        if (name === 'robots' && /(?:^|[\s,])(?:noindex|none)(?:$|[\s,])/i.test(content)) noindex = 'robots meta tag';
+        if (name === 'robots' && robotsBlocks(content, 'noindex')) noindex = 'robots meta tag';
         if (attr(node, 'property').toLowerCase() === 'og:site_name' && names.length < 20) names.push(content);
       }
       if (tag === 'h1') headings++;
@@ -122,7 +123,7 @@ function inspect(page: CapturedPage, domain: string) {
   // Match a whole address, even when inline styling splits a personal address into several nodes.
   const addresses = plain.join('').matchAll(/(?:^|[\s(<,;:])([a-z]+@[a-z0-9.-]+)(?=$|[\s)>,;:!?])/gi);
   for (const address of addresses) inboxes.add(address[1].replace(/\.$/, '').toLowerCase());
-  if (/^(?:noindex|none)(?:$|[\s,])/i.test(page.xRobotsTag?.trim() ?? '')) noindex = 'X-Robots-Tag header';
+  if (robotsBlocks(page.xRobotsTag, 'noindex')) noindex = 'X-Robots-Tag header';
   const email = roles.map(role => role + '@' + domain).find(address => inboxes.has(address));
   return { url: page.url, title, description, text: clean(text.join(' ')), email, names, businesses, noindex, jsonLd, headings, missingAlt };
 }
