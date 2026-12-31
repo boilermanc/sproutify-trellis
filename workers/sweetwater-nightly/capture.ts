@@ -8,7 +8,7 @@ import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import robotsParser from 'robots-parser';
 import { robotsBlocks } from './robots.ts';
 
-export type CapturedPage = { url: string; html: string; capturedAt: string; xRobotsTag?: string };
+export type CapturedPage = { url: string; html: string; capturedAt: string; xRobotsTag?: string | string[] };
 export type SiteCapture = { home: CapturedPage; contact?: CapturedPage; about?: CapturedPage };
 
 const bot = 'SweetwaterReviewBot';
@@ -107,7 +107,7 @@ function linkedPages(home: CapturedPage): { contact?: URL; about?: URL } {
       if (node.tagName === 'base' && attr('href') && URL.parse(attr('href'), home.url)?.href !== home.url) return {};
       if (node.tagName === 'meta' && ['robots', bot.toLowerCase()].includes(attr('name').toLowerCase()) &&
         robotsBlocks(attr('content'), 'nofollow')) return {};
-      if (node.tagName === 'a' && !robotsBlocks(attr('rel'), 'nofollow')) {
+      if (node.tagName === 'a' && !attr('rel').toLowerCase().split(/[\t\n\f\r ]+/).includes('nofollow')) {
         const href = attr('href');
         const path = href.length <= 2048 && URL.parse(href, from)?.pathname;
         if (path) {
@@ -173,7 +173,8 @@ export async function captureSite(website: string, options: { signal?: AbortSign
       if (!missing && statusCode !== 200) throw unavailable();
       const html = missing ? '' : await readBody(response, robots);
       if (!robots && !/<body[\s>]/i.test(html)) throw unavailable();
-      const xRobotsTag = headers['x-robots-tag']?.toString();
+      // Keep each field line separate so an agent prefix cannot scope the next header.
+      const xRobotsTag = response.headersDistinct?.['x-robots-tag'] ?? headers['x-robots-tag'];
       return { url: url.href, html, capturedAt: new Date().toISOString(), xRobotsTag };
     } finally {
       response.destroy();

@@ -134,6 +134,9 @@ test('image preview limits do not block contact and about pages, but standalone 
     ['max-image-preview:none, NoFollow', '', false],
     ['noarchive, NONE', '', false],
     ['SweetwaterReviewBot: nofollow', '', false],
+    ['SweetwaterReviewBot: noarchive, nofollow', '', false],
+    ['otherbot: noarchive, nofollow', '', true],
+    ['otherbot: nofollow, SweetwaterReviewBot: none', '', false],
     ['', 'max-image-preview:none, nofollow', false],
   ]) {
     header = tag;
@@ -151,6 +154,7 @@ test('checks robots for each contact page and does not follow nofollow links or 
     [rules('User-agent: *\nDisallow: /%63ontact*'), '<a href="/contact-us">Link</a>'],
     [noRobots, '<meta name="robots" content="none"><a href="/contact">Link</a>'],
     [noRobots, '<a rel="nofollow" href="/contact">Link</a><form action="/contact"></form>'],
+    [noRobots, '<a rel="custom: NoFoLlOw\texternal" href="/contact">Link</a>'],
     [noRobots, '<a href="/contact?submit=true">Link</a>'],
   ]) {
     robots = policy;

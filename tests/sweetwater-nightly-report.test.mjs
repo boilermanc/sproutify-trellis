@@ -63,6 +63,12 @@ test('indexing checks consider each complete directive, excluding parameter valu
     assert.equal(report({ head, header: directive }), null);
     assert.equal(report({ head: head + '<meta name="robots" content="' + directive + '">' }), null);
   }
+  for (const header of ['otherbot: noindex, noarchive', 'otherbot: noarchive, noindex',
+    'otherbot: max-image-preview:none, noindex']) {
+    assert.equal(report({ head, header }), null);
+  }
+  // A second header line starts a new scope, even after a scoped first line.
+  assert.match(report({ head, header: ['otherbot: noarchive', 'noindex'] }).findings[0].evidence, /X-Robots-Tag/);
 });
 
 test('accepts a published first-party role mailto without carrying over query parameters', () => {
