@@ -210,13 +210,13 @@ test('Every shipped image has the expected credit, SHA-256, WebP structure and u
     }
   }
   const screens = new Set();
-  for (let n = 0; n < 13; n++) {
+  for (let n = 0; n < 104; n++) {
     const day = new Date(Date.parse('2027-01-11') + n * 604800000).toISOString().slice(0, 10);
     const art = artworkFor(walkthroughPreview(day).item, day);
     assert.equal(art.kind, 'App demo');
-    assert.match(art.credit, /hypothetical starting case/);
-    assert.match(art.file, /^frontageiq\/walk-(costs|lots|purchase)\.webp$/);
-    if (screens.has(art.file)) continue;
+    assert.match(art.credit, /FrontageIQ · Site details/);
+    assert.match(art.file, /^frontageiq\/land-[0-9]{6}\.webp$/);
+    assert.ok(!screens.has(art.file));
     screens.add(art.file);
     const data = read(art.file);
     assert.equal(createHash('sha256').update(data).digest('hex'), art.digest);
@@ -228,7 +228,15 @@ test('Every shipped image has the expected credit, SHA-256, WebP structure and u
     assert.equal(data.readUInt16LE(28), 912);
     verified.push(art.file);
   }
-  assert.equal(screens.size, 3);
+  assert.equal(screens.size, 104);
+  // The earlier release's three calculator illustrations are immutable.
+  // None can substitute for an individual parcel's Site details panel.
+  for (const id of ['walk-costs', 'walk-lots', 'walk-purchase']) {
+    const file = 'frontageiq/' + id + '.webp';
+    assert.equal(createHash('sha256').update(read(file)).digest('hex'), imageDigests[file]);
+    assert.ok(!screens.has(file));
+    verified.push(file);
+  }
   assert.deepEqual(verified.sort(), Object.keys(imageDigests).sort());
   assert.equal(new Set(Object.values(imageDigests)).size, verified.length);
 });

@@ -11,8 +11,9 @@ import '../../index.css';
 const noop = () => {};
 const query = new URLSearchParams(window.location.search);
 const mode = query.get('agency');
+const walk = query.get('walkthrough');
 const fixture = mode === 'comparison' || mode === 'daily'
-  ? agencyPreview(mode, query.has('hold'), query.has('walkthrough')) : null;
+  ? agencyPreview(mode, query.has('hold'), walk === 'hold' || walk === 'size' ? walk : walk !== null) : null;
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <Layout activeView="autopilot" onViewChange={noop} onOpenHelpArticle={noop} onOpenHelpCenter={noop}

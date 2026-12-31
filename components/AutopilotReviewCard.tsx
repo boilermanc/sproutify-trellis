@@ -7,6 +7,7 @@ import { BRAND_SITES, isDiscoveryUrl } from '../services/autopilot/discoverySour
 import { CARD_SIZE, drawCard } from '../utils/cardRenderer';
 import { artworkFor, loadArtwork } from '../services/autopilot/artwork.ts';
 import { walkthroughFor } from '../services/autopilot/frontage.ts';
+import { SERIES_TITLE } from '../services/autopilot/frontageIssues.ts';
 import { drawAutopilotArtwork } from '../utils/autopilotArtwork';
 import FrontageWalkthrough from './FrontageWalkthrough';
 
@@ -101,7 +102,8 @@ export default function AutopilotReviewCard(props: CardProps) {
   const { brand, card, source, question, topicId } = item;
   const walkthrough = useMemo(() => walkthroughFor(item, day), [item, day]);
   const discovery = reviewOrigin(item) === 'fresh';
-  const link = discovery && source.url && isDiscoveryUrl(brand, source.url) ? source.url : null;
+  // Weekly cases link directly to their saved parcel. They have no live observation time.
+  const link = !walkthrough && discovery && source.url && isDiscoveryUrl(brand, source.url) ? source.url : null;
   const publicObservation = link !== null && link !== BRAND_SITES[brand];
   const origin = preview ? 'Walkthrough preview' : walkthrough ? 'Weekly walkthrough'
     : !discovery ? 'Library' : publicObservation ? 'Fresh draft'
@@ -166,7 +168,8 @@ export default function AutopilotReviewCard(props: CardProps) {
             {visual?.kind ?? 'Type card'}
           </span>
         </p>
-        {!comparison && <h2 className="tr-section-title mt-1 leading-snug">{question}</h2>}
+        {!comparison && <h2 className="tr-section-title mt-1 leading-snug">{walkthrough ? SERIES_TITLE : question}</h2>}
+        {walkthrough && !comparison && <p className="mt-1 text-sm text-slate-700">{question}</p>}
       </header>
       <div className={'mx-auto w-full ' + (comparison ? 'max-w-[240px]' : 'max-w-[340px] sm:row-span-3 sm:row-start-1')}>
         <button type="button" className="group relative block aspect-[4/5] w-full overflow-hidden rounded-xl bg-slate-100 text-sm"
@@ -192,7 +195,7 @@ export default function AutopilotReviewCard(props: CardProps) {
           </div>
         </dialog>
       </div>
-      {walkthrough && !comparison && <FrontageWalkthrough scenario={walkthrough.scenario} />}
+      {walkthrough && !comparison && <FrontageWalkthrough walk={walkthrough} />}
       {readOnly ? items.map(item => (
         <section key={item.id} className={'border-t border-trellis-line pt-3 ' + (preview ? 'sm:col-start-2' : '')}>
           <h3 className="mb-2 text-sm font-bold">{item.channel === 'facebook' ? 'Facebook' : 'Instagram'}</h3>

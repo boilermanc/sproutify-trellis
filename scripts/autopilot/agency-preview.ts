@@ -46,9 +46,10 @@ const january: Record<string, Example> = {
     'A letter in the drawer', 'Give them a moment. If they mention a letter, ask what they noticed first about the writing. If they’d rather leave it folded, let it be.'],
 };
 
-export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean, walk = false) {
+export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean, walk: boolean | 'hold' | 'size' = false) {
   const compare = mode === 'comparison';
-  const example = !compare && walk ? walkthroughPreview('2027-01-01') : null;
+  const example = !compare && walk
+    ? walkthroughPreview(walk === 'hold' ? '2027-01-18' : walk === 'size' ? '2027-01-25' : '2027-01-11') : null;
   const day = compare ? '2026-12-31' : example?.day ?? '2027-01-01';
   const morning: ReviewItem[] = [];
   const updated: ReviewItem[] = [];
