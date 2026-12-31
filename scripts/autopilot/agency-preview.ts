@@ -1,5 +1,6 @@
 import { BRAND_SITES } from '../../services/autopilot/discoverySources.ts';
 import { REVIEW_BRANDS, snapshotSchema, type ReviewClient, type ReviewItem } from '../../services/autopilot/review.ts';
+import { demos } from '../../supabase/functions/autopilot-discovery/catalogue.ts';
 
 // Only the loopback preview imports these fixtures. No account, provider,
 // production source pack or persistent local queue is needed.
@@ -24,6 +25,26 @@ const examples: Record<string, Example> = {
     'A kitchen story', 'Ask who made the recipe first and give them time to remember. Ask permission before recording.'],
 };
 
+const january: Record<string, Example> = {
+  atlurbanfarms: ['atlurbanfarms', 'propagation', '', 'Which tray did you sow first?',
+    'The date on the tray', 'Look at the date on each tray. What do you notice about the first leaves on each one?',
+    'Line up your seedling labels by date. Which tray surprised you?'],
+  rekkrd: ['crowe_collection', 'screen-spins', '', 'Which record keeps making its way back onto your turntable?',
+    'Last night’s repeat spin', 'Look through your recent spins. Pick the record you played twice and lift the needle onto the side you skipped.',
+    'Look back at your recent spins. Which record deserves a flip tonight?'],
+  rejoice: ['lets_rejoice_website', 'screen-feelings', '', 'What feeling would you bring to God this morning?',
+    'A name for this morning', 'Start your devotion by choosing the feeling closest to yours. Take a moment to tell God what brought it to mind.',
+    'Name the feeling you brought into prayer today. God can meet you there.'],
+  frontageiq: ['landman', 'drainage', '', 'Where might water cross the entrance?',
+    'A question about runoff', 'Mark the crossing on a rough sketch. Ask a local professional what to verify on site.'],
+  '247-morning-brief': ['morning_brief', 'records', '', 'Which year does the report cover?',
+    'Find the reporting period', 'Check the dates on the original filing before comparing two reports.'],
+  'sweetwater-technology': ['sweetwater-technology', 'estimate-form', '', 'Would you book a job if the quote still showed the old price?',
+    'Two prices for one repair', 'Change the labor charge on a test estimate. Have the scheduler read back the total on the booking screen. If the numbers differ, pause before booking.'],
+  pera: ['lantern', 'postcard', '', 'Whose handwriting would you know without seeing a name?',
+    'A letter in the drawer', 'Give them a moment. If they mention a letter, ask what they noticed first about the writing. If they’d rather leave it folded, let it be.'],
+};
+
 export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean) {
   const compare = mode === 'comparison';
   const day = compare ? '2026-12-31' : '2027-01-01';
@@ -33,11 +54,12 @@ export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean) {
   const rank = (label: string, score: number, reason: string) =>
     ({ label, scores: [score - 1, score + 1, score], reason, eligible: score >= 85 });
 
-  for (const [brand, [repo, art, original, question, headline, answer, instagram]] of Object.entries(examples)) {
+  for (const [brand, [repo, art, original, question, headline, answer, instagram]] of Object.entries(compare ? examples : january)) {
+    const demo = demos.find(d => d.brand === brand && d.id === art);
     const hold = withHold && brand === '247-morning-brief';
     traces[brand] = hold ? { hold: 'The date was missing from the local notice.' } : {
       ideas: [
-        rank(original, 63, 'This question was covered recently.'),
+        rank(examples[brand][2], 63, 'This question was covered recently.'),
         rank(question, 94, 'A specific question with a new action for the reader.'),
         rank('Compare two examples', 78, 'The comparison lacks detail.'),
         rank('Explain the first step', 87, 'Good starting point for a beginner.'),
@@ -50,12 +72,12 @@ export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean) {
       ],
       idea: 1, draft: 2, art, editor: 'The text and visual fit the brief.', score: 92,
     };
-    for (const phase5 of [false, true]) {
+    for (const phase5 of compare ? [false, true] : [true]) {
       if (phase5 && hold) continue;
       const rows = phase5 ? updated : morning;
       const topicId = 'topic_' + brand + '_fresh_' + (phase5 ? 'b' : 'a').repeat(16);
       const prompt = phase5 ? question : original;
-      const title = phase5 ? 'Try this' : 'Daily notes';
+      const title = phase5 ? demo?.title ?? 'Try this' : 'Daily notes';
       for (const channel of ['facebook', 'instagram'] as const) {
         if (channel === 'instagram' && !instagram) continue;
         const caption = channel === 'instagram' ? (phase5 ? instagram! : original)
@@ -63,7 +85,7 @@ export function agencyPreview(mode: 'comparison' | 'daily', withHold: boolean) {
         rows.push({
           id: '00000000-0000-4000-8000-' + String(rows.length + (phase5 ? 101 : 1)).padStart(12, '0'),
           brand, channel, topicId, question: prompt, caption, status: 'pending', revision: 0,
-          source: { title, path: repo + '@abcdef0/fixture.md:1', url: BRAND_SITES[brand],
+          source: { title, path: (phase5 && demo ? demo.path : repo + '@abcdef0/fixture.md:1'), url: BRAND_SITES[brand],
             observedAt: day + 'T10:30:00Z', evidence: 'Synthetic editorial brief for ' + REVIEW_BRANDS[brand] + '.' },
           card: {
             id: topicId + '_' + channel, template: 'statement', eyebrow: title, logoText: REVIEW_BRANDS[brand],

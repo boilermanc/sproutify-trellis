@@ -83,6 +83,47 @@ test('comparison shares art direction with the creative vote and keeps a fresh e
   assert.equal(calls.at(-1).data.artwork.id, 'type');
 });
 
+test('the winning feature, both captions and a week without demos gate the real screen', async () => {
+  async function run({ last, title = 'The wantlist', otherCaption, wrongPath, wrongArt } = {}) {
+    const { input, calls, replies, run } = studio();
+    input.day = '2027-01-10';
+    const source = input.ctx.sources.find(r => r.title === title);
+    input.ctx.sources = [{ ...source, path: wrongPath ?? source.path }];
+    for (const idea of replies.ideas.ideas) idea.source = 1;
+    if (last) input.ctx.recent = [
+      ...['needle', 'shelf', 'cleaning'].map((art, i) => ({ ...history('2027-01-09', 'Past subject ' + i), art })),
+      { ...history(last, 'Which amp do you use?'), art: 'screen-gear' },
+    ];
+    replies.writing.drafts[1] = {
+      question: 'What keeps you hunting for a particular pressing?',
+      answer: 'Check your wantlist against the label before heading to the counter. If the pressing differs, keep the entry for your next trip.',
+      instagram: otherCaption ?? 'Found a near match in the bins? Leave that record on the wantlist until you find your pressing.',
+      headline: 'A near match in the bin',
+    };
+    replies.art.art = wrongArt ?? 'screen-wantlist';
+    const result = await run();
+    const stage = calls.find(c => c.stage === 'art');
+    assert.ok(stage, result.hold);
+    const ids = stage.data.options.map(o => o.id);
+    assert.deepEqual(ids, stage.schema.properties.art.enum);
+    return { result, screens: ids.filter(id => id.startsWith('screen-')), calls };
+  }
+  const win = await run({ last: '2027-01-02' });
+  assert.deepEqual(win.screens, ['screen-wantlist']);
+  assert.equal(win.result.trace?.art, 'screen-wantlist', win.result.hold);
+  assert.equal(win.calls.at(-1).data.artwork.id, 'screen-wantlist');
+  assert.match(win.calls[0].instruction, /walkthrough/);
+  for (const change of [
+    { last: '2027-01-03' }, { title: 'Signal chain' }, { wrongPath: 'crowe_collection@abcdef0/Other.tsx:5' },
+    { otherCaption: 'Crate digging on Saturday? Pack a tote and take the longer way home.' },
+  ]) {
+    const blocked = await run(change);
+    assert.deepEqual(blocked.screens, []);
+    assert.match(blocked.result.hold, /outside the approved brand library/);
+  }
+  assert.match((await run({ wrongArt: 'screen-notes' })).result.hold, /outside the approved brand library/);
+});
+
 test('block repeated lessons, deduplicate paired history and make seven days inclusive', async () => {
   const { calls, input, replies, run } = studio();
   const prior = history('2026-12-24', 'How do you refresh the usual stack of records?');

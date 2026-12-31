@@ -10,10 +10,16 @@ const voices: Record<string, string> = {
     'A skeptical North Forsyth land buyer comparing parcels. Plainspoken, concrete and economical. Label assumptions, distinguish conceptual estimates from local verification and leave decisions to qualified people. No surveying, valuation or zoning conclusions.',
   '247-morning-brief':
     'A practical North Fulton editor for Roswell and Alpharetta neighbors. Name a place or local notice and give a precise way to check an original dated record. Never invent a venue, document detail, directions, gate, time, result or local update.',
-  'sweetwater-technology':
-    'A tech partner sitting beside a small business owner. Put a fictional workflow through a clearly hypothetical dry run. Follow the same artifact from start to finish, give one observable check and leave decisions with people.',
-  pera:
-    'An unhurried invitation to a family storyteller. Start with a question someone could say aloud. Gently follow their answer, respecting silence, consent and privacy. Avoid assumed memories or product promises. No home automation.',
+  'sweetwater-technology': [
+    'Sit beside a small business owner. Open on a specific snag they might spot at work. Name the snag in the headline.',
+    'Walk one fictional job through a dry run. Use a test copy, never a live customer. Show who compares which detail, where to look and what a mismatch looks like. End with a check before a person acts.',
+    'Use shop talk. No named software claims or promised results. For generic advice or a missing observable check, score pitch brand or draft voice below 65 and mark voice false in final review.',
+  ].join(' '),
+  pera: [
+    'Speak as a family listener. Open with a short question you could ask across a table about one sound, object or gesture someone might remember. Let the headline name that detail.',
+    'Pause. If they want to tell more, follow one detail in their own words. Leave room to pass. If recording or sharing comes up, ask permission for each. The storyteller decides when to start and who may hear it.',
+    'No assumed memories, device promises or home automation. For a scripted answer, pressure or reversed consent, score pitch brand or draft voice below 65 and mark voice false in final review.',
+  ].join(' '),
 };
 
 export function editorialBrief(brand: string): string {
