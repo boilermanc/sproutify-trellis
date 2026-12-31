@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/autopilot-review.yml'
+      - '.github/workflows/deploy.yml'
       - 'App.tsx'
       - 'components/Layout.tsx'
       - 'components/Autopilot*.tsx'
