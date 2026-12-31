@@ -9,17 +9,19 @@ const validTasks = tasks => Array.isArray(tasks) && tasks.every(task => typeof t
 const authorized = (tasks, publishing) => validTasks(tasks) && tasks.some(task => management.has(task))
   && (!publishing || tasks.some(task => creation.has(task)));
 
-// Public identity pins from docs/META_CONNECTIONS.md. Rejoice can renew
-// only its own Page. The four business Pages require their Trellis audit.
+// Public identity pins from docs/META_CONNECTIONS.md. Every Facebook
+// destination requires a current Trellis approval for the exact app.
 const dedicated = { requiresApproval: true, singlePage: true };
 const directPages = new Map([
-  ['887035347819963', { pageName: 'Rejoice, the app', appId: '2339658906483600', appLabel: 'Rejoice', requiresApproval: false }],
-  ['1616428924879090', { pageName: 'Frontage IQ', appId: '1914313466690825', appLabel: 'Trellis', requiresApproval: true }],
-  ['1518246971375845', { ...dedicated, pageName: '24/7 Morning Brief', appId: '3724311734401210', appLabel: 'Trellis Morning Brief' }],
-  ['1451431684722407', { ...dedicated, pageName: 'Sweetwater Technology', appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology' }],
-  ['1508039525731255', { ...dedicated, pageName: 'Pera', appId: '1489421586671603', appLabel: 'Trellis Pera' }],
+  ['887035347819963', { ...dedicated, pageName: 'Rejoice, the app', appId: '981570941560809', appLabel: 'Trellis Rejoice' }],
+  ['1616428924879090', { pageName: 'Frontage IQ', appId: '1914313466690825', appLabel: 'Trellis', requiresApproval: true, manualPost: true }],
+  ['1518246971375845', { ...dedicated, pageName: '24/7 Morning Brief', appId: '3724311734401210', appLabel: 'Trellis Morning Brief', manualPost: true }],
+  ['1451431684722407', { ...dedicated, pageName: 'Sweetwater Technology', appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology', manualPost: true }],
+  ['1508039525731255', { ...dedicated, pageName: 'Pera', appId: '1489421586671603', appLabel: 'Trellis Pera', manualPost: true }],
 ]);
-const reservedApps = new Set([...directPages.values()].map(route => route.appId));
+// The former Rejoice login remains in legacy storage. Never let it enter
+// the generic listed-Page flow under another identity.
+const reservedApps = new Set(['2339658906483600', ...Array.from(directPages.values(), route => route.appId)]);
 
 export function facebookRoute(pageId) {
   const route = directPages.get(pageId);
@@ -128,7 +130,7 @@ export async function verifyMetaGrant(input, fetchImpl = fetch) {
   const route = facebookRoute(pageId);
   const pinned = !instagram && route?.appId === appId && route.pageName === pageName &&
     (input.appLabel === undefined || input.appLabel === route.appLabel) &&
-    (route.requiresApproval === false || input.businessVerified === true);
+    route.requiresApproval === true && input.businessVerified === true;
   // A reserved app or Page cannot fall through to generic listed-Page
   // validation, even if the operator controls both Pages.
   if (route || reservedApps.has(appId)) requireGrant(pinned, 'META_INVALID_TARGET');

@@ -14,12 +14,13 @@ const scopes = ['pages_show_list', 'pages_read_engagement'];
 const igScopes = [...scopes, 'instagram_basic'];
 const publishScopes = [...scopes, 'pages_manage_posts'];
 const trellisAppId = '1914313466690825';
-const rejoiceAppId = '2339658906483600';
+const legacyRejoiceAppId = '2339658906483600';
 const pages = [
   ['frontageiq', 'Frontage IQ', '1616428924879090', 'Trellis', trellisAppId],
   ['247-morning-brief', '24/7 Morning Brief', '1518246971375845', 'Trellis Morning Brief', '3724311734401210'],
   ['sweetwater-technology', 'Sweetwater Technology', '1451431684722407', 'Trellis Sweetwater Technology', '1172297758736016'],
   ['pera', 'Pera', '1508039525731255', 'Trellis Pera', '1489421586671603'],
+  ['rejoice', 'Rejoice, the app', '887035347819963', 'Trellis Rejoice', '981570941560809'],
 ];
 const binding = {
   id: 'approved-1', appLabel: 'Fixture app', pageName: 'Fixture Page', pageId: '910001',
@@ -45,7 +46,8 @@ test('live Page options are limited to the exact brand identity and Trellis app,
     const valid = { scopes, bindings: [row] };
     assert.deepEqual(validateTrellisOptions(valid, 'facebook', slug), valid);
     assert.deepEqual(validateTrellisOptions({ scopes, bindings: [] }, 'facebook', slug).bindings, []);
-    assert.deepEqual(validateTrellisOptions({ scopes: igScopes, bindings: [] }, 'instagram', slug).bindings, []);
+    if (slug === 'rejoice') assert.throws(() => validateTrellisOptions({ scopes: igScopes, bindings: [] }, 'instagram', slug));
+    else assert.deepEqual(validateTrellisOptions({ scopes: igScopes, bindings: [] }, 'instagram', slug).bindings, []);
     assert.throws(() => validateTrellisOptions({ scopes: igScopes, bindings: [row] }, 'instagram', slug));
     assert.throws(() => validateTrellisOptions({ scopes: [...scopes, 'pages_manage_posts'], bindings: [row] }, 'facebook', slug));
     for (const [other,,, otherLabel] of pages) {
@@ -58,11 +60,11 @@ test('live Page options are limited to the exact brand identity and Trellis app,
     assert.throws(() => validateTrellisOptions(valid, 'facebook', 'pera-home'));
     assert.throws(() => validateTrellisOptions(valid, 'facebook', 'sweetwater-urban-farms'));
     for (const bindings of [
-      [row, { ...row, id: 'another' }], [{ ...row, pageId: '887035347819963' }], [{ ...row, appLabel: 'Rejoice' }],
+      [row, { ...row, id: 'another' }], [{ ...row, pageId: '9001' }], [{ ...row, appLabel: 'Rejoice' }],
       [{ ...row, appLabel: ' Trellis' }], [{ ...row, pageName: pageName + ' Home' }], [{ ...row, instagramId: '123' }],
     ]) assert.throws(() => validateTrellisOptions({ scopes, bindings }, 'facebook', slug));
   }
-  for (const slug of ['rejoice', 'pera-home', 'sweetwater-urban-farms', 'unknown']) {
+  for (const slug of ['pera-home', 'sweetwater-urban-farms', 'unknown']) {
     assert.throws(() => validateTrellisOptions({ scopes, bindings: [] }, 'facebook', slug));
   }
 });
@@ -76,13 +78,10 @@ test('login navigation requires the exact client for the selected Facebook Page,
   const url = (patch = {}) => base + '?' + new URLSearchParams({ ...params, ...patch });
   const target = { ...facebook, pageId: pages[0][2], instagramId: null };
   const validate = (value, selection = target) => validateMetaAuthorization(value, selection, callback);
-  const rejoiceUrl = url({ client_id: rejoiceAppId });
-  const rejoice = { ...target, pageId: '887035347819963' };
-  assert.equal(validate(rejoiceUrl, rejoice), rejoiceUrl);
+  const rejoiceUrl = url({ client_id: legacyRejoiceAppId });
   for (const [,, pageId,, appId] of pages) {
     const expected = url({ client_id: appId });
     assert.equal(validate(expected, { ...target, pageId }), expected);
-    assert.throws(() => validate(expected, rejoice));
     for (const [,, otherPageId] of pages) {
       if (otherPageId !== pageId) assert.throws(() => validate(expected, { ...target, pageId: otherPageId }));
     }
@@ -122,7 +121,7 @@ test('verification binds both the callback result and a fresh, unexpired grant t
   }
 });
 
-test('publishing is limited to four exact Page apps and cannot reuse an identity login', () => {
+test('publishing is limited to five exact Page apps and cannot reuse an identity login', () => {
   const login = (id, requested) => 'https://www.facebook.com/v24.0/dialog/oauth?' + new URLSearchParams({
     redirect_uri: callback, response_type: 'code', client_id: id, state: 'meta.' + crypto.randomUUID(), scope: requested.join(','),
   });
@@ -138,7 +137,7 @@ test('publishing is limited to four exact Page apps and cannot reuse an identity
     for (const [,, otherId] of pages) if (otherId !== pageId) assert.throws(() => validate(url, { ...target, pageId: otherId }));
     assert.throws(() => validate(url, { ...target, ...instagram }));
     assert.throws(() => validate(url, { ...target, instagramId: '12345' }));
-    assert.throws(() => validate(login(rejoiceAppId, publishScopes), { ...target, pageId: '887035347819963' }));
+    assert.throws(() => validate(login(legacyRejoiceAppId, publishScopes)));
   }
 });
 
@@ -170,6 +169,7 @@ test('dedicated Page logins cancel before navigating to the old app or broader p
   });
   const cases = pages.filter(row => row[4] !== trellisAppId).flatMap(([,, pageId,, appId]) => [
     [pageId, trellisAppId, scopes.join(','), false], [pageId, appId, igScopes.join(','), false],
+    [pageId, legacyRejoiceAppId, scopes.join(','), false],
     [pageId, appId, scopes.join(','), true],
   ]);
   for (const [pageId, clientId, scope, allowed] of cases) {
@@ -209,7 +209,7 @@ test('publishing options reject unapproved branches, wrong bindings and mixed re
     calls.push(body);
     return { data: { success: true, ...response } };
   };
-  for (const slug of ['pera-home', 'sweetwater-urban-farms', 'rejoice', 'unknown']) {
+  for (const slug of ['pera-home', 'sweetwater-urban-farms', 'unknown']) {
     await assert.rejects(fetchFacebookPublishingOptions(branchId, slug));
   }
   assert.equal(calls.length, 0);
@@ -229,7 +229,7 @@ test('publishing options reject unapproved branches, wrong bindings and mixed re
     for (const patch of [
       { scopes }, { scopes: igScopes }, { scopes: [...publishScopes, 'pages_manage_metadata'] },
       { bindings: [off, { ...off, id: crypto.randomUUID() }] },
-      ...[{ appLabel: 'Other app' }, { pageId: '887035347819963' }, { pageName: 'Pera Home' },
+      ...[{ appLabel: 'Other app' }, { appLabel: 'Rejoice' }, { pageId: '9001' }, { pageName: 'Pera Home' },
         { instagramId: '12345' }, { token: 'synthetic' }, { id: 'unknown' }].map(fields => ({ bindings: [{ ...off, ...fields }] })),
     ]) {
       response = { ...valid, ...patch };
@@ -442,7 +442,7 @@ test('only a confirmed failed finish permits a new login and shows fixed guidanc
   await assert.rejects(api.finish(attempt), ambiguous);
 });
 
-test('Platform Setup only offers the four intended identities and never initializes a live client in the fixture', async t => {
+test('Platform Setup only offers the five intended identities and never initializes a live client in the fixture', async t => {
   const server = await offlineServer(t);
   await t.test('the separate publishing review starts unchecked, names just one Page and never sends a post', async () => {
     const { default: Access } = await server.ssrLoadModule('/components/FacebookPublishingAccess.tsx');
@@ -485,17 +485,18 @@ test('Platform Setup only offers the four intended identities and never initiali
   const source = { id: 'source', slug: 'rejoice', is_active: true };
   const row = { credential_id: 'row', platform: 'facebook', is_connected: true, platform_user_id: '887035347819963' };
   const diagnostic = overrides => renderToStaticMarkup(createElement(RejoiceIdentityCheck, {
-    allowed: true, branch: source, platform: 'facebook', rows: [row], onReconnect: () => assert.fail('Unexpected reconnect'), ...overrides,
+    allowed: true, branch: source, platform: 'facebook', rows: [row], ...overrides,
   }));
   assert.match(diagnostic({}), /Check Rejoice Facebook Page identity/);
-  assert.match(diagnostic({}), /Reconnect Facebook/);
-  assert.doesNotMatch(diagnostic({ rows: [{ ...row, platform_user_id: '9001' }] }), /Reconnect Facebook/);
-  const ig = diagnostic({ platform: 'instagram', rows: [{ ...row, platform: 'instagram' }] });
+  assert.match(diagnostic({}), /Review setup to check the dedicated Facebook login/);
+  assert.doesNotMatch(diagnostic({}), /Reconnect Facebook/);
+  const ig = diagnostic({ platform: 'instagram', rows: [{ ...row, platform: 'instagram', platform_user_id: '17841478187689724' }] });
   assert.match(ig, /Check Rejoice Instagram account identity/);
   assert.doesNotMatch(ig, /Reconnect Facebook/);
   for (const denied of [
     { allowed: false }, { branch: { ...source, slug: 'pera' } }, { branch: { ...source, is_active: false } },
-    { rows: [] }, { rows: [row, row] }, { platform: 'instagram' },
+    { rows: [] }, { rows: [row, row] }, { platform: 'instagram' }, { rows: [{ ...row, platform_user_id: '9001' }] },
+    { platform: 'instagram', rows: [{ ...row, platform: 'instagram' }] },
     ...[{ is_connected: false }, { credential_id: null }, { branch_social_account_id: 'other' }, { platform_user_id: 'missing' }]
       .map(patch => ({ rows: [{ ...row, ...patch }] })),
   ]) assert.equal(diagnostic(denied), '');
@@ -505,10 +506,10 @@ test('Platform Setup only offers the four intended identities and never initiali
   const shell = render(branches);
   for (const branch of branches) {
     const count = shell.split('aria-label="' + branch.name + ' · ').length - 1;
-    assert.equal(count, slugs.indexOf(branch.slug) < 4 ? 2 : 0, branch.slug);
+    assert.equal(count, branch.slug === 'rejoice' ? 1 : slugs.indexOf(branch.slug) < 4 ? 2 : 0, branch.slug);
   }
   assert.match(render(branches.filter(b => b.slug !== 'pera')), /Pera Home is a separate product/);
-  const { default: Setup, validateRejoiceOptions } = await server.ssrLoadModule('/components/MetaConnectionSetup.tsx');
+  const { default: Setup } = await server.ssrLoadModule('/components/MetaConnectionSetup.tsx');
   for (const branch of branches) {
     const live = renderToStaticMarkup(createElement(Setup, { branch, platform: 'facebook' }));
     const expected = pages.find(([slug]) => slug === branch.slug);
@@ -520,24 +521,42 @@ test('Platform Setup only offers the four intended identities and never initiali
   assert.match(setup, /frontageiq · Instagram/);
   assert.doesNotMatch(setup, /password|App Secret|Create a New Meta App/);
 
-  await t.test('Rejoice uses a separate Facebook login and never enters generic app administration', () => {
-    const renderSetup = overrides => renderToStaticMarkup(createElement(Setup, {
-      branch: { ...source, name: 'Rejoice' }, platform: 'facebook', reconnectRejoice: true, client: {}, ...overrides,
-    }));
-    assert.match(renderSetup({}), /Trellis keeps its saved publishing and Instagram credentials/);
-    for (const denied of [{ reconnectRejoice: false }, { platform: 'instagram' }, { branch: branches[0] }]) {
-      assert.match(renderSetup(denied), /Account unavailable/);
-    }
+  await t.test('Rejoice offers a dedicated Facebook login without replacing the existing Instagram connection', () => {
+    const branch = { ...source, name: 'Rejoice' };
+    const landing = render([branch]);
+    assert.match(landing, /Dedicated sign-in · Trellis Rejoice/);
+    assert.match(landing, /Rejoice · Facebook Pages identity setup/);
+    assert.doesNotMatch(landing, /Rejoice · Instagram .* identity setup|Reconnect Facebook/);
+    const renderSetup = platform => renderToStaticMarkup(createElement(Setup, { branch, platform }));
+    assert.match(renderSetup('facebook'), /Trellis Rejoice app requests read-only access.*Instagram connection stays unchanged/);
+    assert.match(renderSetup('instagram'), /Account unavailable/);
   });
 
-  await t.test('Rejoice requires one exact Facebook identity with unchanged read scopes before and after consent', () => {
-    const exact = { ...binding, pageId: row.platform_user_id, appLabel: 'Rejoice', pageName: 'Rejoice, the app', instagramId: null };
+  await t.test('Rejoice requires the approved Facebook identity and refuses the legacy app for the same Page', () => {
+    const exact = { ...binding, pageId: row.platform_user_id, appLabel: 'Trellis Rejoice', pageName: 'Rejoice, the app', instagramId: null };
     const valid = { scopes, bindings: [exact] };
-    assert.deepEqual(validateRejoiceOptions(valid), valid);
+    const validate = input => validateTrellisOptions(input, 'facebook', 'rejoice');
+    assert.deepEqual(validate(valid), valid);
+    assert.deepEqual(validate({ scopes, bindings: [] }).bindings, []);
     for (const patch of [
-      { bindings: [] }, { bindings: [exact, { ...exact, id: 'other' }] }, { scopes: [...scopes, 'pages_manage_posts'] },
-      ...[{ pageId: '9001' }, { pageName: 'Other Page' }, { appLabel: 'Other app' }, { instagramId: '9001' }]
+      { bindings: [exact, { ...exact, id: 'other' }] }, { scopes: [...scopes, 'pages_manage_posts'] },
+      ...[{ pageId: '9001' }, { pageName: 'Other Page' }, { appLabel: 'Rejoice' }, { instagramId: '9001' }]
         .map(change => ({ bindings: [{ ...exact, ...change }] })),
-    ]) assert.throws(() => validateRejoiceOptions({ ...valid, ...patch }));
+    ]) assert.throws(() => validate({ ...valid, ...patch }));
   });
+});
+
+test('Post Scheduler sends Rejoice reviewers to Autopilot and keeps the four existing manual composers', async t => {
+  const server = await offlineServer(t, 'export const supabase = {};');
+  const { default: Scheduler } = await server.ssrLoadModule('/pages/PostScheduler.tsx');
+  const branchContext = { allBranches: pages.map(([slug, name]) => ({ id: crypto.randomUUID(), name, slug })) };
+  for (const [selectedBranchSlug] of pages) {
+    const screen = renderToStaticMarkup(createElement(Scheduler, { branchContext, selectedBranchSlug }));
+    if (selectedBranchSlug === 'rejoice') {
+      assert.match(screen, /Review Facebook posts for this Page in Autopilot/);
+      assert.doesNotMatch(screen, /Facebook Page publishing|Facebook posts for this Page require individual review above/);
+    } else {
+      assert.match(screen, /Facebook Page publishing/);
+    }
+  }
 });

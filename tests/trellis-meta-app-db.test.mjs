@@ -90,7 +90,7 @@ test('dedicated Trellis app upgrades a Hub with existing Rejoice approvals', asy
     .map(([, name, file]) => [name, file]));
   const metaBlock = schema.match(/\$\{HARDEN_SOCIAL_CREDENTIALS_SQL\}[\s\S]*?\$\{TRELLIS_FACEBOOK_PUBLISHING_SQL\}/)?.[0];
   assert.ok(metaBlock && !schema.includes('TRELLIS_MORNING_BRIEF_SQL'));
-  const master = [...metaBlock.matchAll(/\$\{(\w+)\}/g)].map(([, name]) => imports.get(name));
+  const master = [...metaBlock.matchAll(/\$\{(?:deferLegacyMetaCheck\()?(\w+)\)?\}/g)].map(([, name]) => imports.get(name));
   assert.deepEqual(master, [
     '20261229140438_harden_social_credentials', '20261229140439_meta_oauth',
     '20261229152412_meta_admin', '20261229201344_rejoice_identity_reconnect', stamp, dedicatedStamp, publishingStamp,

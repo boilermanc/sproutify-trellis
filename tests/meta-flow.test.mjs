@@ -16,9 +16,10 @@ const dedicated = [
   { pageId: '1518246971375845', pageName: '24/7 Morning Brief', appId: '3724311734401210', appLabel: 'Trellis Morning Brief' },
   { pageId: '1451431684722407', pageName: 'Sweetwater Technology', appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology' },
   { pageId: '1508039525731255', pageName: 'Pera', appId: '1489421586671603', appLabel: 'Trellis Pera' },
+  { pageId: '887035347819963', pageName: 'Rejoice, the app', appId: '981570941560809', appLabel: 'Trellis Rejoice' },
 ];
 const rejoice = { appId: '2339658906483600', pageId: '887035347819963', pageName: 'Rejoice, the app', instagramId: null };
-const routes = [trellis, rejoice, ...dedicated];
+const routes = [trellis, ...dedicated];
 const bindingId = crypto.randomUUID(), attemptId = crypto.randomUUID();
 const state = 'meta.' + crypto.randomUUID();
 const binding = { ...identity, id: bindingId, pageName: 'Frontage IQ', appLabel: 'Trellis', connected: false, expiresAt: null };
@@ -97,7 +98,7 @@ test('only approved display fields reach setup and IG cannot start or finish a l
   assert.ok(!JSON.stringify(login).includes(privateMarker));
 });
 
-test('Rejoice self-reconnect remains independent of dedicated Trellis app approvals', async () => {
+test('old Rejoice options, login and claims cannot bypass the dedicated Trellis Rejoice approval', async () => {
   const calls = [];
   const { post } = fixture({
     step: async action => {
@@ -107,18 +108,16 @@ test('Rejoice self-reconnect remains independent of dedicated Trellis app approv
       if (action === 'claim') return { ...rejoice, businessVerified: true };
       return { success: true };
     },
-    adminStep: async () => assert.fail('No Trellis approval applies to Rejoice'),
-    verify: async data => {
-      assert.equal(data.businessVerified, false);
-      return { ...rejoice, scopes, expiresAt, pageToken: privateMarker };
-    },
+    adminStep: async () => calls.push('admin'),
+    verify: async () => calls.push('verify'),
   });
   const own = { pageId: rejoice.pageId, instagramId: null };
-  assert.equal((await (await post('options')).json()).bindings[0].appLabel, 'Rejoice');
-  const login = await (await post('begin', { bindingId, ...own })).json();
-  assert.equal(new URL(login.authorizationUrl).searchParams.get('client_id'), rejoice.appId);
-  assert.deepEqual(await (await post('finish', { attemptId })).json(), { success: true, ...own });
-  assert.deepEqual(calls, ['options', 'begin', 'claim', 'commit']);
+  assert.equal((await post('options')).status, 400);
+  assert.equal((await post('begin', { bindingId, ...own })).status, 400);
+  assert.equal((await post('publishBegin', { bindingId, ...own, confirmed: true })).status, 400);
+  assert.deepEqual(await (await post('finish', { attemptId })).json(),
+    { success: false, terminal: true, reason: 'identity_mismatch' });
+  assert.deepEqual(calls, ['options', 'begin', 'begin', 'claim', 'fail']);
 });
 
 for (const route of dedicated) {
@@ -195,8 +194,8 @@ test('crossed Page and app approvals never reach the database', async () => {
   let approvals = 0;
   const { post } = fixture({ adminStep: async () => { approvals++; return { success: true }; } });
   for (const route of routes) {
-    for (const other of routes) {
-      if (route === other && route !== rejoice) continue;
+    for (const other of [...routes, rejoice]) {
+      if (route === other) continue;
       const body = { pageId: route.pageId, appId: other.appId, revision: approved.revision };
       assert.equal((await post('adminApprove', body)).status, 400);
     }
@@ -317,12 +316,12 @@ test('each approved publishing login has separate status, explicit confirmation,
   }
 });
 
-test('publishing cannot be enabled by client overrides, another platform, Rejoice or incomplete confirmation', async () => {
+test('publishing cannot be enabled by client overrides, another platform, legacy Rejoice or incomplete confirmation', async () => {
   const { post, calls } = fixture();
   const begin = { ...identity, bindingId, confirmed: true };
   const disable = { pageId: identity.pageId, bindingId, confirmed: true };
   for (const override of [{ confirmed: undefined }, { confirmed: 'true' }, { confirmed: false },
-    { platform: 'instagram' }, { pageId: rejoice.pageId }, { pageId: '999' }, { bindingId: null }, { publishing: true }]) {
+    { platform: 'instagram' }, { pageId: rejoice.pageId, appId: rejoice.appId }, { pageId: '999' }, { bindingId: null }, { publishing: true }]) {
     assert.equal((await post('publishBegin', { ...begin, ...override })).status, 400);
     assert.equal((await post('publishDisable', { ...disable, ...override })).status, 400);
   }

@@ -4,7 +4,7 @@ import MetaAdminControls from './MetaAdminControls';
 import FacebookPublishingAccess from './FacebookPublishingAccess';
 import {
   activeIdentity, confirmMetaIdentity, facebookPublishingAccess, metaConnectionService, MetaPendingError, MetaTerminalError,
-  rejoicePageId, trellisPages, validateMetaOptions, validateTrellisOptions,
+  trellisPages, trellisSetupPage, validateMetaOptions, validateTrellisOptions,
   watchMetaVerification, type MetaBinding, type MetaClient, type MetaOptions, type MetaTarget,
 } from '../services/metaConnectionService';
 
@@ -14,31 +14,14 @@ interface Props {
   onBack: () => void;
   onComplete: () => void;
   client?: MetaClient;
-  reconnectRejoice?: boolean;
 }
 
 const button = 'min-h-11 rounded-xl bg-emerald-700 px-4 text-sm font-bold text-white hover:bg-emerald-800 disabled:bg-slate-200 disabled:text-slate-600';
 
-export { rejoicePageId };
-
-// Rejoice renews an existing identity. Missing or ambiguous options must never
-// fall through to the new-Page administrator flow.
-export function validateRejoiceOptions(input: unknown): MetaOptions {
-  const options = validateMetaOptions(input, 'facebook');
-  const [binding] = options.bindings;
-  if (options.bindings.length !== 1 || binding.pageId !== rejoicePageId ||
-    binding.pageName !== 'Rejoice, the app' || binding.appLabel !== 'Rejoice' || binding.instagramId !== null) {
-    throw new Error('Unexpected Rejoice identity.');
-  }
-  return options;
-}
-
 // A change of destination discards the entire form, including consent.
 export default function MetaConnectionSetup(props: Props) {
-  const page = props.client ? undefined : trellisPages.find(row => row.slug === props.branch.slug);
-  if ((props.branch.slug === 'rejoice') !== !!props.reconnectRejoice ||
-    (props.reconnectRejoice && props.platform !== 'facebook') ||
-    (!props.client && !props.reconnectRejoice && !page)) {
+  const page = props.client ? undefined : trellisSetupPage(props.branch.slug, props.platform);
+  if (!props.client && !page) {
     return <button type="button" onClick={props.onBack}>Account unavailable. Back to connections</button>;
   }
   return <Fragment key={JSON.stringify([props.branch.id, props.branch.slug, props.platform, !!props.client])}>
@@ -56,7 +39,7 @@ function Connection(props: ConnectionProps) {
   </Fragment>;
 }
 
-function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice, page, review, setReview }: ConnectionProps & {
+function Setup({ branch, platform, onBack, onComplete, client, page, review, setReview }: ConnectionProps & {
   review?: MetaBinding; setReview: (binding?: MetaBinding) => void;
 }) {
   const fixture = !!client;
@@ -87,7 +70,6 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
   const loadOptions = async () => {
     if (publishing) return publishing.options();
     const data = await api.options(target);
-    if (reconnectRejoice) return validateRejoiceOptions(data);
     return fixture ? validateMetaOptions(data, platform) : validateTrellisOptions(data, platform, branch.slug);
   };
 
@@ -102,8 +84,6 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
     }).catch(() => {
       if (!ignore) setError(publishing
         ? 'Could not confirm publishing access. Return to identity setup and check the Page and your administrator access.'
-        : reconnectRejoice
-        ? 'Could not confirm the exact Rejoice app and Facebook Page. Check the saved account and administrator access.'
         : 'Could not confirm the app and Page for this brand. Check your administrator access and approved Page settings.');
     }).finally(() => { if (!ignore) setBusy(false); });
     return () => {
@@ -295,17 +275,17 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
           {fixture ? 'Local rehearsal · Read only' : !instagram && options?.bindings.length === 0 ? 'Meta · Read-only Facebook permissions' : 'Meta · Read only'}
         </p>
         <h2 className="mt-1 break-words text-xl font-black text-slate-900">{branch.name} · {channel}</h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">{reconnectRejoice
-          ? 'Renew read-only access to Rejoice, the app. Trellis keeps its saved publishing and Instagram credentials. Stop if Meta asks to remove accounts or expand permissions.'
-          : fixture ? 'Simulate a read-only login for this brand and channel. Publishing stays off.'
+        <p className="mt-2 text-sm leading-6 text-slate-600">{fixture
+          ? 'Simulate a read-only login for this brand and channel. Publishing stays off.'
           : instagram ? 'Instagram requires a separately verified professional account linked to this brand’s Facebook Page.'
-          : `The ${page?.appLabel} app requests read-only access to this Facebook Page. Each brand needs separate approval and login. Publishing requires separate consent.`}</p>
+          : `The ${page?.appLabel} app requests read-only access to this Facebook Page. Publishing requires separate consent.`}
+          {page?.slug === 'rejoice' && ' Your existing Rejoice Instagram connection stays unchanged. Stop if Facebook asks to remove existing access.'}</p>
       </div>
       {error && <p role="alert" className="rounded-xl bg-rose-50 p-3 text-sm text-rose-900">{error}</p>}
       {busy && <p role="status" className="text-sm font-semibold">Checking connection…</p>}
       {!busy && !options && <button type="button" className={button} onClick={() => setReload(n => n + 1)}>Try again</button>}
       {options && (options.bindings.length === 0
-        ? !fixture && !instagram && !reconnectRejoice
+        ? !fixture && !instagram
           ? <MetaAdminControls branchId={branch.id} branchSlug={branch.slug} onApproved={() => { setOptions(undefined); setReload(n => n + 1); }} />
           : !fixture && instagram
           ? <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-950">Instagram login is paused. Confirm the linked account and its numeric ID in Meta Business Suite before setup.</p>
@@ -335,9 +315,7 @@ function Setup({ branch, platform, onBack, onComplete, client, reconnectRejoice,
                 <span className="mt-1 block break-words font-mono text-xs">{options.scopes.join(' · ')}</span>
               </p>
               {verified ? <div role="status" className="space-y-3 text-sm font-semibold text-emerald-800">
-                <p><CheckCircle2 size={16} className="mr-2 inline" />{reconnectRejoice
-                  ? 'Read-only login verified. Return to Rejoice and choose Check identity to test the renewed login. Publishing access remains untested.'
-                  : fixture ? 'Fixture identity verified. Publishing remains disabled.' : 'Read-only identity verified. Publishing access is separate.'}</p>
+                <p><CheckCircle2 size={16} className="mr-2 inline" />{fixture ? 'Fixture identity verified. Publishing remains disabled.' : 'Read-only identity verified. Publishing access is separate.'}</p>
                 <button type="button" className={button} onClick={onComplete}>Done</button>
               </div> : pendingControls || <>
                 <p className="text-sm text-slate-600">Facebook shows the app name {binding.appLabel} during login. The Page keeps its existing owner.

@@ -16,6 +16,7 @@ const pageToken = 'offline-page';
 const creationId = '67489381';
 const mediaId = '98122777';
 const managed = 'me/accounts?fields=id,tasks,instagram_business_account';
+const trellisRejoice = '981570941560809';
 const pins = {
   atlurbanfarms: ['613693648665942','4336246873255158','17841409884536455'],
   rekkrd: ['1058684254005354','1042307554921137','17841437293597946'],
@@ -34,13 +35,15 @@ function wake(body = JSON.stringify({ id }), key = nonce, path = url, mime = 'ap
 
 function fixture(brand = 'frontageiq', channel = 'facebook') {
   const ig = channel === 'instagram';
-  const [pageId, appId, instagram] = pins[brand];
+  const [pageId, originalApp, instagram] = pins[brand];
+  const dedicatedRejoice = !ig && brand === 'rejoice';
+  const appId = dedicatedRejoice ? trellisRejoice : originalApp;
   const accountId = ig ? instagram : pageId;
   const bytes = new Uint8Array(ig ? [255,216,255,224,42,255,217] : [137,80,78,71,13,10,26,10,42]);
   const digest = createHash('sha256').update(bytes).digest('hex');
   const imageUrl = storage + brand + '-1798660000000-' + digest + (ig ? '.jpg' : '.png');
   const photoUrl = url + '/photo/' + id + '/' + digest + '.jpg';
-  const target = { brand, appId, pageId, accountId, channel, imageUrl, caption: 'Approved 🌱\nSecond line.', legacy: !!instagram };
+  const target = { brand, appId, pageId, accountId, channel, imageUrl, caption: 'Approved 🌱\nSecond line.', legacy: !!instagram && !dedicatedRejoice };
   const appToken = appId + '|offline-fixture';
   const scopes = ig ? permissions.map(row => row.permission) : ['pages_show_list','pages_read_engagement','pages_manage_posts'];
   const proof = { is_valid: true, app_id: appId, type: 'PAGE', profile_id: pageId, user_id: '123',
@@ -163,6 +166,24 @@ test('all seven Facebook Pages send reviewed multipart bytes only after exact Pa
     assert.equal(form.get('message'), f.target.caption);
     assert.deepEqual(new Uint8Array(await form.get('source').arrayBuffer()), f.bytes);
     assert.deepEqual(f.receipts(), [page + '_4567']);
+  }
+});
+
+test('Rejoice requires dedicated Facebook access and keeps Instagram on its own legacy credential', async () => {
+  for (const channel of ['facebook', 'instagram']) {
+    const wrongApp = channel === 'facebook' ? pins.rejoice[1] : trellisRejoice;
+    for (const patch of [{ appId: wrongApp }, { legacy: channel === 'facebook' },
+      { appId: wrongApp, legacy: channel === 'facebook' }]) {
+      const f = fixture('rejoice', channel);
+      f.responses.inspect = { ...f.target, ...patch };
+      await f.run();
+      assert.deepEqual(f.events(), ['inspect']);
+    }
+    const changed = fixture('rejoice', channel);
+    changed.responses.claim.appId = wrongApp;
+    await changed.run();
+    assert.deepEqual(changed.events(), ['inspect','file','claim','record']);
+    assert.deepEqual(changed.receipts(), [null]);
   }
 });
 

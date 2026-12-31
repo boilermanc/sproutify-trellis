@@ -79,12 +79,14 @@ const dedicated = [
   { page: ['1518246971375845', '24/7 Morning Brief'], appId: '3724311734401210' },
   { page: ['1451431684722407', 'Sweetwater Technology'], appId: '1172297758736016' },
   { page: ['1508039525731255', 'Pera'], appId: '1489421586671603' },
+  { page: source, appId: '981570941560809' },
 ];
 const destinations = [['1616428924879090', 'Frontage IQ'], ...dedicated.map(row => row.page)];
-const routes = [{ page: source, appId: rejoiceApp }, { page: destinations[0], appId: trellisApp }, ...dedicated];
+const routes = [{ page: destinations[0], appId: trellisApp }, ...dedicated];
 function omitted([pageId, pageName] = source, platform = 'facebook', appId) {
   const route = routes.find(row => row.page[0] === pageId);
   const f = fixture(platform, appId ?? route?.appId ?? trellisApp, pageId, pageName);
+  f.input.businessVerified = true;
   f.data.second.data = [];
   f.data.userProof.granular_scopes.push({ scope: 'pages_read_engagement', target_ids: ['999', pageId] });
   if (dedicated.includes(route)) {
@@ -103,10 +105,9 @@ async function noDirectLookup(f, code) {
   assert.equal(f.requests.includes(f.input.pageId), false);
 }
 
-test('only the source and four audited Facebook destinations support an omitted Page with both read targets', async () => {
-  for (const target of [source, ...destinations]) {
+test('only five audited Facebook destinations support an omitted Page with both read targets', async () => {
+  for (const target of destinations) {
     const f = omitted(target);
-    if (target !== source) f.input.businessVerified = true;
     const result = await f.run();
     assert.ok(f.isSelected(result.pageToken));
     assert.deepEqual([result.pageId, result.pageName, result.instagramId], [...target, null]);
@@ -126,6 +127,7 @@ test('reserved Pages and apps reject forged approvals, crossed apps or Instagram
   }
   for (const f of [
     omitted(['123', source[1]]), omitted([source[0], 'Wrong name']),
+    omitted(source, 'facebook', rejoiceApp), omitted(['123', 'Another Page'], 'facebook', rejoiceApp),
     omitted([destinations[0][0], destinations[1][1]]), omitted(source, 'facebook', '101'),
     ...routes.map(({ page }) => omitted(page, 'instagram')),
     ...routes.flatMap(({ page, appId }) => [
@@ -133,7 +135,6 @@ test('reserved Pages and apps reject forged approvals, crossed apps or Instagram
       ...routes.filter(row => row.appId !== appId).map(row => omitted(row.page, 'facebook', appId)),
     ]),
   ]) {
-    f.input.businessVerified = true;
     for (const listed of [false, true]) {
       if (listed) includeManagedPage(f);
       await assert.rejects(f.run(), { message: 'META_INVALID_TARGET' });
@@ -158,7 +159,6 @@ async function checkLogin(page) {
       proof => proof.granular_scopes.find(p => p.scope === 'pages_read_engagement').target_ids.push(Number(destinations[0][0])),
     ]) {
       const f = omitted(page);
-      f.input.businessVerified = true;
       f.input.singlePage = false; // A caller cannot opt out of the server policy.
       if (listed) includeManagedPage(f);
       broaden(f.data.userProof);
@@ -166,7 +166,6 @@ async function checkLogin(page) {
       assert.deepEqual(f.requests, ['oauth/access_token', '']);
     }
     const f = omitted(page);
-    f.input.businessVerified = true;
     if (listed) includeManagedPage(f);
     f.data.userProof.granular_scopes.push({ scope: 'public_profile', target_ids: [f.data.userProof.user_id] });
     assert.ok(f.isSelected((await f.run()).pageToken));
@@ -175,19 +174,16 @@ async function checkLogin(page) {
 
 async function checkPage(page) {
   const mislabeled = omitted(page);
-  mislabeled.input.businessVerified = true;
   mislabeled.input.appLabel = 'Trellis';
   await assert.rejects(mislabeled.run(), { message: 'META_INVALID_TARGET' });
   assert.deepEqual(mislabeled.requests, []);
   for (const listed of [false, true]) {
     const f = omitted(page);
-    f.input.businessVerified = true;
     if (listed) includeManagedPage(f);
     f.data.pageProof.granular_scopes[1].target_ids.push(destinations[0][0]);
     await assert.rejects(f.run(), { message: 'META_READ_VERIFIED_NOT_SAVED', reason: 'read_other_targets' });
   }
   const denied = omitted(page);
-  denied.input.businessVerified = true;
   includeManagedPage(denied);
   denied.data.second.data[0].tasks = ['ANALYZE'];
   await noDirectLookup(denied, 'META_PAGE_ACCESS_REQUIRED');
@@ -200,7 +196,6 @@ test('each Page requires its own app in both proofs for both listed and omitted 
       for (const listed of [false, true]) {
         for (const proof of ['userProof', 'pageProof']) {
           const f = omitted(route.page);
-          f.input.businessVerified = route.page !== source;
           if (listed) includeManagedPage(f);
           f.data[proof].app_id = other.appId;
           await assert.rejects(f.run(), { message: 'META_TOKEN_MISMATCH' });
@@ -278,7 +273,7 @@ function includeManagedPage(f) {
 const publishScopes = ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'];
 function publishFixture(page = destinations[0], listed = false) {
   const f = omitted(page);
-  Object.assign(f.input, { businessVerified: true, publishing: true, scopes: [...publishScopes] });
+  Object.assign(f.input, { publishing: true, scopes: [...publishScopes] });
   f.data.list.data = [];
   if (listed) f.data.second.data.push({ id: page[0], name: page[1], tasks: ['MANAGE', 'CREATE_CONTENT'] });
   for (const proof of [f.data.userProof, f.data.pageProof]) {
@@ -289,7 +284,7 @@ function publishFixture(page = destinations[0], listed = false) {
   return f;
 }
 
-test('four audited publishing logins verify exact listed and omitted business Pages without posting', async () => {
+test('five audited publishing logins verify exact listed and omitted business Pages without posting', async () => {
   for (const page of destinations) {
     for (const listed of [false, true]) {
       const f = publishFixture(page, listed);
@@ -303,6 +298,21 @@ test('four audited publishing logins verify exact listed and omitted business Pa
       assert.deepEqual(result.scopes, publishScopes);
       assert.deepEqual(f.requests, ['oauth/access_token', '', 'me', 'me/accounts', 'me/accounts', page[0], '', 'me']);
     }
+  }
+});
+
+test('Rejoice rejects an old app proof or shared read access even with exact posting rights', async () => {
+  for (const proof of ['userProof', 'pageProof']) {
+    const old = publishFixture(source);
+    old.data[proof].app_id = rejoiceApp;
+    await assert.rejects(old.run(), { message: 'META_TOKEN_MISMATCH' });
+    const shared = publishFixture(source);
+    for (const entry of shared.data[proof].granular_scopes) {
+      if (entry.scope === 'pages_read_engagement' || entry.scope === 'pages_show_list') {
+        entry.target_ids.push(destinations[0][0], destinations[1][0]);
+      }
+    }
+    await assert.rejects(shared.run(), { message: 'META_SCOPE_MISMATCH' });
   }
 });
 
@@ -377,7 +387,6 @@ test('direct publishing proof cannot bypass refused tasks, incomplete scans, ope
 test('a listed, otherwise narrow pinned Page also requires explicit read targets on both proofs', async () => {
   for (const key of ['userProof', 'pageProof']) {
     const f = omitted(destinations[0]);
-    f.input.businessVerified = true;
     includeManagedPage(f);
     delete f.data[key].granular_scopes[1].target_ids;
     await assert.rejects(f.run(), { message: 'META_SCOPE_MISMATCH' });
@@ -385,7 +394,7 @@ test('a listed, otherwise narrow pinned Page also requires explicit read targets
 });
 
 test('only a one-time result can leave a fully verified pinned read with a non-isolated Page grant', async () => {
-  for (const target of [source, ...destinations]) {
+  for (const target of destinations) {
     for (const listed of [true, false]) {
       for (const [reason, broaden] of [
         ['read_other_targets', proof => proof.granular_scopes[1].target_ids.push('999')],
@@ -395,7 +404,6 @@ test('only a one-time result can leave a fully verified pinned read with a non-i
         ['read_missing_list', proof => { proof.scopes = ['pages_read_engagement']; }],
       ]) {
         const f = omitted(target);
-        if (target !== source) f.input.businessVerified = true;
         if (listed) includeManagedPage(f);
         broaden(f.data.pageProof);
         await assert.rejects(f.run(), error => error.message === 'META_READ_VERIFIED_NOT_SAVED' && error.reason === reason &&
@@ -414,7 +422,6 @@ test('combined discard reasons describe only the Page proof after exact final id
     [true, true, true, 'read_missing_list_extra_permissions_other_targets'],
   ]) {
     const f = omitted(destinations[0]);
-    f.input.businessVerified = true;
     const proof = f.data.pageProof;
     if (missing) proof.scopes = ['pages_read_engagement'];
     if (extra) proof.scopes.push('pages_manage_posts');
@@ -426,8 +433,10 @@ test('combined discard reasons describe only the Page proof after exact final id
 });
 
 test('no one-time result for unaudited or unpinned listed Pages, other apps or Instagram', async () => {
+  const unapproved = omitted(destinations[0]);
+  unapproved.input.businessVerified = false;
   for (const f of [
-    omitted(destinations[0]), omitted(['123', source[1]]), omitted([source[0], 'Wrong name']),
+    unapproved, omitted(['123', source[1]]), omitted([source[0], 'Wrong name']),
     omitted(source, 'facebook', '101'), omitted(source, 'instagram'),
   ]) {
     includeManagedPage(f);
@@ -473,9 +482,8 @@ test('absent exchange lifetime respects the earliest verified deadline', async (
 });
 
 test('a numeric zero USER expiry is bounded by both data windows and never permits a broader Page grant', async () => {
-  for (const target of [source, ...destinations]) {
+  for (const target of destinations) {
     const f = omitted(target);
-    f.input.businessVerified = target !== source;
     delete f.data.exchange.expires_in;
     f.data.userProof.expires_at = 0;
     f.data.pageProof.expires_at = 0;
@@ -497,7 +505,6 @@ test('an omitted exchange lifetime cannot bypass a missing, elapsed or unbounded
   for (const [token, dataAccess] of [[0, 0], [0, undefined], [0, null], [0, 1], [0, -1], [0, '0'],
     [undefined, 4102444800], [null, 4102444800], ['0', 4102444800], [false, 4102444800]]) {
     const f = omitted(destinations[0]);
-    f.input.businessVerified = true;
     delete f.data.exchange.expires_in;
     f.data.userProof.expires_at = token;
     f.data.userProof.data_access_expires_at = dataAccess;

@@ -482,3 +482,213 @@ test('only an explicit, current administrator batch reaches a one-use service cl
   });
   await exec('ROLLBACK');
 });
+
+test('Trellis Rejoice replaces only a failed read setup and isolates publishing from Instagram', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-30T18:00:00Z') });
+  const fixture = await batchFixture(t);
+  const { scalar, exec, withChange, installed, review, batch, delivery, dispatch,
+    setup, oauth, connect, legacy, destination } = fixture;
+  const app = '981570941560809';
+  const slot = 'trellis_rejoice_meta_app_secret';
+  const branch = slug => scalar('SELECT id FROM branches WHERE slug=$1', [slug]);
+  const actor = { actorId: id(11), sessionId: id(31), branchId: await branch('rejoice'), platform: 'facebook' };
+  const options = async (extra = {}) => (await oauth('options', { ...actor, ...extra })).bindings;
+  const stage = name => scalar(`INSERT INTO vault.secrets(name,secret) VALUES ($1,
+    encode(pgp_sym_encrypt(md5(gen_random_uuid()::text),get_encryption_key()),'base64')) RETURNING true`, [name]);
+  const status = () => setup('status', actor);
+  const confirm = (operator, { pageId, appId, revision }) => ({ ...operator, pageId, appId, revision });
+  const identity = (state, expected = null) => withChange(`SET LOCAL ROLE service_role;
+    SET LOCAL request.jwt.claims='{"role":"service_role"}'`, async () => {
+    const valid = await scalar(`SELECT result->>'state'=$2 AND result->>'access_token' IS NOT DISTINCT FROM $3
+      FROM public.get_rejoice_identity($1) AS result`, [actor.branchId, state, expected]);
+    assert.ok(valid);
+  });
+
+  // Reproduce the failed login via the original RPCs, including its rotation receipt.
+  await exec(await installed('AUTOPILOT_BATCH_SQL'));
+  const { instagram } = await fixture.connectRejoice();
+  await exec("UPDATE social_credentials SET legacy_page_token_encrypted=NULL WHERE platform='facebook'");
+  await stage('trellis_rejoice_meta_next');
+  const original = { ...actor, branchId: await branch('frontageiq') };
+  await legacy('adminRotate', confirm(original, await legacy('adminStatus', original)));
+  const [old] = await options();
+  const oldLogin = { ...actor, bindingId: old.id, pageId: rejoicePage, instagramId: null };
+  const { attemptId } = await oauth('begin', oldLogin);
+  await oauth('fail', { ...actor, attemptId });
+  const oldBinding = await scalar('SELECT binding_id FROM private.meta_attempts WHERE id=$1', [attemptId]);
+  await fixture.publishGrant();
+  const previous = await review('snapshot', {});
+  const { day } = previous;
+  const draft = channel => previous.items.find(x => x.brand === 'rejoice' && x.channel === channel);
+  const snapshot = () => batch('snapshot', { day });
+  const baseline = await snapshot();
+  const unchanged = () => scalar(`SELECT
+    (SELECT count(*)=2 FROM public.social_credentials)
+    AND NOT EXISTS(TABLE public.social_credentials EXCEPT TABLE old_credentials)
+    AND NOT EXISTS(TABLE old_rotation EXCEPT TABLE private.meta_admin_audit)
+    AND NOT EXISTS(TABLE old_attempts EXCEPT TABLE private.meta_attempts)
+    AND NOT EXISTS(TABLE prior_grants EXCEPT TABLE private.meta_publish_grants)`);
+  await exec(`CREATE TEMP TABLE old_credentials AS TABLE public.social_credentials;
+    CREATE TEMP TABLE old_rotation AS TABLE private.meta_admin_audit;
+    CREATE TEMP TABLE old_attempts AS TABLE private.meta_attempts;
+    CREATE TEMP TABLE prior_grants AS TABLE private.meta_publish_grants`);
+  const migration = await installed('TRELLIS_REJOICE_SQL');
+  await exec(migration);
+  await exec(migration);
+  assert.ok(await unchanged());
+  assert.deepEqual(await snapshot(), baseline);
+  await identity('absent');
+  assert.equal((await status()).state, 'missing_secret');
+  await stage(slot);
+  await exec('COMMIT; BEGIN READ ONLY');
+  const ready = await status();
+  await exec("COMMIT; BEGIN; SET LOCAL cron.timezone='UTC'");
+  const approval = confirm(actor, ready);
+  await t.test('only a fresh, authorized confirmation of the exact failed setup is accepted', async () => {
+    assert.deepEqual([ready.state, ready.appLabel, ready.appId, ready.pageId, ready.pageName],
+      ['ready', 'Trellis Rejoice', app, rejoicePage, 'Rejoice, the app']);
+    assert.deepEqual(await options(), []);
+    await invalid(oauth('begin', oldLogin));
+    for (const role of ['anon', 'authenticated']) {
+      await denied(setup('approve', approval, role));
+      assert.equal(await scalar("SELECT has_function_privilege($1,'public.get_rejoice_identity(uuid)','EXECUTE')", [role]), false);
+    }
+    for (const patch of [{ branchId: destination.branchId }, { platform: 'instagram' }, { pageId: page },
+      { appId: old.appId }, { sessionId: id(32) }, { actorId: id(13), sessionId: id(33) },
+      { actorId: id(14), sessionId: id(34) }]) await denied(setup('approve', { ...approval, ...patch }));
+    for (const change of [
+      "UPDATE vault.secrets SET updated_at=updated_at+interval '1 second' WHERE name='" + slot + "'",
+      "UPDATE private.meta_bindings SET page_token_encrypted=gen_random_bytes(48), verified_at=now(), expires_at=now()+interval '1 day' WHERE branch_slug='rejoice'",
+      "UPDATE private.meta_attempts SET status='pending' WHERE status='failed'",
+      "UPDATE private.meta_attempts SET status='cancelled' WHERE status='failed'",
+      "UPDATE private.meta_attempts SET actor_id='" + id(12) + "' WHERE status='failed'",
+      "UPDATE social_credentials SET expires_at=now()-interval '1 hour' WHERE platform='facebook'",
+      "UPDATE social_credentials SET app_id='1111' WHERE platform='instagram'",
+      "DELETE FROM private.meta_admin_audit WHERE action='adminRotate'",
+    ]) await withChange(change, () => denied(setup('approve', approval)));
+    assert.equal((await status()).state, 'ready');
+    assert.ok(await unchanged());
+  });
+
+  await setup('approve', approval);
+  await denied(setup('approve', approval));
+  const [binding] = await options();
+  const route = { ...actor, bindingId: binding.id, pageId: rejoicePage };
+  const manual = { ...route, caption: 'A new draft', imageUrl: image('rejoice') };
+  await t.test('the old binding is retired without granting read or publishing access', async () => {
+    await identity('unverified');
+    assert.equal((await status()).state, 'approved');
+    assert.deepEqual([binding.appId, binding.appLabel, binding.connected], [app, 'Trellis Rejoice', false]);
+    assert.ok(await scalar(`SELECT count(*)=1 FROM private.trellis_meta_page_approvals a
+      JOIN private.meta_bindings old ON old.id=a.replaced_id
+      WHERE a.binding_id=$1 AND a.replaced_id=$2 AND a.app_id=$3 AND old.revoked_at IS NOT NULL
+        AND old.page_token_encrypted IS NULL AND old.app_label='Rejoice'`, [binding.id, oldBinding, app]));
+    assert.deepEqual(await options({ publishing: true }), []);
+    await invalid(oauth('begin', oldLogin));
+    await invalid(oauth('begin', { ...route, instagramId: null, publishing: true, confirmed: true }));
+    await invalid(oauth('begin', { ...route, instagramId: null, bindingId: destination.bindingId }));
+    await invalid(dispatch('prepare', manual));
+    assert.ok(await unchanged());
+  });
+
+  const read = await connect(route, false, app);
+  await t.test('a read grant never doubles as a publishing grant', async () => {
+    await identity('active', read);
+    assert.equal((await options())[0].connected, true);
+    assert.equal((await options({ publishing: true }))[0].connected, false);
+    assert.equal(rowFor(await snapshot(), draft('facebook')).accountId, null);
+    await invalid(dispatch('prepare', manual));
+    await invalid(oauth('begin', { ...route, instagramId: null, publishing: true }));
+  });
+  const write = await connect(route, true, app);
+  await t.test('a separate publishing grant leaves delivery disabled and the other connections intact', async () => {
+    const preview = await snapshot();
+    // Replay the Schema Engine's historical checks with the fifth app already saved.
+    for (const key of ['TRELLIS_META_APP_SQL', 'TRELLIS_SWEETWATER_PERA_SQL',
+      'TRELLIS_FACEBOOK_PUBLISHING_SQL', 'AUTOPILOT_BATCH_SQL', 'TRELLIS_REJOICE_SQL']) {
+      await exec(await installed(key));
+    }
+    assert.ok(await scalar(`SELECT count(*)=2 AND bool_and(convalidated) FROM pg_constraint
+      WHERE (conrelid='private.meta_bindings'::regclass AND conname='meta_app_source')
+         OR (conrelid='private.trellis_meta_page_approvals'::regclass AND conname='trellis_meta_page_approvals_app_id_check')`));
+    assert.deepEqual(await snapshot(), preview);
+    await identity('active', read);
+    checkedBatch(previous, preview);
+    assert.equal(preview.enabled, false);
+    assert.equal(rowFor(preview, draft('facebook')).accountId, rejoicePage);
+    assert.equal(rowFor(preview, draft('instagram')).accountId, rejoiceIg);
+    assert.equal((await options({ publishing: true }))[0].connected, true);
+    assert.ok(preview.rows.every(row => row.state === 'blocked' && row.pin === null));
+    await exec('SELECT private.autopilot_tick()');
+    assert.ok(await scalar(`SELECT NOT EXISTS(TABLE net.captured) AND NOT EXISTS(TABLE private.autopilot_deliveries)
+      AND NOT EXISTS(TABLE scheduled_social_posts) AND NOT EXISTS(TABLE private.meta_facebook_dispatches)`));
+    assert.ok(await unchanged());
+  });
+
+  await t.test('expiry or revocation cannot restore the previous Facebook login', async () => {
+    await withChange("UPDATE vault.secrets SET updated_at=updated_at+interval '1 second' WHERE name='" + slot + "'", async () => {
+      await identity('revoked');
+      await invalid(dispatch('prepare', manual));
+    });
+    await withChange(`UPDATE private.meta_bindings SET expires_at=now()-interval '1 minute'
+      WHERE branch_slug='rejoice' AND revoked_at IS NULL`, async () => {
+      await identity('expired');
+      await invalid(dispatch('prepare', manual));
+    });
+    await withChange('SELECT 1', async () => {
+      await oauth('revoke', { ...actor, bindingId: binding.id });
+      await identity('revoked');
+      await invalid(oauth('begin', oldLogin));
+      await invalid(dispatch('prepare', manual));
+      assert.equal(rowFor(await snapshot(), draft('instagram')).accountId, rejoiceIg);
+    });
+  });
+
+  await t.test('only the approved Page and media can claim the new grant', () =>
+    withChange('SELECT 1', async () => {
+      for (const change of [{ pageId: page }, { branchId: destination.branchId }, { bindingId: oldBinding },
+        { bindingId: destination.bindingId }, { imageUrl: image('pera') }]) {
+        await invalid(dispatch('prepare', { ...manual, ...change }));
+      }
+      const { reviewId } = await dispatch('prepare', manual);
+      const claim = { ...manual, reviewId };
+      for (const change of [
+        "UPDATE vault.secrets SET updated_at=updated_at+interval '1 second' WHERE name='" + slot + "'",
+        "UPDATE private.meta_bindings SET page_token_encrypted=gen_random_bytes(48) WHERE branch_slug='rejoice' AND revoked_at IS NULL",
+      ]) await withChange(change, () => invalid(dispatch('claim', claim)));
+      const receipt = await dispatch('claim', claim);
+      assert.ok(receipt.appId === app && receipt.pageId === rejoicePage && receipt.pageToken === write &&
+        receipt.pageToken !== read && receipt.pageToken !== instagram);
+      await invalid(dispatch('claim', claim));
+    }));
+
+  await t.test('the simulated delivery worker receives distinct Facebook and Instagram grants', () =>
+    withChange("UPDATE cron.job SET active=true WHERE jobname='trellis-autopilot-delivery'", async () => {
+      const current = await snapshot();
+      const items = ['facebook', 'instagram'].map(channel => {
+        const item = draft(channel);
+        const { pin, state } = rowFor(current, item);
+        assert.equal(state, 'ready');
+        return { id: item.id, revision: item.revision, pin, imageUrl: image('rejoice', channel === 'facebook' ? 'png' : 'jpg') };
+      });
+      await batch('approve', { day, items, confirmed: true });
+      for (const item of items) {
+        await scalar(`UPDATE private.autopilot_deliveries SET due_at=clock_timestamp()-interval '1 second'
+          WHERE item_id=$1 RETURNING id`, [item.id]);
+        await exec('SELECT private.autopilot_tick()');
+        const request = await scalar(`SELECT body||jsonb_build_object('nonce',headers->>'x-trellis-delivery')
+          FROM net.captured ORDER BY id DESC LIMIT 1`);
+        const grant = await delivery('claim', request);
+        if (item === items[0]) {
+          assert.ok(grant.legacy === false && grant.appId === app && grant.accountId === rejoicePage &&
+            grant.pageToken === write && !('appToken' in grant));
+        } else {
+          assert.ok(grant.legacy === true && grant.appId === old.appId && grant.accountId === rejoiceIg &&
+            grant.pageToken === instagram);
+        }
+        await denied(delivery('claim', request));
+      }
+      assert.ok(await unchanged());
+    }));
+  await exec('ROLLBACK');
+});

@@ -17,23 +17,34 @@ export interface MetaClient {
 export const trellisPages = [
   {
     slug: 'frontageiq', pageName: 'Frontage IQ', pageId: '1616428924879090',
-    appId: '1914313466690825', appLabel: 'Trellis', singlePage: false,
+    appId: '1914313466690825', appLabel: 'Trellis', singlePage: false, manualPost: true,
   },
   {
     slug: '247-morning-brief', pageName: '24/7 Morning Brief', pageId: '1518246971375845',
-    appId: '3724311734401210', appLabel: 'Trellis Morning Brief', singlePage: true,
+    appId: '3724311734401210', appLabel: 'Trellis Morning Brief', singlePage: true, manualPost: true,
   },
   {
     slug: 'sweetwater-technology', pageName: 'Sweetwater Technology', pageId: '1451431684722407',
-    appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology', singlePage: true,
+    appId: '1172297758736016', appLabel: 'Trellis Sweetwater Technology', singlePage: true, manualPost: true,
   },
   {
     slug: 'pera', pageName: 'Pera', pageId: '1508039525731255',
-    appId: '1489421586671603', appLabel: 'Trellis Pera', singlePage: true,
+    appId: '1489421586671603', appLabel: 'Trellis Pera', singlePage: true, manualPost: true,
+  },
+  {
+    slug: 'rejoice', pageName: 'Rejoice, the app', pageId: '887035347819963',
+    appId: '981570941560809', appLabel: 'Trellis Rejoice', singlePage: true, manualPost: false,
   },
 ] as const;
-export const rejoicePageId = '887035347819963';
-const rejoiceAppId = '2339658906483600';
+
+export const rejoiceInstagramId = '17841478187689724';
+
+// Rejoice already has a separate Instagram connection. Its Facebook setup
+// must never offer an Instagram login or replace that account.
+export function trellisSetupPage(slug: string, platform: MetaTarget['platform']) {
+  if (slug === 'rejoice' && platform !== 'facebook') return undefined;
+  return trellisPages.find(page => page.slug === slug);
+}
 
 const numericId = z.string().regex(/^[1-9]\d{0,29}$/);
 const label = z.string().min(1).max(120).refine(value => value === value.trim());
@@ -80,7 +91,7 @@ export function validateTrellisOptions(input: unknown, platform: MetaTarget['pla
 
 function parseTrellisOptions(input: unknown, platform: MetaTarget['platform'], slug: string, purpose: Purpose): MetaOptions {
   const result = parseOptions(input, platform, purpose);
-  const page = trellisPages.find(row => row.slug === slug);
+  const page = trellisSetupPage(slug, platform);
   const [binding] = result.bindings;
   if (!page || result.bindings.length > 1) throw new Error('Unexpected Trellis identity.');
   if (!binding) return result;
@@ -114,8 +125,7 @@ export function confirmMetaIdentity(approved: MetaBinding, result: Identity, fre
 export function validateMetaAuthorization(url: string, target: MetaTarget & Identity, callbackUrl: string, purpose: Purpose = 'identity'): string {
   const authorization = new URL(url);
   const params = authorization.searchParams;
-  const appId = purpose === 'identity' && target.pageId === rejoicePageId ? rejoiceAppId
-    : trellisPages.find(row => row.pageId === target.pageId)?.appId;
+  const appId = trellisPages.find(row => row.pageId === target.pageId)?.appId;
   const expected = ['client_id', 'redirect_uri', 'scope', 'state', 'response_type'];
   const state = params.get('state');
   if (authorization.origin !== 'https://www.facebook.com' || authorization.username || authorization.password

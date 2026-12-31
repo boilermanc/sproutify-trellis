@@ -1,13 +1,13 @@
 import { z } from 'zod';
-import { trellisPages } from '../metaConnectionService.ts';
+import { rejoiceInstagramId, trellisPages } from '../metaConnectionService.ts';
 import { reviewOrigin, snapshotSchema, type ReviewItem, type ReviewSnapshot } from './review.ts';
 
 const accountId = z.string().regex(/^[1-9]\d{0,29}$/);
 // Public identity pins only. A matching ID never grants permission to post.
-const legacy: Record<string, Record<ReviewItem['channel'], string>> = {
+const legacy: Record<string, Partial<Record<ReviewItem['channel'], string>>> = {
   atlurbanfarms: { facebook: '613693648665942', instagram: '17841409884536455' },
   rekkrd: { facebook: '1058684254005354', instagram: '17841437293597946' },
-  rejoice: { facebook: '887035347819963', instagram: '17841478187689724' },
+  rejoice: { instagram: rejoiceInstagramId },
 };
 const label = z.string().trim().min(1).max(500).regex(/^[^\u0000-\u001f<>]+$/);
 const row = z.strictObject({
@@ -73,7 +73,8 @@ export function checkedBatch(snapshot: ReviewSnapshot, value: unknown) {
     candidates.delete(key);
     const { account, accountId, postId } = status;
     const fb = item.channel === 'facebook';
-    const expected = legacy[item.brand]?.[item.channel] ?? trellisPages.find(page => page.slug === item.brand)?.pageId;
+    const expected = legacy[item.brand]?.[item.channel] ??
+      (fb ? trellisPages.find(page => page.slug === item.brand)?.pageId : undefined);
     requireMatch(expected && (!accountId || accountId === expected));
     if (status.state !== 'blocked') requireMatch(account && accountId);
     if (status.state === 'ready') {

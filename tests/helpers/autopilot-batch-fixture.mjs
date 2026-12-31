@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { seedSql } from '../../scripts/autopilot/seed.ts';
 import { REVIEW_BRANDS } from '../../services/autopilot/review.ts';
+import { deferLegacyMetaCheck } from '../../services/metaSchema.ts';
 
 const require = createRequire(process.env.PGLITE_MODULE
   ? resolve(process.env.PGLITE_MODULE, 'package.json') : import.meta.url);
@@ -56,8 +57,10 @@ export async function batchFixture(t) {
   const imports = new Map([...master.matchAll(/import (\w+) from '\.\/supabase\/migrations\/(\w+)\.sql\?raw'/g)]
     .map(([, key, name]) => [key, name]));
   const installed = async key => {
-    assert.ok(imports.has(key) && master.includes('$' + '{' + key + '}'), key);
-    return migration(imports.get(key));
+    const legacy = master.includes('${deferLegacyMetaCheck(' + key + ')}');
+    assert.ok(imports.has(key) && (legacy || master.includes('$' + '{' + key + '}')), key);
+    const sql = await migration(imports.get(key));
+    return legacy ? deferLegacyMetaCheck(sql) : sql;
   };
   await exec(await read('../meta-credentials-local.sql'));
   await exec(master.match(/CREATE TABLE IF NOT EXISTS social_credentials \([\s\S]+?\n\);/i)[0]);
@@ -77,7 +80,7 @@ export async function batchFixture(t) {
   }
   const block = master.match(/\$\{HARDEN_SOCIAL_CREDENTIALS_SQL\}[\s\S]*?\$\{AUTOPILOT_DISCOVERY_SQL\}/)?.[0];
   assert.ok(block);
-  for (const [, key] of block.matchAll(/\$\{(\w+)\}/g)) await exec(await installed(key));
+  for (const [, key] of block.matchAll(/\$\{(?:deferLegacyMetaCheck\()?(\w+)\)?\}/g)) await exec(await installed(key));
   await exec(seedSql());
   const review = rpc('autopilot_review', 'authenticated');
   const setup = rpc('trellis_meta_page_step', 'service_role');
@@ -95,7 +98,7 @@ export async function batchFixture(t) {
     return route;
   }
   // Authorize read and publish separately using the real OAuth state machine.
-  async function connect(route, publish) {
+  async function connect(route, publish, expectedApp) {
     const { pageId, bindingId, ...actor } = route;
     const pageToken = crypto.randomUUID();
     const flags = publish ? { publishing: true } : {};
@@ -104,6 +107,7 @@ export async function batchFixture(t) {
     await oauth('callback', { state: start.state, code: crypto.randomUUID() });
     const claim = await oauth('claim', attempt);
     assert.equal(claim.pageId, pageId);
+    if (expectedApp) assert.equal(claim.appId, expectedApp);
     const scopes = ['pages_show_list', 'pages_read_engagement'];
     if (publish) scopes.push('pages_manage_posts');
     await oauth('commit', { ...attempt, pageId, instagramId: null, pageName: claim.pageName, pageToken, scopes,
@@ -138,6 +142,7 @@ export async function batchFixture(t) {
   const batch = rpc('autopilot_batch', 'authenticated');
   const delivery = rpc('autopilot_delivery', 'service_role');
   return { scalar, exec, withChange, installed, review, batch, delivery, destination, connectBrief, connectRejoice,
+    setup, oauth, connect, legacy: rpc('meta_admin_step', 'service_role'),
     dispatch: rpc('trellis_facebook_dispatch', 'service_role'), publishGrant: () => connect(destination, true) };
 }
 
