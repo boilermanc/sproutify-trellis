@@ -63,7 +63,7 @@ After an administrator confirms the Page, Trellis may replace only the single au
 
 Obtain the two read permissions first. After verifying that connection, use **Review publishing access** for a separate login with `pages_manage_posts`. Select only this Page in Meta. Verify the saved grant and expiry. Rejoice Facebook is available only to approved Autopilot batches. The manual composer stays disabled for Rejoice. Neither login activates the delivery timer.
 
-Apply the [Trellis Rejoice migration](../supabase/migrations/20261230235000_trellis_rejoice.sql) after Autopilot batches, then release the matching `social-oauth`, `autopilot-delivery` and UI. Before approval, confirm the four existing routes retain their grants, the legacy pair is unchanged and delivery remains disabled. If needed, restore the previous UI and workers before onboarding. After approval keep delivery off, preserve the audit and grants, and correct the dedicated route before resuming. Never fall back to the old Facebook credential.
+Apply the [Trellis Rejoice migration](../supabase/migrations/20261231001609_trellis_rejoice.sql) after Autopilot batches, then release the matching `social-oauth`, `autopilot-delivery` and UI. Before approval, confirm the four existing routes retain their grants, the legacy pair is unchanged and delivery remains disabled. If needed, restore the previous UI and workers before onboarding. After approval keep delivery off, preserve the audit and grants, and correct the dedicated route before resuming. Never fall back to the old Facebook credential.
 
 ### Business-owned Facebook Pages
 
