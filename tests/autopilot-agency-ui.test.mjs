@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
+import { agencyPreview } from '../scripts/autopilot/agency-preview.ts';
+import { checkedAgency } from '../services/autopilot/agency.ts';
+import { REVIEW_BRANDS } from '../services/autopilot/review.ts';
+
+let server, ui, Card;
+before(async () => {
+  server = await createServer({
+    configFile: false, envFile: false, server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, esbuild: { jsx: 'automatic' },
+    plugins: [{ name: 'offline-only', enforce: 'pre', load(id) {
+      if (id.endsWith('/lib/supabase.ts')) throw Error('Unexpected Hub initialization');
+    } }],
+  });
+  ui = await server.ssrLoadModule('/components/AutopilotAgency.tsx');
+  Card = (await server.ssrLoadModule('/components/AutopilotReviewCard.tsx')).default;
+});
+after(() => server?.close());
+
+async function example(mode = 'comparison', withHold = false) {
+  const { client, agencyClient } = agencyPreview(mode, withHold);
+  const snapshot = await client('snapshot');
+  const agency = checkedAgency(snapshot, await agencyClient(snapshot.day));
+  return { snapshot, agency };
+}
+const render = (component, props) => renderToStaticMarkup(createElement(component, props));
+
+test('all seven comparisons are read only, with both sets of real channel slots, evidence and reasons', async () => {
+  const state = await example();
+  const before = structuredClone(state);
+  const html = render(ui.AgencyComparison, { ...state, brand: '' });
+  assert.equal((html.match(/<canvas width="1080" height="1350"/g) ?? []).length, 14);
+  assert.equal((html.match(/Why this post\?/g) ?? []).length, 7);
+  assert.equal((html.match(/>Selected</g) ?? []).length, 14);
+  for (const name of Object.values(REVIEW_BRANDS)) {
+    assert.ok(html.includes(name + ' · Morning draft'));
+    assert.ok(html.includes(name + ' · Phase 5'));
+  }
+  for (const { caption, source } of [...state.snapshot.items, ...state.agency.items]) {
+    assert.ok(html.includes(caption));
+    assert.ok(html.includes(source.path));
+  }
+  assert.match(html, /Five ideas/);
+  assert.match(html, /Three approaches/);
+  assert.match(html, /Audience 93 · Brand 95 · Originality 94/);
+  assert.match(html, /Hook 91 · Voice 93 · Value 92/);
+  assert.doesNotMatch(html, /Mark reviewed|Reopen|> Hold|Copy .* caption|Approve|Queue|Schedule|Upload|Select .*Facebook/);
+  assert.deepEqual(state, before);
+});
+
+test('brand filtering preserves a held comparison with just the original preview and the exact reason', async () => {
+  const state = await example('comparison', true);
+  const html = render(ui.AgencyComparison, { ...state, brand: '247-morning-brief' });
+  assert.equal(html.match(/<canvas /g).length, 1);
+  assert.match(html, /24\/7 Morning Brief · Morning draft/);
+  assert.match(html, /Phase 5 held/);
+  assert.ok(html.includes(state.agency.traces['247-morning-brief'].hold));
+  assert.doesNotMatch(html, /Rekkrd|Why this post\?|Mark reviewed/);
+  const summary = render(ui.AgencySummary, { agency: state.agency, compare: () => assert.fail() });
+  assert.match(summary, /6 brands selected · 1 held/);
+  assert.match(summary, /35 Gemini calls · \$0.024000 estimated/);
+  assert.match(summary, /Compare drafts/);
+});
+
+test('daily selections keep review controls and never expose a comparison or replace a held brand', async () => {
+  const state = await example('daily', true);
+  assert.equal(render(ui.AgencyComparison, { ...state, brand: '' }), '');
+  const summary = render(ui.AgencySummary, { agency: state.agency });
+  assert.match(summary, /42 Gemini calls/);
+  assert.ok(summary.includes(state.agency.traces['247-morning-brief'].hold));
+  assert.doesNotMatch(summary, /Compare drafts/);
+  const items = state.snapshot.items.filter(item => item.brand === 'rekkrd');
+  const html = render(Card, { items, day: state.snapshot.day, busy: false, onDecide: () => assert.fail(),
+    children: createElement(ui.WhyThisPost, { trace: state.agency.traces.rekkrd }) });
+  assert.equal(html.match(/Mark reviewed/g).length, 2);
+  assert.equal(html.match(/Why this post\?/g).length, 1);
+});
+
+test('stale, misrouted, altered or incomplete comparisons are rejected without touching the morning run', async () => {
+  const { snapshot, agency } = await example();
+  const before = structuredClone(snapshot);
+  for (const mutate of [
+    data => { data.day = '2026-12-30'; },
+    data => { data.usage.calls = 36; },
+    data => { data.usage.calls = 43; },
+    data => { data.usage.estimatedMicros = 250001; },
+    data => { data.traces['pera-home'] = data.traces.pera; },
+    data => { data.traces.pera = { hold: 'Not selected' }; },
+    data => { data.traces.rejoice.ideas.pop(); },
+    data => { data.traces.rejoice.idea = 0; },
+    data => { data.traces.pera.drafts[0].scores[0] = 200; },
+    data => { data.traces.pera.score = 99; },
+    data => { data.items[0].question = 'An unrelated question?'; },
+    data => { data.items[0].source.url = 'https://unverified.invalid'; },
+    data => { data.items[0].card.creativeDirectionId = 'agency:type'; },
+    data => { data.items[0].id = snapshot.items[0].id; },
+    data => { data.items[0].status = 'reviewed'; },
+    data => { data.items.shift(); },
+    data => { data.mode = 'daily'; },
+    data => { data.status = 'claimed'; },
+  ]) {
+    const bad = structuredClone(agency);
+    mutate(bad);
+    assert.throws(() => checkedAgency(snapshot, bad));
+  }
+  assert.deepEqual(snapshot, before);
+  assert.equal(checkedAgency(snapshot, null), null);
+  for (const status of ['requested', 'claimed', 'failed']) {
+    const report = checkedAgency(snapshot, { ...agency, status, items: [], traces: {}, usage: null });
+    assert.doesNotMatch(render(ui.AgencySummary, { agency: report, compare: () => assert.fail() }), /Compare drafts/);
+  }
+});

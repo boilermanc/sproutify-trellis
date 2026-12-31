@@ -86,9 +86,14 @@ function ChannelReview({ item, busy, onDecide, canReview }: Actions & {
   );
 }
 
-export default function AutopilotReviewCard({ items, day, busy, onDecide }: Actions & {
+type CardProps = {
   key?: string; items: ReviewItem[]; day: string;
-}) {
+} & (Actions & { comparison?: never; children?: React.ReactNode } | {
+  comparison: 'Morning draft' | 'Phase 5'; onDecide?: never; busy?: never; children?: never;
+});
+
+export default function AutopilotReviewCard(props: CardProps) {
+  const { items, day, comparison } = props;
   const { brand, card, source, question, topicId } = items[0];
   const discovery = reviewOrigin(items[0]) === 'fresh';
   const link = discovery && source.url && isDiscoveryUrl(brand, source.url) ? source.url : null;
@@ -143,22 +148,23 @@ export default function AutopilotReviewCard({ items, day, busy, onDecide }: Acti
   }
 
   return (
-    <article className="tr-card grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 rounded-2xl p-4 shadow-sm [overflow-wrap:anywhere] sm:grid-cols-[minmax(180px,26%)_minmax(0,1fr)] sm:p-5"
-      aria-label={REVIEW_BRANDS[brand] + ' · ' + origin}>
-      <header className="sm:col-start-2">
+    <article className={'tr-card grid min-w-0 grid-cols-1 content-start gap-x-6 gap-y-4 rounded-2xl p-4 shadow-sm [overflow-wrap:anywhere] sm:p-5 ' +
+      (comparison ? '' : 'sm:grid-cols-[minmax(180px,26%)_minmax(0,1fr)]')}
+      aria-label={REVIEW_BRANDS[brand] + ' · ' + (comparison ?? origin)}>
+      <header className={comparison ? '' : 'sm:col-start-2'}>
         <p className="flex flex-wrap items-center gap-2">
-          <span className="tr-label text-trellis-brand">{REVIEW_BRANDS[brand]}</span>
+          <span className="tr-label text-trellis-brand">{comparison ?? REVIEW_BRANDS[brand]}</span>
           <span className={'rounded-md px-2 py-1 text-xs font-semibold ' +
             (publicObservation ? 'bg-emerald-100 text-emerald-900' : 'bg-slate-100 text-slate-700')}>{origin}</span>
           <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-700">
             {visual?.kind ?? 'Type card'}
           </span>
         </p>
-        <h2 className="tr-section-title mt-1 leading-snug">{question}</h2>
+        {!comparison && <h2 className="tr-section-title mt-1 leading-snug">{question}</h2>}
       </header>
-      <div className="mx-auto w-full max-w-[340px] sm:row-span-3 sm:row-start-1">
+      <div className={'mx-auto w-full ' + (comparison ? 'max-w-[240px]' : 'max-w-[340px] sm:row-span-3 sm:row-start-1')}>
         <button type="button" className="group relative block aspect-[4/5] w-full overflow-hidden rounded-xl bg-slate-100 text-sm"
-          aria-label={'Enlarge ' + REVIEW_BRANDS[brand] + ' graphic · ' + origin} disabled={!ready} onClick={enlarge}>
+          aria-label={'Enlarge ' + REVIEW_BRANDS[brand] + ' graphic · ' + (comparison ?? origin)} disabled={!ready} onClick={enlarge}>
           <canvas ref={canvas} {...CARD_SIZE} className={ready ? 'block h-full w-full' : 'hidden'} role="img" aria-label={title} />
           {ready ? <span className="absolute right-2 top-2 rounded-lg bg-white/95 p-2 text-slate-800 shadow group-hover:bg-white">
             <Maximize2 size={16} />
@@ -180,11 +186,17 @@ export default function AutopilotReviewCard({ items, day, busy, onDecide }: Acti
           </div>
         </dialog>
       </div>
-      <div className={'grid min-w-0 gap-5 border-t border-trellis-line pt-2 sm:col-start-2 ' +
-        (items.length > 1 ? 'xl:grid-cols-2' : '')}>
-        {items.map(item => <ChannelReview key={item.id} item={item} busy={busy} canReview={ready} onDecide={onDecide} />)}
-      </div>
-      <footer className="flex items-start gap-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700 sm:col-start-2">
+      {props.comparison ? items.map(item => (
+        <section key={item.id} className="border-t border-trellis-line pt-3">
+          <h3 className="mb-2 text-sm font-bold">{item.channel === 'facebook' ? 'Facebook' : 'Instagram'}</h3>
+          <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-slate-800">{item.caption}</p>
+        </section>
+      )) : <div className={'grid min-w-0 gap-5 border-t border-trellis-line pt-2 sm:col-start-2 ' +
+          (items.length > 1 ? 'xl:grid-cols-2' : '')}>
+        {items.map(item => <ChannelReview key={item.id} item={item} busy={props.busy} canReview={ready} onDecide={props.onDecide} />)}
+      </div>}
+      <footer className={'flex items-start gap-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-700 ' +
+        (comparison ? '' : 'sm:col-start-2')}>
         <BookOpen className="mt-0.5 shrink-0 text-emerald-700" size={17} />
         <div>
           <p><strong>Source · {source.title}</strong> — {source.evidence}</p>
@@ -203,6 +215,7 @@ export default function AutopilotReviewCard({ items, day, busy, onDecide }: Acti
           <code className="mt-1 block break-all text-xs text-trellis-muted">{source.path}</code>
         </div>
       </footer>
+      {props.children}
     </article>
   );
 }

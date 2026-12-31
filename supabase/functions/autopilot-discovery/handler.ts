@@ -1,4 +1,4 @@
-import { type Claim, generate } from './writer.ts';
+import { type AgencyClaim, generateAgency } from './agency-worker.ts';
 import { discoverSignal } from './feeds.ts';
 
 const hub = 'https://horvjqqifgrzxesuxtfm.supabase.co';
@@ -27,7 +27,7 @@ async function run(nonce: string, runtime: Runtime) {
   }
 
   // The queue carries no authority over the date, budget, content or brands.
-  const claim: Claim = await rest('rpc/autopilot_discovery_claim', { p_nonce: nonce });
+  const claim: AgencyClaim = await rest('rpc/autopilot_agency_claim', { p_nonce: nonce });
   if (!claim?.runId || !Array.isArray(claim.brands) || !claim.brands.length) return;
   let key = runtime.env('GEMINI_API_KEY');
   if (!key) {
@@ -35,18 +35,22 @@ async function run(nonce: string, runtime: Runtime) {
       .catch(() => []);
     key = rows?.[0]?.gemini_api_key;
   }
-  const result = await generate(claim, {
+  const result = await generateAgency(claim, {
     key: key || '',
     fetchFn,
     now: () => new Date(),
-    reserve: () => rest('rpc/autopilot_discovery_reserve', { p_run_id: claim.runId }),
+    reserve: () => rest('rpc/autopilot_agency_reserve', { p_run_id: claim.runId }),
+    authorize: (brand, step) => rest('rpc/autopilot_agency_step', {
+      p_run_id: claim.runId, p_brand: brand, p_step: step,
+    }),
     discover: (brand, day, seen) => discoverSignal(brand, day, seen, fetchFn),
   });
-  await rest('rpc/autopilot_discovery_finish', {
+  await rest('rpc/autopilot_agency_finish', {
     p_run_id: claim.runId,
     p_topics: result.topics,
     p_issues: result.issues,
     p_usage: result.usage,
+    p_traces: result.traces,
   });
 }
 

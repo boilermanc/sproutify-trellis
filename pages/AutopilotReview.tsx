@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CalendarDays, History, Lock, Pause, Play, RefreshCw } from 'lucide-react';
 import AutopilotReviewCard, { groupReviewItems, REVIEW_STATUS } from '../components/AutopilotReviewCard';
 import AutopilotBatch from '../components/AutopilotBatch';
+import { AgencyComparison, AgencySummary, WhyThisPost } from '../components/AutopilotAgency';
+import { agencySnapshot, checkedAgency, type AgencyClient, type AgencySnapshot } from '../services/autopilot/agency.ts';
 import {
   REVIEW_BRANDS, reviewAutopilot, reviewOrigin, type ReviewClient, type ReviewItem, type ReviewSnapshot,
 } from '../services/autopilot/review.ts';
@@ -36,8 +38,13 @@ export function reviewSelection(items: ReviewItem[], brand: string, origin: Orig
   return { originCounts, statusCounts, groups: groupReviewItems(visible) };
 }
 
-export default function AutopilotReview({ client = reviewAutopilot }: { client?: ReviewClient; key?: string } = {}) {
+export default function AutopilotReview({
+  client = reviewAutopilot,
+  agencyClient = client === reviewAutopilot ? agencySnapshot : undefined,
+}: { client?: ReviewClient; agencyClient?: AgencyClient; key?: string } = {}) {
   const [snapshot, setSnapshot] = useState<ReviewSnapshot | null>(null);
+  const [report, setReport] = useState<{ review: ReviewSnapshot; data: AgencySnapshot | null; failed: boolean } | null>(null);
+  const [comparing, setComparing] = useState(false);
   const [brand, setBrand] = useState('');
   const [origin, setOrigin] = useState<OriginFilter>('all');
   const [filter, setFilter] = useState<StatusFilter>('all');
@@ -83,9 +90,27 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
 
   useEffect(() => {
     setSnapshot(null);
+    setComparing(false);
     void run('snapshot');
     return () => { request.current = null; };
   }, [run]);
+
+  // An optional editorial read must never replace the authoritative daily
+  // snapshot, including when its response arrives after a date change.
+  useEffect(() => {
+    if (!snapshot || !agencyClient) return;
+    let active = true;
+    async function read(review: ReviewSnapshot, load: AgencyClient) {
+      try {
+        const data = checkedAgency(review, await load(review.day));
+        if (active) setReport({ review, data, failed: false });
+      } catch {
+        if (active) setReport({ review, data: null, failed: true });
+      }
+    }
+    void read(snapshot, agencyClient);
+    return () => { active = false; };
+  }, [snapshot, agencyClient]);
 
   function clearFilters() {
     setBrand('');
@@ -105,6 +130,16 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
   }
 
   const today = snapshot?.day === snapshot?.today;
+  const currentReport = report?.review === snapshot ? report : null;
+  const agency = currentReport?.data;
+  const dailyAgency = agency?.mode === 'daily';
+  const brandFilter = (
+    <select aria-label="Brand" className="tr-input w-auto min-w-0 max-w-full rounded-lg" value={brand}
+      onChange={event => setBrand(event.target.value)}>
+      <option value="">All brands</option>
+      {Object.entries(REVIEW_BRANDS).map(([slug, name]) => <option key={slug} value={slug}>{name}</option>)}
+    </select>
+  );
   const { groups, originCounts, statusCounts } = reviewSelection(snapshot?.items ?? [], brand, origin, filter);
 
   return (
@@ -114,22 +149,26 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
           <div className="mb-1 flex flex-wrap items-center gap-3">
             <span className="tr-label text-trellis-brand">Trellis Autopilot</span>
             <span className="inline-flex items-center gap-1 rounded-md bg-slate-200 px-2 py-1 text-xs font-semibold text-slate-700">
-              <Lock size={12} /> {snapshot ? 'Batch approval required' : 'Publishing off without approval'}
+              <Lock size={12} /> {comparing ? 'Read only' : snapshot ? 'Batch approval required' : 'Publishing off without approval'}
             </span>
           </div>
-          <h1 className="tr-page-title">{history ? 'Run history' : 'Daily review'}</h1>
+          <h1 className="tr-page-title">{comparing ? 'Compare drafts' : history ? 'Run history' : 'Daily review'}</h1>
           <p className="mt-1 text-sm text-trellis-muted">
-            {history ? 'Draft counts and current review decisions across all brands.' :
+            {comparing ? 'The original morning drafts and review decisions stay unchanged. Comparison drafts cannot be published.'
+              : history ? 'Draft counts and current review decisions across all brands.' :
               'Check each caption against the artwork and source. Review decisions never schedule or publish posts.'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {snapshot && <button type="button" className="tr-btn-ghost rounded-lg bg-white px-3 py-2" disabled={busy}
+          {comparing ? <button type="button" className="tr-btn-ghost rounded-lg bg-white px-3 py-2"
+            onClick={() => setComparing(false)}><CalendarDays size={16} /> Back to daily review</button>
+            : snapshot && <button type="button" className="tr-btn-ghost rounded-lg bg-white px-3 py-2" disabled={busy}
             onClick={() => { setHistory(!history); setFeedback(''); }}>
             {history ? <><CalendarDays size={16} /> Daily review</> : <><History size={16} /> Run history</>}
           </button>}
           <button type="button" className="tr-btn-ghost rounded-lg bg-white px-3 py-2" disabled={busy}
-            onClick={() => void run('snapshot', retryDay.current ? { day: retryDay.current } : {})}>
+            onClick={() => void run('snapshot', comparing && snapshot ? { day: snapshot.day }
+              : retryDay.current ? { day: retryDay.current } : {})}>
             <RefreshCw size={16} className={busy ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
@@ -155,7 +194,22 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
         </section>
       )}
 
-      {snapshot && !history && <>
+      {snapshot && !history && currentReport?.failed && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+        Editorial details unavailable. Refresh to check again.
+      </p>}
+      {snapshot && !history && agency && <AgencySummary agency={agency}
+        compare={comparing || busy ? undefined : () => setComparing(true)} />}
+      {snapshot && comparing && <>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <time className="font-semibold" dateTime={snapshot.day}>{dateFormat.format(new Date(snapshot.day))}</time>
+          {brandFilter}
+        </div>
+        {agency ? <AgencyComparison snapshot={snapshot} brand={brand} agency={agency} />
+          : !currentReport?.failed && <p role="status" className="tr-empty rounded-lg">
+            {currentReport ? 'No comparison for this date.' : 'Loading comparison…'}
+          </p>}
+      </>}
+      {snapshot && !history && !comparing && <>
         {client === reviewAutopilot && <AutopilotBatch snapshot={snapshot} busy={busy || !!error} />}
         <section aria-label="Daily plan" className="tr-card rounded-2xl">
           <div className="flex flex-wrap items-center justify-between gap-3 p-4">
@@ -165,14 +219,11 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
                 onChange={event => { if (event.target.value) chooseDay(event.target.value); }} />
               {!today && <button type="button" className="tr-btn-ghost rounded-lg px-3 py-2" disabled={busy}
                 onClick={() => chooseDay()}>Today</button>}
-              <select aria-label="Brand" className="tr-input w-auto min-w-0 max-w-full rounded-lg" value={brand}
-                onChange={event => setBrand(event.target.value)}>
-                <option value="">All brands</option>
-                {Object.entries(REVIEW_BRANDS).map(([slug, name]) => <option key={slug} value={slug}>{name}</option>)}
-              </select>
+              {brandFilter}
             </div>
             {today && <div className="flex flex-wrap items-center gap-2">
-              {!snapshot.paused && <button type="button" className="tr-btn-ghost rounded-lg px-3 py-2" disabled={busy}
+              {!snapshot.paused && !dailyAgency && <button type="button" className="tr-btn-ghost rounded-lg px-3 py-2"
+                disabled={busy || (!!agencyClient && !currentReport)}
                 title="Fill missing drafts for all brands from the library only" onClick={() => void run('prepare')}>
                 Prepare today
               </button>}
@@ -185,6 +236,7 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
           <p className={'px-4 pb-3 text-sm ' + (snapshot.paused ? 'font-semibold text-amber-800' : 'text-trellis-muted')}>
             {!today ? 'Viewing a past date. Select Today to manage preparation.'
               : snapshot.paused ? 'Preparation paused for all brands. You can still review existing drafts.'
+              : dailyAgency ? 'The library does not fill gaps from an editorial run. Check any holds above.'
               : 'When enabled, discovery starts at ' + runTime.format(new Date(snapshot.today + 'T10:30:00Z')) +
                 '. The library fills gaps at ' + runTime.format(new Date(snapshot.today + 'T11:00:00Z')) +
                 '. Prepare today uses only the library across all brands.'}
@@ -225,8 +277,13 @@ export default function AutopilotReview({ client = reviewAutopilot }: { client?:
               No matching drafts · Clear filters
             </button>}
         </div>}
-        {groups.map(items => <AutopilotReviewCard key={items[0].id} day={snapshot.day}
-          items={items} busy={busy} onDecide={decide} />)}
+        {groups.map(items => {
+          const trace = dailyAgency && reviewOrigin(items[0]) === 'fresh' ? agency.traces[items[0].brand] : null;
+          return <AutopilotReviewCard key={items[0].id} day={snapshot.day}
+            items={items} busy={busy} onDecide={decide}>
+            {trace && !('hold' in trace) && <WhyThisPost trace={trace} />}
+          </AutopilotReviewCard>;
+        })}
       </>}
     </div>
   );
