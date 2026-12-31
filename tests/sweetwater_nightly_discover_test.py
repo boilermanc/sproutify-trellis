@@ -19,14 +19,14 @@ class DiscoveryTest(unittest.TestCase):
 
     def test_homepage_only(self):
         self.assertEqual(discover.homepage("http://WWW.Yard.test/Home?track=1#here"),
-                         ("yard.test", "https://www.yard.test/"))
+                         "https://www.yard.test/")
         for value in (None, "https://not@yard.test/", "https://yard.test:8443",
                       "https://127.0.0.1", "https://[::1]", "https://[invalid",
                       "https://yard.test/other", "https://m.facebook.com/",
                       "https://yard.test\\@local.test", "data:text/html,hello"):
             self.assertIsNone(discover.homepage(value), value)
 
-    def test_query_returns_ranked_homepages_without_directory_contacts(self):
+    def test_query_filters_and_deduplicates_homepages_without_directory_contacts(self):
         with tempfile.TemporaryDirectory() as folder, discover.duckdb.connect() as db:
             path = str(Path(folder) / "sample.parquet")
             db.execute("""
@@ -36,16 +36,6 @@ class DiscoveryTest(unittest.TestCase):
                            {'names': {'primary': chain}, 'wikidata': NULL::VARCHAR} AS brand,
                            [{'dataset': 'meta'}, {'dataset': source}] AS sources,
                            ['https://instagram.com/', 'http://' || domain || '/?source=search'] AS websites,
-                           CASE domain
-                               WHEN 'www.a.test' THEN ['Office@A.test']
-                               WHEN 'b.test' THEN ['quotes@b.test']
-                               WHEN 'c.test' THEN ['person@c.test', 'info@instagram.com', 'sales@other.test']
-                           END AS emails,
-                           CASE domain
-                               WHEN 'www.a.test' THEN [{'postcode': '30041-0001', 'locality': NULL}]
-                               WHEN 'b.test' THEN [{'postcode': '30004', 'locality': 'Alpharetta'}]
-                               WHEN 'c.test' THEN [{'postcode': NULL, 'locality': 'CUMMING'}]
-                           END AS addresses,
                            confidence, operating_status
                     FROM (VALUES
                         ('a.test', 'painting', 0.75, 'open', -84.15, NULL, 'meta'),
@@ -62,12 +52,37 @@ class DiscoveryTest(unittest.TestCase):
                     ) t(domain, trade, confidence, operating_status, lon, chain, source)
                 ) TO ? (FORMAT PARQUET)
             """, [path])
-            self.assertEqual(discover.candidates(db, path), [
-                {"website": "https://www.a.test/", "category": "landscaping", "rank": 3},
-                {"website": "https://b.test/", "category": "home improvement", "rank": 2},
-                {"website": "https://c.test/", "category": "painting", "rank": 1},
-                {"website": "https://d.test/", "category": "painting", "rank": 0},
+            self.assertCountEqual(discover.candidates(db, path, "2026-12-31", 5), [
+                {"website": "https://www.a.test/", "category": "landscaping"},
+                {"website": "https://b.test/", "category": "home improvement"},
+                {"website": "https://c.test/", "category": "painting"},
+                {"website": "https://d.test/", "category": "painting"},
             ])
+
+    def test_one_rotating_five_business_batch_per_eastern_night(self):
+        with tempfile.TemporaryDirectory() as folder, discover.duckdb.connect() as db:
+            path = str(Path(folder) / "large.parquet")
+            db.execute("""
+                COPY (
+                    SELECT {'xmin': -84.15, 'ymin': 34.2} AS bbox,
+                           {'primary': 'painting'} AS taxonomy,
+                           {'names': {'primary': NULL::VARCHAR}, 'wikidata': NULL::VARCHAR} AS brand,
+                           [{'dataset': 'meta'}] AS sources,
+                           ['https://company' || (i % 12) || '.test/'] AS websites,
+                           0.85 AS confidence, 'open' AS operating_status
+                    FROM range(1000) t(i)
+                ) TO ? (FORMAT PARQUET)
+            """, [path])
+            def batch(night):
+                rows = discover.candidates(db, path, night, 5)
+                self.assertEqual(len(rows), 5)
+                return {row["website"] for row in rows}
+
+            first = batch("2026-12-31")
+            second = batch("2027-01-01")
+            self.assertEqual(first, batch("2026-12-31"))
+            self.assertEqual(len(first | second), 10)
+            self.assertEqual(len(first | second | batch("2027-01-02")), 12)
 
 
 if __name__ == "__main__":

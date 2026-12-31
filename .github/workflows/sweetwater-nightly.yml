@@ -36,7 +36,7 @@ jobs:
           python-version: '3.11'
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: |
-          python -m pip install --only-binary=:all: duckdb==1.4.4
+          python -m pip install --only-binary=:all: -r workers/sweetwater-nightly/requirements.txt
           python -B tests/sweetwater_nightly_discover_test.py
           npm install --prefix "$RUNNER_TEMP/pg" --ignore-scripts --no-audit --no-fund --no-save @electric-sql/pglite@0.5.8
           PGLITE_MODULE="$RUNNER_TEMP/pg/node_modules/@electric-sql/pglite" npm run test:sweetwater-nightly
@@ -61,5 +61,5 @@ jobs:
         with:
           python-version: '3.11'
       - run: npm ci --ignore-scripts --no-audit --no-fund --omit=dev
-      - run: 'python -m pip install --only-binary=:all: duckdb==1.4.4'
+      - run: 'python -m pip install --only-binary=:all: -r workers/sweetwater-nightly/requirements.txt'
       - run: npm run sweetwater:nightly
