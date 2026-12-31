@@ -21,9 +21,10 @@ To stop collection, disable only **Sweetwater nightly website reviews** in GitHu
 
 ## Isolated verification
 
-Use Node 22.18 or newer, Python 3.11 with DuckDB 1.4.4, and the project's installed dependencies. Point `PGLITE_MODULE` at the directory for an isolated installation of `@electric-sql/pglite@0.5.8` and `PLAYWRIGHT_MODULE` at the Playwright `index.mjs` with its Chromium installed. The browser test serves fixtures on loopback port 4393. No live writes are required.
+Use Node 22.18 or newer, a Python 3.11 virtual environment, and the project's installed dependencies. Point `PGLITE_MODULE` at the directory for an isolated installation of `@electric-sql/pglite@0.5.8` and `PLAYWRIGHT_MODULE` at the Playwright `index.mjs` with its Chromium installed. The browser test serves fixtures on loopback port 4393. No live writes are required.
 
 ```sh
+python -m pip install --only-binary=:all: -r workers/sweetwater-nightly/requirements.txt
 python -B tests/sweetwater_nightly_discover_test.py
 npm run test:sweetwater-nightly
 npm run test:sweetwater-nightly-browser
