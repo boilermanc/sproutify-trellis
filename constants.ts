@@ -24,6 +24,7 @@ import TIKTOK_METRICS_SQL_SCHEMA from './supabase/migrations/20261019180913_tikt
 import SWEETWATER_INQUIRY_SQL_SCHEMA from './supabase/migrations/20261015182842_sweetwater_inquiry_capture.sql?raw';
 import SWEETWATER_CONTACT_SQL_SCHEMA from './supabase/migrations/20261015190419_sweetwater_website_contact.sql?raw';
 import SWEETWATER_CHECKLIST_SQL_SCHEMA from './supabase/migrations/20261230155308_sweetwater_checklist_consent.sql?raw';
+import SWEETWATER_NIGHTLY_SQL from './supabase/migrations/20261231132741_sweetwater_nightly.sql?raw';
 import PROMO_STUDIO_SQL_SCHEMA from './supabase/migrations/20260825162352_add_promo_studio_foundation.sql?raw';
 import PROMO_BRANCH_SOURCES_SQL_SCHEMA from './supabase/migrations/20260825175823_add_promo_branch_sources.sql?raw';
 import PROMO_CLAIM_APPROVAL_GATE_SQL_SCHEMA from './supabase/migrations/20260825191617_add_promo_claim_approval_gate.sql?raw';
@@ -3133,6 +3134,7 @@ ${AUTOPILOT_BATCH_SQL}
 ${TRELLIS_REJOICE_SQL}
 ${SWEETWATER_CONTACT_SQL_SCHEMA}
 ${SWEETWATER_CHECKLIST_SQL_SCHEMA}
+${SWEETWATER_NIGHTLY_SQL}
 ${TIKTOK_METRICS_SQL_SCHEMA}
 ${SHARED_X_SQL_SCHEMA}
 ${PROJECT_ROOMS_SQL_SCHEMA}

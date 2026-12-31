@@ -1,5 +1,15 @@
 # Sweetwater Leads
 
+## Nightly website reviews
+
+The active Trellis owner can open [Audience → Sweetwater Leads → Local prospects](https://trellis.sproutify.app/?view=sweetwater-leads&panel=local-prospects) after release. The inbox in the combined Leads view stays focused on inbound inquiries.
+
+The latest search shows its Eastern calendar date and counts. **To review** includes unfinished drafts from earlier nights. Each company has a printable **Customer report**, **Evidence** with the homepage and inbox source, and an **Email draft**. Check the live site and recipient before approving. A public contact address does not establish consent.
+
+**Approve draft** records the saved recipient and text for manual use. Editing an approved message requires fresh approval. Copying it rechecks the approval and exclusions. **Dismiss** archives a business. **Suppress business** permanently reserves the business identity and hides the draft. Neither action reopens it on a future search.
+
+There is no delivery, enrollment, follow-up, customer notification or inbound inquiry write in this feature. Any future sending workflow needs separate authorization and a fresh check of the sender, postal address, recipient permissions and opt-outs. See the [nightly workflow and release checks](SWEETWATER_NIGHTLY.md).
+
 Under **Audience → Leads**, select **Sweetwater Technology** to see this same inbox. With several branches selected, choose **Sweetwater Technology · Website inquiries**. The separate Sweetwater Urban Farms branch does not open this inbox. Changing source, branch or page prompts before discarding unsaved notes.
 
 Open **Audience → Sweetwater Leads**, or https://trellis.sproutify.app/?view=sweetwater-leads. Active Trellis owners and administrators can review contacts, source pages, context, transcripts, consent, alert attempts, notes, and follow-up status. Test inquiries are hidden by default. Notes and statuses use optimistic concurrency; unsaved changes prompt before leaving.

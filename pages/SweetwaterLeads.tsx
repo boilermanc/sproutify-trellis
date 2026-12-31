@@ -1,6 +1,8 @@
 import React, {useEffect,useRef,useState} from 'react';
 import {Mail,RefreshCw} from 'lucide-react';
 import {fetchSweetwaterInquiries,saveSweetwaterFollowUp,InquiryStatus,SweetwaterInquiry} from '../services/sweetwaterInquiryService';
+import {getCurrentTrellisUser} from '../trellisUsersService';
+import {SweetwaterNightly} from '../components/SweetwaterNightly';
 
 const intentLabels: Record<string, string> = {
   'website-contact': 'Website contact',
@@ -49,11 +51,35 @@ const InquiryDetail: React.FC<{inquiry:SweetwaterInquiry;onSaved:(row:Sweetwater
   </article>;
 };
 
-export default function SweetwaterLeads({onDirtyChange, embedded = false}:{onDirtyChange?:(dirty:boolean)=>void; embedded?:boolean}) {
+export default function SweetwaterLeads({onDirtyChange, embedded = false, addToast}:{
+  key?: string;
+  onDirtyChange?:(dirty:boolean)=>void;
+  embedded?:boolean;
+  addToast?:(message:string, type:'success'|'error')=>void;
+}) {
   const Heading = embedded ? 'h2' : 'h1';
+  const [prospects, setProspects] = useState(() => !embedded && new URLSearchParams(window.location.search).get('panel') === 'local-prospects');
+  const [owner, setOwner] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (embedded) return;
+    let live = true;
+    getCurrentTrellisUser().then(({data, error}) => {
+      if (live) setOwner(!error && data?.role === 'owner' && data.status === 'active');
+    }).catch(() => { if (live) setOwner(false); });
+    return () => { live = false; };
+  }, [embedded]);
   const dirty=useRef(false);
   const markDirty=React.useCallback((value:boolean)=>{dirty.current=value;onDirtyChange?.(value);},[onDirtyChange]);
-  const leave=()=>{if(dirty.current && !window.confirm('Discard unsaved follow-up changes?'))return false;markDirty(false);return true;};
+  const leave=()=>{if(dirty.current && !window.confirm('Discard unsaved lead changes?'))return false;markDirty(false);return true;};
+  function switchPanel(next: boolean) {
+    if (next === prospects || !leave()) return;
+    setProspects(next);
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', 'sweetwater-leads');
+    if (next) url.searchParams.set('panel', 'local-prospects');
+    else url.searchParams.delete('panel');
+    window.history.replaceState(window.history.state, '', url);
+  }
   useEffect(()=>{const guard=(event:BeforeUnloadEvent)=>{if(dirty.current){event.preventDefault();event.returnValue='';}};window.addEventListener('beforeunload',guard);return()=>{window.removeEventListener('beforeunload',guard);onDirtyChange?.(false);};},[onDirtyChange]);
   const [rows,setRows]=useState<SweetwaterInquiry[]>([]);
   const [selected,setSelected]=useState<string|null>(null);
@@ -65,16 +91,24 @@ export default function SweetwaterLeads({onDirtyChange, embedded = false}:{onDir
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
   useEffect(()=>{
+    if (prospects) return;
     let live=true;setLoading(true);setError('');
     fetchSweetwaterInquiries(page,status,showTests).then(result=>{if(live){setRows(result.rows);setCount(result.count);}}).catch(reason=>{if(live){setRows([]);setError(reason instanceof Error?reason.message:'Could not load inquiries.');}}).finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;};
-  },[page,status,showTests,refresh]);
+  },[page,status,showTests,refresh,prospects]);
   const inquiry=rows.find(row=>row.id===selected);
   return <div className={embedded ? 'space-y-5 rounded-xl border border-slate-200 bg-white p-4 sm:p-6' : 'space-y-6 p-4 sm:p-8'}>
     <header>
       <Heading className="flex items-center gap-3 text-2xl font-black"><Mail aria-hidden="true" className="shrink-0 text-emerald-700"/>{embedded ? 'Sweetwater Technology inquiries' : 'Sweetwater Leads'}</Heading>
-      <p className="mt-2 max-w-3xl text-sm text-slate-600">Website contacts, card chats, callbacks and event interest. Saving notes or changing status sends no email.</p>
+      {!embedded && (owner || prospects) && <div role="group" aria-label="Sweetwater workspace" className="tr-tabs mt-4 flex-wrap rounded-t-xl">
+        <button aria-pressed={!prospects} className={`tr-tab ${!prospects ? 'tr-tab-active' : ''}`} onClick={() => switchPanel(false)}>Inbound inquiries</button>
+        {owner && <button aria-pressed={prospects} className={`tr-tab ${prospects ? 'tr-tab-active' : ''}`} onClick={() => switchPanel(true)}>Local prospects</button>}
+      </div>}
+      {!prospects && <p className="mt-2 max-w-3xl text-sm text-slate-600">Website contacts, card chats, callbacks and event interest. Saving notes or changing status sends no email.</p>}
     </header>
+    {prospects ? owner === null ? <p role="status">Checking review access…</p> :
+      owner ? <SweetwaterNightly onDirtyChange={markDirty} addToast={addToast} /> :
+        <p role="alert">Couldn’t verify an active Trellis owner. Local prospects are private.</p> : <>
     <div className="flex flex-wrap items-center gap-4"><label className="text-sm font-bold">Status <select value={status} className={control} onChange={event=>{if(!leave())return;setStatus(event.target.value);setPage(0);setSelected(null);}}><option value="all">All</option><option value="new">New</option><option value="contacted">Contacted</option><option value="closed">Closed</option></select></label><label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" checked={showTests} onChange={event=>{if(!leave())return;setShowTests(event.target.checked);setPage(0);setSelected(null);}}/>Include test inquiries</label><button disabled={loading} onClick={()=>{if(leave())setRefresh(value=>value+1);}} className={`${control} inline-flex min-h-11 items-center gap-2`}><RefreshCw size={16}/>Refresh</button></div>
     {error?<p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800">{error}</p>:loading?<p role="status">Loading inquiries...</p>:<>
       <p className="text-sm" role="status">{count} {count === 1 ? 'inquiry' : 'inquiries'} · Page {page+1} of {Math.max(1,Math.ceil(count/25))}</p>
@@ -108,6 +142,7 @@ export default function SweetwaterLeads({onDirtyChange, embedded = false}:{onDir
         </div>
       </div>
       {(count > 25 || page > 0) && <nav aria-label="Inquiry pages" className="flex gap-3"><button className={control} disabled={page===0} onClick={()=>{if(!leave())return;setPage(value=>value-1);setSelected(null);}}>Previous</button><button className={control} disabled={(page+1)*25>=count} onClick={()=>{if(!leave())return;setPage(value=>value+1);setSelected(null);}}>Next</button></nav>}
+    </>}
     </>}
   </div>;
 }
