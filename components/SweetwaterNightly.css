@@ -1,0 +1,22 @@
+/* The customer PDF must exclude private observations, inboxes and internal controls. */
+@media print {
+  body:has(.sw-nightly-report) :not(:has(.sw-nightly-report), .sw-nightly-report, .sw-nightly-report *) {
+    display: none !important;
+  }
+
+  :is(html, body, body *):has(.sw-nightly-report) {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: none !important;
+    background: white !important;
+  }
+
+  .sw-nightly-report { font-size: 11pt; }
+  .sw-nightly-report section { break-inside: avoid; }
+}

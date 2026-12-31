@@ -1,0 +1,34 @@
+# Sweetwater nightly search
+
+## What runs
+
+The [scheduled workflow](../.github/workflows/sweetwater-nightly.yml) runs on the default branch at 9 p.m. New York time every day, including weekends. The 3:17 a.m. backup covers a missed start. The Hub accepts one claim for the prior evening until 6 a.m. A claimed night is never replayed, even after a partial failure. A late start or an interrupted worker can leave a partial queue. The next morning, check the run date and status in [Local prospects](SWEETWATER_LEADS.md#nightly-website-reviews).
+
+1. The worker reads the latest [Overture Maps Foundation Places release](https://docs.overturemaps.org/guides/places/) through its public catalog. It considers open, unbranded landscaping, painting and home improvement listings near Forsyth County, Georgia. It excludes records with a Foursquare source. Locality and likely business inbox matches affect search order only. The directory returns just the homepage, trade and priority to the worker.
+2. The Hub excludes known domains before a website visit. The worker rotates through 40 sites across the priority groups. If none qualifies but sites were readable, it checks up to 40 more. It reads public HTTPS pages only, respects crawler rules, verifies DNS addresses and redirects, and does not run page scripts or submit forms. Each site has an eight-request limit including redirects and robots checks, with a 20-second deadline. Blocked, incomplete or unavailable sites cannot support a finding.
+3. A draft requires first-party evidence of the target service and area, local ownership, a published same-domain business inbox and a specific improvement. No personal or guessed addresses. Observations concern the captured HTML, including indexing directives, headings, metadata and structured business information. The report does not measure actual rankings or recommendations from AI services. No model or paid search API is called.
+4. The Hub checks domain, company name, inbox, suppressions and Sweetwater contact history again before accepting each report. It keeps up to five new drafts per evening in a private queue. A completed search may find none. The source changes periodically and the available local market is finite. Failed captures, ineligible businesses and prior contacts never count as new drafts.
+
+## Access and recovery
+
+The GitHub runner uses short-lived OpenID Connect credentials. The gateway checks the GitHub signature, issuer, audience, repository and owner IDs, main ref, workflow and scheduled event. A pull request or manual dispatch cannot populate the queue. Only the gateway can call the worker RPCs through the Hub service role. A signed-in active owner session is required for the review RPCs. Approval never calls the gateway or a mail provider.
+
+For an approved production release, use Supabase Switchboard for the Trellis repository. Verify the default Hub binding, a current recovery point, the existing Sweetwater tables and a single active Trellis owner. Apply only [the new migration](../supabase/migrations/20261231132741_sweetwater_nightly.sql). Deploy only the [sweetwater-nightly function](../supabase/functions/sweetwater-nightly/index.ts) with platform JWT verification disabled for that function alone because it verifies GitHub's signed tokens itself. Confirm an unauthenticated POST returns 401 and that anonymous users cannot run the queue RPCs. No new long-lived credentials are needed.
+
+Merge the reviewed branch into main only after the required review and checks. The existing deployment workflow publishes the frontend. Verify owner and non-owner access, then compare the first scheduled workflow's aggregate counts against the morning queue. Check that the backup reports an existing claim. A blocked website is an individual failure. An inaccessible directory, complete capture failure, interrupted claim or unavailable queue needs investigation. Inspect aggregate counters in the Actions log without printing pages, inboxes or tokens.
+
+To stop collection, disable only **Sweetwater nightly website reviews** in GitHub Actions and cancel any active search. Disable the gateway if needed. Revert the frontend via the normal reviewed release process. Preserve the two private tables, including suppressed identities and review history. This is additive and does not change the inbound inbox or existing campaign senders.
+
+## Isolated verification
+
+Use Node 22.18 or newer, Python 3.11 with DuckDB 1.4.4, and the project's installed dependencies. Point `PGLITE_MODULE` at the directory for an isolated installation of `@electric-sql/pglite@0.5.8` and `PLAYWRIGHT_MODULE` at the Playwright `index.mjs` with its Chromium installed. The browser test serves fixtures on loopback port 4393. No live writes are required.
+
+```sh
+python -B tests/sweetwater_nightly_discover_test.py
+npm run test:sweetwater-nightly
+npm run test:sweetwater-nightly-browser
+deno check --no-lock supabase/functions/sweetwater-nightly/index.ts
+node node_modules/typescript/bin/tsc --noEmit --allowJs false
+node node_modules/typescript/bin/tsc --strict --noEmit --allowImportingTsExtensions --target ES2022 --module ESNext --moduleResolution bundler --skipLibCheck --types node workers/sweetwater-nightly/run.ts
+npm run build
+```

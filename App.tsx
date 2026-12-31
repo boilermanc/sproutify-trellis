@@ -144,7 +144,7 @@ const AppContent: React.FC = () => {
 
   const setActiveView = (view: ViewState) => {
     if (view === activeView) return;
-    if (inquiryDirty.current && !window.confirm('Discard unsaved follow-up changes?')) return;
+    if (inquiryDirty.current && !window.confirm('Discard unsaved lead changes?')) return;
     inquiryDirty.current = false;
     if (studioView && studioDirty.current && !window.confirm('Leave this workspace? Save your draft first if you want to keep it.')) return;
     studioDirty.current = false;
@@ -632,7 +632,7 @@ const AppContent: React.FC = () => {
     switch (activeView) {
       case 'profiles': return <Profiles onTestFlow={setTestEmail} events={events} spokeConnections={spokeConnections} branchStats={branchStats} branchContext={branchContext} onOpenArticle={handleOpenHelpArticle} />;
       case 'leads': return <Leads branchContext={branchContext} addToast={addToast} onInquiryDirtyChange={onInquiryDirtyChange} />;
-      case 'sweetwater-leads': return <SweetwaterLeads onDirtyChange={onInquiryDirtyChange} />;
+      case 'sweetwater-leads': return <SweetwaterLeads key={user?.id} onDirtyChange={onInquiryDirtyChange} addToast={addToast} />;
       case 'prospecting': return <Prospecting addToast={addToast} />;
       case 'segments': return <Segments spokeConnections={spokeConnections} branchStats={branchStats} branchContext={branchContext} onSendCampaign={(seg) => { try { localStorage.setItem('trellis_pending_campaign_segment', seg.id); } catch { /* ignore */ } setCampaignDraftId(null); setActiveView('campaign-builder'); }} />;
       case 'intelligence': return <CustomerIntelligence spokeConnections={spokeConnections} branchStats={branchStats} branchContext={branchContext} />;

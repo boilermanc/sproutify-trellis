@@ -1,0 +1,65 @@
+name: Sweetwater nightly website reviews
+on:
+  schedule:
+    - cron: '0 21 * * *'
+      timezone: America/New_York
+    # Backup if the first scheduled workflow was dropped or delayed before claiming the night.
+    - cron: '17 3 * * *'
+      timezone: America/New_York
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/sweetwater-nightly.yml'
+      - 'workers/sweetwater-nightly/**'
+      - 'supabase/functions/sweetwater-nightly/**'
+      - 'supabase/migrations/*sweetwater_nightly.sql'
+      - 'components/SweetwaterNightly*'
+      - 'services/sweetwaterNightly*'
+      - 'pages/SweetwaterLeads.tsx'
+      - 'tests/sweetwater*nightly*'
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22.18'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: |
+          python -m pip install --only-binary=:all: duckdb==1.4.4
+          python -B tests/sweetwater_nightly_discover_test.py
+          npm install --prefix "$RUNNER_TEMP/pg" --ignore-scripts --no-audit --no-fund --no-save @electric-sql/pglite@0.5.8
+          PGLITE_MODULE="$RUNNER_TEMP/pg/node_modules/@electric-sql/pglite" npm run test:sweetwater-nightly
+      - run: npm exec -- tsc --noEmit --allowJs false
+      - run: npm run build
+  search:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: sweetwater-nightly
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: npm ci --ignore-scripts --no-audit --no-fund --omit=dev
+      - run: python -m pip install --only-binary=:all: duckdb==1.4.4
+      - run: npm run sweetwater:nightly
